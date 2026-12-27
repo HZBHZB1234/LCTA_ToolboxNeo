@@ -85,6 +85,21 @@ const shortcuts = [
 ] as const;
 const toggles = [
   [
+    "progress_window",
+    "独立启动窗口",
+    "显示准备进度和游戏运行时间。启动游戏后可以隐藏窗口。",
+  ],
+  [
+    "crash_logs",
+    "异常退出时打包日志",
+    "仅保存到本机 logs 目录，请检查内容后再分享。",
+  ],
+  [
+    "bundles",
+    "启动前预下载全部游戏资源",
+    "使用官方清单更新 Unity 缓存，首次运行可能需要数十 GB。",
+  ],
+  [
     "notice",
     "启动前同步已缓存的公告",
     "从 notice.lcta.top 获取译文，保留原公告备份。",
@@ -98,6 +113,18 @@ const toggles = [
   ["mods", "部署时合并文本模组", "同一文件被多个模组覆盖时停止部署。"],
 ] as const;
 const tools = [
+  [
+    "crash_export",
+    History,
+    "打包游戏日志",
+    "将 Player 日志和启动诊断写入本地 ZIP，不上传。",
+  ],
+  [
+    "repack",
+    Box,
+    "重打包 Unity 资源",
+    "选取修改后的提取文件夹。原件保留，输出到 repacked。",
+  ],
   [
     "notice_sync",
     RefreshCcw,
@@ -154,8 +181,13 @@ const found = computed(() =>
   ].filter((t) => t.n.toLowerCase().includes(search.value.toLowerCase())),
 );
 const confirm: Partial<Record<Action, string>> = {
+  bundles:
+    "将按当前官方清单补齐所有缺失 Bundle，写入游戏的 Unity 缓存。可能消耗大量流量和磁盘空间。请先退出游戏。",
+  apply_update:
+    "将退出程序，安装已验证的更新并重启。旧版会保存在应用数据的 updates 目录中。请先保存正在编辑的译稿。",
+  repack: "请只选择来自可信游戏资源、包含 neo-assets.json 的提取文件夹。",
   clear_cache:
-    "将移除下载缓存、三语预下载和已提取的 Unity 文件。汉化库、译稿和备份都会保留。",
+    "将移除下载缓存、未完成的断点、三语预下载和已提取的 Unity 文件（包括编辑过的副本）。汉化库、译稿和备份都会保留。",
   batch:
     "将替换当前工作台草稿。批量翻译会把所选文件的缺失文本和必要上下文发给模型，可能产生费用。通过检查的文件会保存到输出目录。",
   steam:
@@ -302,6 +334,14 @@ onMounted(() => {
   refresh()
     .then(() => nextTick())
     .then(() => request("ready"))
+    .then(() => {
+      if (
+        s.value?.config.auto_check &&
+        s.value.config.update_feed &&
+        !s.value.pendingVersion
+      )
+        act("check_update");
+    })
     .catch((e) => toast(String(e), true));
   window.addEventListener("keydown", hot);
 });
@@ -341,7 +381,7 @@ watch(
           }}<i v-if="busy && i === 6"></i></button
       ></template>
     </nav>
-    <footer><span>NEO</span> v0.1.0</footer>
+    <footer><span>NEO</span> v0.2.0</footer>
   </aside>
   <main v-if="s && form">
     <div class="content">
@@ -562,6 +602,40 @@ watch(
       >
       <template v-if="page === 5"
         ><h1>工具</h1>
+        <section class="card">
+          <div class="bar">
+            <div class="grow">
+              <b>全量游戏资源</b>
+              <p>根据官方清单补齐缺失资源，保留已有 Unity 缓存。</p>
+            </div>
+            <button @click="act('bundle_scan')"><Search />扫描资源</button>
+            <button class="primary" @click="act('bundles')">
+              <Download />预下载
+            </button>
+          </div>
+          <div v-if="s.bundles" class="bundleReport">
+            <small
+              >{{ s.bundles.source }} · {{ time(s.bundles.time / 1000) }}</small
+            >
+            <p>
+              共 {{ s.bundles.total }} 个远程包　缺少
+              {{ s.bundles.missing }} 个　未映射
+              {{ s.bundles.unmapped.length }} 个
+              <span v-if="s.bundles.written == null"
+                >　预计 {{ (s.bundles.bytes / 1048576).toFixed(1) }} MiB</span
+              ><span v-else>　已写入 {{ s.bundles.written }} 个</span>
+            </p>
+            <p v-if="s.bundles.cancelled">
+              已取消。下次运行将重新检查已有文件并继续下载。
+            </p>
+            <details v-if="s.bundles.failed?.length">
+              <summary>查看失败项 ({{ s.bundles.failed.length }})</summary>
+              <p class="wrap" v-for="r in s.bundles.failed" :key="r.file">
+                {{ r.file }} · {{ r.error }}
+              </p>
+            </details>
+          </div>
+        </section>
         <section class="card rows">
           <div class="line" v-for="[a, ic, title, desc] of tools">
             <component :is="ic" />
@@ -582,6 +656,7 @@ watch(
           </div>
         </section>
         <div class="bar">
+          <button @click="act('folder', { id: 'repacked' })">重打包目录</button>
           <button @click="act('folder', { id: 'extract' })">提取目录</button
           ><button @click="act('folder', { id: 'logs' })">诊断目录</button>
         </div></template
@@ -687,6 +762,24 @@ watch(
             </select></label
           >
           <label
+            >输入单价<input
+              v-model.number="form.input_rate"
+              type="number"
+              min="0"
+              step="0.01"
+          /></label>
+          <label
+            >输出单价<input
+              v-model.number="form.output_rate"
+              type="number"
+              min="0"
+              step="0.01"
+          /></label>
+          <p>
+            按每百万
+            Token、同一币种填写，单价均大于零时估算费用。以供应商账单为准。
+          </p>
+          <label
             >请求超时（秒）<input
               v-model.number="form.timeout"
               type="number"
@@ -711,9 +804,45 @@ watch(
             打开汉化库
           </button>
         </div>
+        <h2>
+          软件更新 <small>当前版本 {{ s.version }}</small>
+        </h2>
+        <section class="card settings">
+          <label
+            >清单地址<input
+              v-model.trim="form.update_feed"
+              placeholder="HTTPS 地址 · latest.json"
+          /></label>
+          <label
+            >启动时自动检查<input
+              v-model="form.auto_check"
+              class="switch"
+              type="checkbox"
+          /></label>
+        </section>
+        <p>
+          保存设置后生效。仅接收本项目签名的更新。离线导入时，清单与新版 EXE
+          应放在同一文件夹。
+        </p>
+        <div class="bar" style="margin-top: 12px">
+          <button
+            :disabled="!s.config.update_feed"
+            @click="act('check_update')"
+          >
+            检查并下载
+          </button>
+          <button @click="act('local_update')">导入本地更新</button>
+          <button
+            class="primary"
+            v-if="s.pendingVersion"
+            @click="act('apply_update')"
+          >
+            重启安装 {{ s.pendingVersion }}
+          </button>
+        </div>
         <h2>关于</h2>
         <p>
-          LCTA Neo 0.1.0 · 独立社区项目。零协会译文由 Localize Limbus Company 按
+          LCTA Neo 0.2.0 · 独立社区项目。零协会译文由 Localize Limbus Company 按
           CC BY-NC-SA 4.0 发布。
         </p></template
       >
@@ -732,6 +861,10 @@ watch(
     <button
       v-if="
         [
+          'bundles',
+          'bundle_scan',
+          'repack',
+          'check_update',
           'llc',
           'translate',
           'notice_sync',

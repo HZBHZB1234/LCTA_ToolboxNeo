@@ -50,14 +50,12 @@ function scan() {
 const rows = computed(() => props.project?.rows || []);
 const row = computed(() => rows.value[idx.value]);
 const preview = computed(() =>
-  draft.value
-    .split(/(\[[A-Za-z0-9_]+\])/g)
-    .map((text) => ({
-      text,
-      term: text.startsWith("[")
-        ? props.project?.glossary?.[text.slice(1, -1)]
-        : undefined,
-    })),
+  draft.value.split(/(\[[A-Za-z0-9_]+\])/g).map((text) => ({
+    text,
+    term: text.startsWith("[")
+      ? props.project?.glossary?.[text.slice(1, -1)]
+      : undefined,
+  })),
 );
 const needs = (i: number) =>
   !rows.value[i].cn || rows.value[i].issues.length > 0;
@@ -115,6 +113,24 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
       ↶ 切换至上一份草稿
     </button>
   </div>
+  <details v-if="status.usage?.calls" class="card usage">
+    <summary>
+      {{ status.config.model }} · {{ status.usage.calls }} 次模型响应 ·
+      {{
+        status.usage.cost === null
+          ? "暂无费用估算"
+          : "已计价部分约 " + status.usage.cost.toFixed(5)
+      }}
+    </summary>
+    <p>
+      输入 {{ status.usage.input ?? "未上报" }} · 输出
+      {{ status.usage.output ?? "未上报" }} Token ·
+      {{ status.usage.reported }} 次有用量，{{ status.usage.priced }} 次可计价
+    </p>
+    <p>
+      按请求时填写的单价累计，仅包含模型返回的数据，用量缺失和未定价部分不计入。
+    </p>
+  </details>
   <section class="card gapPanel">
     <div class="bar">
       <div class="grow">

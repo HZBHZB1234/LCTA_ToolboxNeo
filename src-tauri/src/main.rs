@@ -13,14 +13,19 @@ use std::{
 };
 #[cfg(test)]
 mod acceptance;
+mod bundles;
 mod gaps;
+mod launcher;
 mod network;
 mod notices;
 mod packages;
 mod presets;
+mod repack;
 mod steam;
 mod storage;
+mod transfer;
 mod unity;
+mod update;
 mod workbench;
 use storage::*;
 
@@ -52,6 +57,7 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let conn = db(root)?;
     let mut q = conn.prepare("SELECT at,name,msg,ok FROM jobs ORDER BY id DESC LIMIT 60")?;
     let history=q.query_map([],|r|Ok(json!({"at":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"message":r.get::<_,String>(2)?,"ok":r.get::<_,bool>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let usage=conn.query_row("SELECT COUNT(*), SUM(prompt), SUM(completion), SUM(estimate), COUNT(estimate), COUNT(prompt) FROM usage_log WHERE model=?1",[&c.model],|r|Ok(json!({"calls":r.get::<_,u64>(0)?,"input":r.get::<_,Option<u64>>(1)?,"output":r.get::<_,Option<u64>>(2)?,"cost":r.get::<_,Option<f64>>(3)?,"priced":r.get::<_,u64>(4)?,"reported":r.get::<_,u64>(5)?})))?;
     let mem: i64 = conn.query_row("SELECT count(*) FROM memory", [], |r| r.get(0))?;
     let installed = lang(c)
         .map(|p| {
@@ -69,10 +75,11 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     packages.reverse();
     let gaps = read(&root.join("translations/gaps.json")).ok();
     let has_key = key(root, c).is_ok_and(|s| !s.is_empty());
+    let bundles = read(&root.join("logs/bundles.json")).ok();
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
     Ok(
-        json!({"gaps":gaps,"config":c,"root":root,"hasKey":has_key,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"packages":packages,"mods":list(&root.join("mods")),"enabled":packages::enabled(root)?,"memory":mem,"history":history,"network":net,"cache":current,"project":root.join("translations/current.json").exists(),"previous":root.join("translations/previous.json").exists(),"canApply":root.join("translations/output").exists(),"steam":steam_arg()?}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"pendingVersion":update::pending(root),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"hasKey":has_key,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"packages":packages,"mods":list(&root.join("mods")),"enabled":packages::enabled(root)?,"usage":usage,"memory":mem,"history":history,"network":net,"cache":current,"project":root.join("translations/current.json").exists(),"previous":root.join("translations/previous.json").exists(),"canApply":root.join("translations/output").exists(),"steam":steam_arg()?}),
     )
 }
 fn steam_arg() -> Result<String> {
@@ -87,6 +94,15 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
             let _ = write(&root.join("logs/notice.log"), e.to_string().as_bytes());
         }
         j.check()?;
+    }
+    if c.bundles {
+        if let Err(err) = bundles::run(root, c, j, true) {
+            j.check()?;
+            let _ = write(
+                &root.join("logs/launcher-bundles.log"),
+                err.to_string().as_bytes(),
+            );
+        }
     }
     if c.preload {
         if let Err(e) = network::preload(root, c, j) {
@@ -115,24 +131,6 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
         }
     }
     j.check()
-}
-fn launch(root: &Path, c: &Config, args: &[std::ffi::OsString], j: &Job) -> Result<Value> {
-    lang(c)?;
-    let exe = Path::new(&c.game).join("LimbusCompany.exe");
-    if !args.is_empty() {
-        ensure!(
-            Path::new(&args[0]).canonicalize()? == exe.canonicalize()?,
-            "Steam 传入的游戏路径不一致"
-        )
-    }
-    j.set("正在准备启动", 8);
-    prepare(root, c, j)?;
-    let child = Command::new(exe)
-        .args(args.iter().skip(1))
-        .current_dir(&c.game)
-        .env("SteamAppId", "1973530")
-        .spawn()?;
-    Ok(json!({"message":format!("已启动游戏 · PID {}",child.id())}))
 }
 fn choose(kind: &str, c: &Config, root: &Path) -> Result<PathBuf> {
     let d = rfd::FileDialog::new();
@@ -172,50 +170,19 @@ fn choose(kind: &str, c: &Config, root: &Path) -> Result<PathBuf> {
     };
     choice.context("已取消选择")
 }
-fn extract(root: &Path, c: &Config) -> Result<Value> {
-    let file = choose("unity", c, root)?;
-    let data = std::panic::catch_unwind(|| unity::read(&file))
-        .map_err(|_| anyhow!("资源格式不受支持"))??;
-    ensure!(!data.is_empty(), "该资源不含可读 TextAsset");
-    let folder = root.join("cache/extracted").join(stamp().to_string());
-    for (i, (n, bytes)) in data.iter().enumerate() {
-        let safe = n
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .take(96)
-            .collect::<String>();
-        write(
-            &folder.join(format!(
-                "{i:05}-{safe}.{}",
-                if serde_json::from_slice::<Value>(bytes).is_ok() {
-                    "json"
-                } else {
-                    "txt"
-                }
-            )),
-            bytes,
-        )?;
-    }
-    Ok(json!({"message":format!("已提取 {} 个 TextAsset，保存在 cache/extracted",data.len())}))
-}
 fn run(root: &Path, action: &str, a: Value, j: &Job) -> Result<Value> {
     let c = config(root)?;
     let _guard = if matches!(
         action,
-        "install"
+        "bundles"
+            | "bundle_scan"
+            | "install"
             | "clear_cache"
             | "preload"
             | "llc"
             | "change"
             | "remove"
             | "restore"
-            | "launch"
             | "notice_sync"
             | "notice_restore"
             | "steam"
@@ -230,8 +197,15 @@ fn run(root: &Path, action: &str, a: Value, j: &Job) -> Result<Value> {
     match action {
         "ready" => Ok(Value::Null),
         "snapshot" => snapshot(root, &c),
+        "check_update" | "local_update" => update::fetch(root, &c, j, action == "local_update"),
+        "apply_update" => update::schedule(root),
         "save" => {
             let v: Config = serde_json::from_value(a["config"].clone())?;
+            ensure!(
+                (0.0..1_000_000.0).contains(&v.input_rate)
+                    && (0.0..1_000_000.0).contains(&v.output_rate),
+                "请检查每百万 Token 的单价"
+            );
             ensure!(
                 matches!(v.lang.as_str(), "kr" | "en" | "jp"),
                 "默认语言无效"
@@ -254,7 +228,13 @@ fn run(root: &Path, action: &str, a: Value, j: &Job) -> Result<Value> {
         "choose" => Ok(json!({"path":choose("game",&c,root)?})),
         "clear_cache" => {
             let mut bytes = 0;
-            for sub in ["cache/downloads", "cache/localize", "cache/extracted"] {
+            for sub in [
+                "cache/downloads",
+                "cache/localize",
+                "cache/extracted",
+                "cache/bundles",
+                "cache/partial",
+            ] {
                 let path = root.join(sub);
                 plain(&path)?;
                 if path.is_dir() {
@@ -273,6 +253,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job) -> Result<Value> {
                 "output" => "translations/output",
                 "notices" => "translations/notices",
                 "extract" => "cache/extracted",
+                "repacked" => "repacked",
                 "packages" => "packages",
                 "logs" => "logs",
                 _ => "",
@@ -359,10 +340,28 @@ fn run(root: &Path, action: &str, a: Value, j: &Job) -> Result<Value> {
         "llc" => network::llc(root, j),
         "scan" => gaps::scan(root, &c, j),
         "batch" => gaps::batch(root, &c, &a, j),
+        "bundles" | "bundle_scan" => bundles::run(root, &c, j, action == "bundles"),
         "preload" => network::preload(root, &c, j),
         "network" => network::check(root, j),
-        "extract" => extract(root, &c),
-        "launch" => launch(root, &c, &[], j),
+        "extract" | "repack" => {
+            let p = if action == "extract" {
+                choose("unity", &c, root)?
+            } else {
+                rfd::FileDialog::new()
+                    .set_directory(root.join("cache/extracted"))
+                    .pick_folder()
+                    .context("已取消选择")?
+            };
+            std::panic::catch_unwind(||if action=="extract"{
+       let out=repack::extract(root,&p,j)?;
+       Ok(json!({"message":"已提取 TextAsset，请编辑副本后选择该文件夹重打包","directory":out}))
+     }else{repack::build(root,&p,j)}).map_err(|_|anyhow!("Unity 文件无法安全解析"))?
+        }
+        "launch" => {
+            lang(&c)?;
+            launcher::spawn()
+        }
+        "crash_export" => launcher::manual(root),
         "diagnose" => {
             let mut facts = vec![
                 format!("Neo {} · Windows x64", env!("CARGO_PKG_VERSION")),
@@ -424,6 +423,7 @@ async fn execute(
             .map_err(|e| e.to_string())?;
         app.exit(0);
     }
+    let applying = action == "apply_update";
     let result = tauri::async_runtime::spawn_blocking(move || {
         let result = run(&root, &action, args, &j).map_err(|e| format!("{e:#}"));
         if !matches!(
@@ -446,6 +446,9 @@ async fn execute(
     .await
     .map_err(|e| format!("任务异常 {e}"));
     *state.running.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    if applying && matches!(&result, Ok(Ok(_))) {
+        app.exit(0)
+    }
     result?
 }
 fn lock_game(root: &Path) -> Result<fs::File> {
@@ -461,9 +464,20 @@ fn lock_game(root: &Path) -> Result<fs::File> {
 fn start() -> Result<()> {
     let root = user_root()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--apply-signed-release") {
+        return update::apply(&root);
+    }
+    if args.first().is_some_and(|s| s == "--launcher-fixture") {
+        return Ok(());
+    }
+    if args.first().is_some_and(|s| s == "--launcher-smoke") {
+        return launcher::window(root, vec![], true);
+    }
     if args.first().is_some_and(|s| s == "-launcher") {
-        let _guard = lock_game(&root)?;
-        launch(&root, &config(&root)?, &args[1..], &Job::default())?;
+        if config(&root)?.progress_window {
+            return launcher::window(root, args[1..].to_vec(), false);
+        }
+        launcher::run(&root, &args[1..], &Job::default(), false)?;
         return Ok(());
     }
     if args.first().is_some_and(|s| s == "--self-test") {
@@ -509,6 +523,15 @@ fn start() -> Result<()> {
 }
 fn main() {
     if let Err(e) = start() {
+        if std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--launcher-smoke" || s == "--ui-smoke" || s == "--self-test")
+        {
+            if let Ok(r) = user_root() {
+                let _ = write(&r.join("logs/test-error.txt"), format!("{e:#}").as_bytes());
+            }
+            std::process::exit(1);
+        }
         rfd::MessageDialog::new()
             .set_title("LCTA Neo")
             .set_description(format!("{e:#}"))

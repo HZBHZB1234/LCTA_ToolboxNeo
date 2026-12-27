@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 export type Config = {
+  progress_window: boolean;
+  crash_logs: boolean;
+  bundles: boolean;
+  auto_check: boolean;
+  update_feed: string;
   game: string;
   theme: string;
   endpoint: string;
@@ -7,6 +12,8 @@ export type Config = {
   mode: string;
   lang: string;
   timeout: number;
+  input_rate: number;
+  output_rate: number;
   auto_update: boolean;
   mods: boolean;
   preload: boolean;
@@ -36,6 +43,27 @@ export type Project = {
   sample: boolean;
 };
 export type Status = {
+  version: string;
+  pendingVersion?: string;
+  usage?: {
+    calls: number;
+    input: number | null;
+    output: number | null;
+    cost: number | null;
+    priced: number;
+    reported: number;
+  };
+  bundles?: {
+    time: number;
+    total: number;
+    missing: number;
+    bytes: number;
+    unmapped: string[];
+    source: string;
+    failed?: { file: string; error: string }[];
+    written?: number;
+    cancelled?: boolean;
+  };
   previous?: boolean;
   gaps?: {
     active: string;
@@ -61,6 +89,13 @@ export type Status = {
   canApply: boolean;
 };
 export type Action =
+  | "bundle_scan"
+  | "bundles"
+  | "check_update"
+  | "apply_update"
+  | "local_update"
+  | "crash_export"
+  | "repack"
   | "clear_cache"
   | "previous"
   | "batch"
@@ -103,6 +138,13 @@ export const task = (cancel = false) =>
     cancel,
   });
 export const titles: Record<Action, string> = {
+  bundles: "下载游戏资源",
+  bundle_scan: "扫描资源",
+  check_update: "检查更新",
+  local_update: "导入更新",
+  apply_update: "重启并安装",
+  crash_export: "打包游戏日志",
+  repack: "重打包 Unity 资源",
   clear_cache: "清理缓存",
   previous: "恢复草稿",
   scan: "扫描缺失",

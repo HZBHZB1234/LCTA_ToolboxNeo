@@ -1,6 +1,6 @@
 [package]
 name="lcta-neo"
-version="0.1.0"
+version="0.2.0"
 edition="2021"
 build="build.rs"
 
@@ -29,3 +29,7 @@ rfd = "0.15"
 winreg="0.55"
 windows-sys = {version="0.61",features=["Win32_Security_Cryptography","Win32_System_Memory","Win32_Foundation","Win32_System_Threading"]}
 rusqlite = { version="0.37", features=["bundled"] }
+unity-asset-binary = {version="=0.4.0",default-features=false,features=["write","builtin-tpk"]}
+ring = "0.17"
+semver = "1"
+base64 = "0.22"

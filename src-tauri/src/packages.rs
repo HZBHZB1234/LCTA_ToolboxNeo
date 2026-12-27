@@ -207,7 +207,7 @@ pub fn enabled(root: &Path) -> Result<Vec<String>> {
     }
     Ok(serde_json::from_value(read(&p)?)?)
 }
-fn available() -> Result<()> {
+pub fn available() -> Result<()> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new(
         PathBuf::from(std::env::var_os("SystemRoot").context("SystemRoot")?)

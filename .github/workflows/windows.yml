@@ -11,6 +11,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - run: npm ci
       - run: npx playwright install chromium
       - run: ./build.ps1 -Check

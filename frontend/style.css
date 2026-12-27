@@ -537,6 +537,16 @@ h2 + .card {
   font-weight: 600;
   text-underline-offset: 3px;
 }
+.bundleReport {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.bundleReport details {
+  margin-top: 8px;
+  max-height: 220px;
+  overflow: auto;
+}
 .gapList {
   max-height: 220px;
   overflow: auto;

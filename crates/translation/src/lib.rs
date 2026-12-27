@@ -501,6 +501,68 @@ pub fn normalize(kind: &str, text: &str) -> String {
     }
     result + &convert(&text[pos..])
 }
+/// Hints are scoped to the identified speaker and never override the actual scene.
+pub fn voice(name: &str) -> Option<&'static str> {
+    let key = name.to_lowercase();
+    let hints: [(&[&str], &str); 13] = [
+        (
+            &["이상", "yi sang", "李箱", "イサン"],
+            "李箱用文雅白话，敬称他人，避免强行古文化。",
+        ),
+        (
+            &["파우스트", "faust", "浮士德", "ファウスト"],
+            "浮士德多以姓名自称，陈述准确、冷静，按对象使用敬称。",
+        ),
+        (
+            &["돈키호테", "don quixote", "堂吉诃德", "ドンキホーテ"],
+            "堂吉诃德在骑士式语境中可用汝，切换身份或严肃场景时跟随原句。",
+        ),
+        (
+            &["료슈", "ryōshū", "ryoshu", "良秀", "りょうしゅう"],
+            "良秀多用短句，保留缩略语及其后文解释的呼应。",
+        ),
+        (
+            &["뫼르소", "meursault", "默尔索", "ムルソー"],
+            "默尔索简洁、直接，区分事实陈述与命令。",
+        ),
+        (
+            &["홍루", "hong lu", "鸿璐", "ホンル"],
+            "鸿璐的疑问保留轻快与好奇，避免把客气话写成讽刺。",
+        ),
+        (
+            &["히스클리프", "heathcliff", "希斯克利夫", "ヒースクリフ"],
+            "希斯克利夫口语直接，按原文控制粗话和情绪强度。",
+        ),
+        (
+            &["이스마엘", "ishmael", "以实玛利", "イシュメール"],
+            "以实玛利重视逻辑和解释，保留语境中的反讽与急切。",
+        ),
+        (
+            &["로쟈", "rodion", "罗佳", "ロージャ"],
+            "罗佳采用随意亲近的口语，区分玩笑与认真时的语气。",
+        ),
+        (
+            &["싱클레어", "sinclair", "辛克莱", "シンクレア"],
+            "辛克莱保留犹豫、停顿和称呼，坚定时不要额外添加口吃。",
+        ),
+        (
+            &["오티스", "outis", "奥提斯", "ウーティス"],
+            "奥提斯对管理者用敬称，军事指令简洁有力。",
+        ),
+        (
+            &["그레고르", "gregor", "格里高尔", "グレゴール"],
+            "格里高尔口语自然，适度保留自嘲和缓和气氛的语调。",
+        ),
+        (
+            &["단테", "dante", "但丁", "ダンテ"],
+            "区分但丁的思考与对白，尊重原文的特殊括号。",
+        ),
+    ];
+    hints
+        .iter()
+        .find(|(names, _)| names.iter().any(|n| key == *n))
+        .map(|(_, v)| *v)
+}
 pub fn instruction(kind: &str) -> &'static str {
     match kind{
  "技能"|"状态"=>"遵照边狱公司技能文本格式。触发标签和效果 ID 原样保留。强度用增加N级，层数用N层，正面效果获得、负面效果施加。中文效果名末尾留半角空格。区分自身、目标、主目标、本硬币、上回合、下回合。区分拼点/最终/硬币威力，明确包含边界或严格边界。保留最大值、消耗、额外、次数。简练，半角括号。",
@@ -512,6 +574,12 @@ pub fn instruction(kind: &str) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn speakers() {
+        assert!(voice("이스마엘").unwrap().contains("以实玛利"));
+        assert_eq!(voice("Faust"), voice("浮士德"));
+        assert!(voice("普通市民").is_none());
+    }
     fn sample(en: &str) -> Unit {
         Unit {
             kind: "技能".into(),

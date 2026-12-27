@@ -1,9 +1,6 @@
 use super::*;
 use reqwest::blocking::Client;
-use std::{
-    io::{Read, Write},
-    time::Duration,
-};
+use std::time::Duration;
 pub fn client(t: u64) -> Result<Client> {
     Ok(Client::builder()
         .user_agent("LCTA-ToolboxNeo/0.1")
@@ -12,58 +9,10 @@ pub fn client(t: u64) -> Result<Client> {
         .build()?)
 }
 pub fn download(root: &Path, client: &Client, url: &str, out: &Path, j: &Job) -> Result<()> {
-    ensure!(url.starts_with("https://"), "只允许 HTTPS");
     if out.is_file() {
         return Ok(());
     }
-    if let Some(p) = out.parent() {
-        fs::create_dir_all(p)?
-    }
-    let mut response = None;
-    for attempt in 0..3 {
-        j.check()?;
-        if attempt > 0 {
-            j.set("连接失败，正在重试", 0);
-            std::thread::sleep(Duration::from_millis(450 * attempt))
-        }
-        let r = client.get(url).send().and_then(|r| r.error_for_status());
-        match r {
-            Ok(v) => {
-                response = Some(v);
-                break;
-            }
-            Err(e)
-                if attempt == 2
-                    || e.status()
-                        .is_some_and(|s| s.is_client_error() && s.as_u16() != 429) =>
-            {
-                return Err(e.into())
-            }
-            Err(_) => continue,
-        }
-    }
-    let mut res = response.context("连接失败")?;
-    let size = res.content_length().unwrap_or(0);
-    let mut n = 0;
-    let mut fp = tempfile::NamedTempFile::new_in(root.join("temp"))?;
-    let mut buffer = [0u8; 65536];
-    loop {
-        j.check()?;
-        let len = res.read(&mut buffer)?;
-        if len == 0 {
-            break;
-        }
-        n += len as u64;
-        ensure!(n <= 768 * 1024 * 1024, "下载超过上限");
-        fp.write_all(&buffer[..len])?;
-        j.set(
-            &format!("已下载 {:.1} MiB", n as f64 / 1048576.),
-            (n * 90 / size.max(n)) as u32,
-        )
-    }
-    ensure!(n > 0 && (size == 0 || size == n), "下载不完整");
-    fp.persist(out)?;
-    Ok(())
+    transfer::get(root, client, url, out, j, true)
 }
 pub fn llc(root: &Path, j: &Job) -> Result<Value> {
     let http = client(300)?;

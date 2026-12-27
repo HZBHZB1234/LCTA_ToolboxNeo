@@ -1,6 +1,6 @@
 [package]
 name="neo-translation"
-version="0.1.0"
+version="0.2.0"
 edition="2021"
 
 [dependencies]
@@ -8,4 +8,3 @@ serde.workspace=true
 serde_json.workspace=true
 sha2.workspace=true
 regex.workspace=true
-anyhow.workspace=true

@@ -1,0 +1,43 @@
+# Neo 发布和更新
+<!-- Last updated: 2026-12-28 -->
+
+## 构建
+
+项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。执行以下命令。
+
+```powershell
+npm ci
+npx playwright install chromium
+./build.ps1 -Check
+./tools/smoke.ps1 -Exe ./release/LCTA_ToolboxNeo.exe
+```
+
+build.ps1 和 Windows CI 使用相同的 Cargo 锁文件及构建参数。发行给用户的运行文件只有 release/LCTA_ToolboxNeo.exe。冒烟测试将 EXE 复制到新目录，使用隔离的 APPDATA 启动主窗口及独立启动窗口，后者只执行测试子进程。测试不启动真实游戏。
+
+## 发布者身份
+
+客户端信任构建时嵌入的 src-tauri/update.pub。该公钥以 Base64URL 保存。发布用 Ed25519 私钥使用 DPAPI CurrentUser 保护，存放在 %APPDATA%\LCTA_ToolboxNeo-Publisher\signing.dpapi。它不在仓库中。请保留发布账号和受保护密钥。该文件单独复制到其他机器或其他账号后不能直接解密。普通用户和 CI 构建无需获得私钥。
+
+tools/sign-release.ps1 -Initialize 仅用于首次创建新身份，发现已有密钥或公钥时会拒绝运行。更换公钥会中断旧客户端的信任链。不要将开发机私钥提交至仓库、构建日志、聊天或制品。此签名只供 Neo 校验更新清单，与 Windows Authenticode 是两套独立机制。
+
+## 生成发布清单
+
+由发布账号使用已经通过验收的 EXE 和实际 HTTPS 下载地址生成 latest.json。清单与 EXE 分开放置，首次安装无需清单。先在暂存目录生成清单，保留 release 目录中的单 EXE 结构。
+
+```powershell
+$stage = Join-Path $env:TEMP ('NeoRelease-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $stage | Out-Null
+Copy-Item -LiteralPath ./release/LCTA_ToolboxNeo.exe -Destination $stage
+$binary = Join-Path $stage 'LCTA_ToolboxNeo.exe'
+./tools/sign-release.ps1 -Artifact $binary -DownloadUrl $env:NEO_ARTIFACT_URL
+$env:NEO_SIGNED = $stage
+cargo test -p lcta-neo --release --locked release_signature -- --ignored
+```
+
+将 EXE 放至签名清单中指定的不可变 HTTPS 地址，校验线上文件摘要后，再更新清单。可以使用静态文件托管。清单的 payload 是 Base64 编码的完整 JSON 字节，signature 是对这些字节的 Ed25519 签名。签名覆盖产品、目标平台、版本、地址、字节数及 SHA-256。未绑定远程仓库，未设默认更新域名。无公网服务时，用户可以在同一文件夹保存 latest.json 和 LCTA_ToolboxNeo.exe 并导入清单。
+
+## 客户端
+
+在设置的“软件更新”填入清单 HTTPS 地址并保存，可打开启动时检查。检查过程自动下载通过认证的新版本，安装需要确认。只接受高于当前版本的目标，拒绝同版本和降级。请使用原始 EXE 文件名，且所在目录需要可写。运行中的游戏启动器持有互斥锁，请退出游戏后再更新。
+
+更新暂存和旧版本在应用数据 updates 目录。临时安装进程再次检查清单、EXE 和原程序身份，等待主进程退出，使用同目录临时文件替换目标。新版必须在隔离数据目录中启动 WebView 并收到 Vue 就绪回调。启动检查失败将尝试还原 previous.exe。异常断电后若未能自动恢复，可在关闭应用后用 previous.exe 替换旧位置的 EXE。程序更新不删除用户数据。

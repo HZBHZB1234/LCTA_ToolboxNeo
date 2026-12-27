@@ -60,8 +60,15 @@ pub struct Config {
     pub auto_update: bool,
     pub mods: bool,
     pub preload: bool,
+    pub bundles: bool,
+    pub progress_window: bool,
+    pub crash_logs: bool,
+    pub update_feed: String,
+    pub auto_check: bool,
     pub notice: bool,
     pub timeout: u64,
+    pub input_rate: f64,
+    pub output_rate: f64,
     pub spacing: bool,
     pub highlight: bool,
     pub short: bool,
@@ -78,8 +85,15 @@ impl Default for Config {
             auto_update: false,
             mods: true,
             preload: false,
+            bundles: false,
+            progress_window: true,
+            crash_logs: true,
+            update_feed: String::new(),
+            auto_check: false,
             notice: false,
             timeout: 90,
+            input_rate: 0.0,
+            output_rate: 0.0,
             spacing: false,
             highlight: false,
             short: true,
@@ -136,6 +150,7 @@ pub fn db(root: &Path) -> Result<rusqlite::Connection> {
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     c.execute_batch("PRAGMA temp_store=MEMORY;
  CREATE TABLE IF NOT EXISTS memory(k TEXT PRIMARY KEY, cn TEXT NOT NULL, manual INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS usage_log(at INTEGER DEFAULT(unixepoch()), model TEXT NOT NULL, prompt INTEGER, completion INTEGER, estimate REAL);
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,at INTEGER DEFAULT(unixepoch()),name TEXT,msg TEXT,ok INTEGER);")?;
     Ok(c)
 }

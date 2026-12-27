@@ -91,3 +91,66 @@ for (const [width, height] of [
     await page.screenshot({ path: "test-results/workbench-" + width + ".png" });
     expect(errors).toEqual([]);
   });
+
+test("standalone launcher shows progress and cancellation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 545, height: 365 });
+  await page.addInitScript(() => {
+    let cancel = false;
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        metadata: { currentWindow: { label: "launcher" } },
+        invoke: async (cmd: string) => {
+          if (cmd === "launch_session") return new Promise(() => {});
+          if (cmd === "launcher_close") cancel = true;
+          if (cmd === "task")
+            return { stage: "处理资源 5 / 12", percent: 42, cancel };
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByText("处理资源 5 / 12")).toBeVisible();
+  await page.screenshot({ path: "test-results/launcher.png" });
+  await page.getByRole("button", { name: "取消启动" }).click();
+  await expect(page.getByText("正在取消…")).toBeVisible();
+});
+test("download and update are confirmed separately", async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = {
+      version: "0.2.0",
+      pendingVersion: "0.3.0",
+      config: { theme: "light", timeout: 90 },
+      bundles: {
+        total: 16,
+        missing: 2,
+        time: 1,
+        bytes: 1048576,
+        unmapped: [],
+        source: "测试清单",
+      },
+      packages: [],
+      enabled: [],
+      installed: [],
+      mods: [],
+      network: [],
+      history: [],
+    };
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        invoke: async (_cmd: string, params: any) =>
+          params.action === "snapshot" ? state : {},
+      },
+    });
+  });
+  await page.goto("/");
+  await page.locator("nav").getByText("工具", { exact: true }).click();
+  await expect(page.getByText(/共 16 个远程包/)).toBeVisible();
+  await page.getByRole("button", { name: "预下载", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("流量");
+  await page.getByRole("dialog").getByText("取消").click();
+  await page.locator("nav").getByText("设置", { exact: true }).click();
+  await page.getByText("重启安装 0.3.0").click();
+  await expect(page.getByRole("dialog")).toContainText("旧版");
+});

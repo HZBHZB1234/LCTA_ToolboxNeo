@@ -22,6 +22,8 @@ fn local_model_and_memory() -> Result<()> {
     let c = Config {
         endpoint: format!("http://{}/v1", socket.local_addr()?),
         model: "mock".into(),
+        input_rate: 1.0,
+        output_rate: 2.0,
         game: String::new(),
         ..Default::default()
     };
@@ -46,7 +48,7 @@ fn local_model_and_memory() -> Result<()> {
         assert!(body.contains("POST /v1/chat/completions"));
         assert!(body.contains("Enter"));
         let data =
-            json!({"choices":[{"message":{"content":"{\"items\":[{\"id\":0,\"cn\":\"进入\"}]}"}}]})
+            json!({"usage":{"prompt_tokens":100,"completion_tokens":20},"choices":[{"message":{"content":"{\"items\":[{\"id\":0,\"cn\":\"进入\"}]}"}}]})
                 .to_string();
         write!(conn,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",data.len(),data).unwrap();
     });
@@ -56,6 +58,8 @@ fn local_model_and_memory() -> Result<()> {
     workbench::from_path(root, &input, &c)?;
     let result = workbench::translate(root, &c, &Job::default(), true, None)?;
     worker.join().unwrap();
+    let cost = db(root)?.query_row("SELECT estimate FROM usage_log", [], |r| r.get::<_, f64>(0))?;
+    assert!((cost - 0.00014).abs() < 1e-10);
     assert_eq!(result["rows"][0]["cn"], "进入");
     workbench::export(root)?;
     assert_eq!(
