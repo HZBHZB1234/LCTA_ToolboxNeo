@@ -1,41 +1,41 @@
-# 0.1.0 预览版验收记录
+# LCTA Neo 0.2.0 验收记录
 <!-- Last updated: 2026-12-28 -->
 
-## 产物
+Windows x64，代码提交 155d591。构建工具为 Rust 1.100.1 MSVC、Node.js 24、Vue 3、Tauri 2 和系统 WebView2。使用项目锁文件构建，打包目录内只有 release/LCTA_ToolboxNeo.exe，23,563,264 字节，约 22.5 MiB。
 
-Windows x64，应用代码提交 7d9d641。构建使用本机 MSVC 工具链、Cargo.lock、package-lock.json 和系统 WebView2。执行 ./build.ps1 -Check 后，在独立临时目录复制单个 release/LCTA_ToolboxNeo.exe 进行自检。输出目录只有一个 EXE，20,542,976 字节，约 19.6 MiB。构建没有执行代码签名。
+SHA-256 为 89D496FBAEFF25A180FDE6EC0E605A1121DC5F2A3CE4FEC9BB18FD46B1324F5B。该摘要对应本次构建。应用更新清单签名和 Windows Authenticode 是独立机制，本次未做 Windows 代码签名。
 
-本次 EXE 的 SHA-256 为 8E5781446FFA264158D88DF6CA7E44337A5A2A582EE40C4B5EFD9ADA64DF72AF。重新编译可能因工具链、路径、时间戳产生不同校验值。
+## 验收结果
 
-## 已执行
+| 项目 | 本机结果 |
+|---|---|
+| 常规 Rust 测试 | 22 通过，含模拟模型调用与费用、断点续传、启动日志、更新验签与失败还原、模组和部署回退 |
+| 本机专项 Rust 测试 | 5 通过。下述 5 项默认标记为 ignored，需要外部样本和本地签名，已单独运行 |
+| Playwright | 4 通过，覆盖 1160×770、880×610、独立窗口及取消、资源与更新确认。使用模拟 IPC |
+| 实际程序启动 | 通过。单独复制 EXE 和隔离 APPDATA，执行自检、主窗口 Vue 就绪回调、独立窗口和测试子进程退出。EXE 旁无运行数据 |
 
-| 项目 | 结果 | 边界 |
-|---|---|---|
-| Vue 类型检查和 Vite 构建 | 通过 | 页面资源打包入 EXE |
-| Rust 自动测试 | 17 项通过 | 含回环模拟模型请求、翻译记忆、保护标签、取消、补译保留原字段、Steam VDF 样本、临时目录部署与恢复、Windows DPAPI |
-| Playwright | 2 项通过 | 1160×770、880×610，模拟 IPC，覆盖侧栏导航、搜索、明暗模式和示例 |
-| 实际 EXE 启动 | 通过 | 独立临时目录运行 --self-test 和 --ui-smoke，后台读取游戏状态，Vue 成功渲染并回调 Rust，测试进程自行退出。EXE 旁未产生应用文件 |
-| 本地语料 | 通过 | 另行运行只读语料测试，未调用在线模型 |
-| 实际 ZIP 和扫描 | 通过 | 独立临时目录导入 2,040 个文件。另行比对本机韩文与当前中文包，发现 79 份文件中的 2,962 个候选字段，未跳过损坏文件 |
-| Unity 解析 | 通过 | unityfs 0.1.4 读取 resources.assets 得 45 个 TextAsset，其中 38 个可解析 JSON。实际 UnityFS 缓存包得 4 个，其中 2 个可解析 JSON |
+### 专项测试
 
-常规测试的两个本地专用测试按设计标记为 ignored，已在开发机分别执行。语料测试从韩文技能文件中取具有非空 dataList 且可以提取目标字段的 123 个文件，另有 1 个文件未提取到可翻译字段。共 29,978 个字段，29,977 个能同时匹配英日记录。规则生成 8,940 个结果，其中 8,927 个通过结构检查，13 个需要复核。透传纯标签也计入规则生成。结构匹配、规则覆盖和人工翻译质量是三个不同指标，本次没有人工盲评。
+1. 真实语料识别 123 个技能文件的 29,978 个字段，29,977 个同时找到日英参考。另 1 个文件未识别出可翻译字段。规则生成 8,940 项，通过结构校验 8,927 项。13 项待复核。规则覆盖含透传纯标签，不能推断翻译准确率。
+2. 完整汉化 ZIP 导入临时本地库，含 2,040 个文件。另行比对本机韩文和当前中文，发现 79 个文件的 2,962 个候选缺失项，未跳过异常文件。
+3. 本地 catalog_S1.bin 识别 1,672 个远程包、3 个内置包。1,672 个现有缓存均匹配，未映射 0 项。另将一个真实小包写入临时 Unity 缓存并复查。未下载全量游戏资源或写入真实游戏缓存。
+4. 对 .assets 及 UnityFS 各修改一个 JSON 文本副本，改变字节长度，写回后检查未编辑对象，使用独立库核对 45 个和 4 个 TextAsset 的内容。两份原件摘要不变。
+5. 发布脚本用本地发布者密钥给最终 EXE 的临时清单签名，Rust 端验证签名、目标、文件大小和摘要。测试地址为保留的无效域名，仅用于离线验证。未上传任何文件。另有错误公钥、被改动文件及替换后启动失败的模拟回滚测试。
 
-## 复验命令
+## 复验
 
 ```powershell
-cargo test --release --workspace --locked
-cargo test --release --locked -p lcta-neo corpus -- --ignored --nocapture
-$env:NEO_SAMPLE_ZIP = '本地零协会完整包的绝对路径'
-cargo test --release --locked -p lcta-neo local_import -- --ignored --nocapture
-cargo run --release --example probe -- '可信游戏资源文件路径'
+./build.ps1 -Check
 ./tools/smoke.ps1 -Exe ./release/LCTA_ToolboxNeo.exe
+$env:NEO_SAMPLE_ZIP = '本地零协会完整包路径'
+$env:NEO_UNITY_ASSETS = '游戏 resources.assets 路径'
+$env:NEO_UNITY_BUNDLE = '含 JSON TextAsset 的本地 UnityFS 文件路径'
+$env:NEO_SIGNED = '含签名清单和对应 EXE 的目录'
+cargo test --release --locked -p lcta-neo -- --ignored --nocapture --test-threads=1
 ```
 
-## 尚未验收和未交付范围
+## 仍需外部条件的验证
 
-- 没有覆盖真实 Steam 配置、切换真实汉化、运行游戏或付费调用 LLM。真实游戏渲染、外部下载可用性、公告服务器、7z 线上具体包格式和不同客户端版本仍需实机回归。用户只应选择可信 Unity 文件。
-- Unity 采用 [unityfs](https://crates.io/crates/unityfs/0.1.4) 的 Reader、Bundle、SerializedFile 和 AssetManager。当前实现只读提取 TextAsset。模组限制为 JSON 文本覆盖，未做 UnityFS 重打包或其他类型资源替换。
-- 资源预下载覆盖三语原文，保存在应用缓存，不预热全量 AssetBundle。下载缓存按已完成文件复用，连接失败重试，不支持中途字节级续传。CDN 选择只影响预下载。系统 hosts 保持原状。
-- 翻译支持逐文件和最多 32 份文件的增量批处理。工作台为单个当前草稿加上一份历史草稿。没有后台无提示付费补译、独立训练模型、费用估算或完整角色语料库。
-- 暂无独立启动进度窗口、崩溃日志自动打包、签名自动更新服务及远程仓库发布。升级时关闭程序后替换 EXE。应用数据保留。Windows 代码签名、第三方分发许可复核与联网端到端测试属于正式发布前的工作。
+- 无公开发布源。没有向远程仓库推送代码，未执行生产环境下的跨版本安装。发布者可使用[发布说明](release.md)生成和部署签名清单。离线清单导入也要求版本高于当前程序。
+- 未切换真实汉化、修改真实 Steam 配置、启动真实游戏、请求付费模型或进行人工语义盲评。实际游戏画面、服务器可用性、线上大规模下载和计费必须另行验证。
+- 默认程序更新需要确认安装。自动检查默认关闭。仅处理可信、格式受支持的 TextAsset。未实现通用二进制模组、加密资源编辑、音频编辑或用户自定义规则集。
