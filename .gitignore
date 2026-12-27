@@ -1,0 +1,10 @@
+/target/
+/node_modules/
+/dist/
+/release/
+/test-results/
+*.log
+.env*
+*.local
+/.vs/
+/playwright-report/
