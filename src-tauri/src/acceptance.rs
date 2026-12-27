@@ -1,0 +1,164 @@
+use super::*;
+use std::io::{Read, Write};
+fn fixture() -> Result<tempfile::TempDir> {
+    let t = tempfile::tempdir()?;
+    for d in [
+        "temp",
+        "translations",
+        "database",
+        "logs",
+        "packages",
+        "mods",
+    ] {
+        fs::create_dir_all(t.path().join(d))?
+    }
+    Ok(t)
+}
+#[test]
+fn local_model_and_memory() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let c = Config {
+        endpoint: format!("http://{}/v1", socket.local_addr()?),
+        model: "mock".into(),
+        game: String::new(),
+        ..Default::default()
+    };
+    let worker = std::thread::spawn(move || {
+        let (mut conn, _) = socket.accept().unwrap();
+        let mut raw = vec![0; 16384];
+        let mut offset = 0;
+        loop {
+            let n = conn.read(&mut raw[offset..]).unwrap();
+            if n == 0 {
+                break;
+            }
+            offset += n;
+            let s = String::from_utf8_lossy(&raw[..offset]);
+            if let Some((_, payload)) = s.split_once("\r\n\r\n") {
+                if serde_json::from_str::<Value>(payload).is_ok() {
+                    break;
+                }
+            }
+        }
+        let body = String::from_utf8_lossy(&raw[..offset]);
+        assert!(body.contains("POST /v1/chat/completions"));
+        assert!(body.contains("Enter"));
+        let data =
+            json!({"choices":[{"message":{"content":"{\"items\":[{\"id\":0,\"cn\":\"进入\"}]}"}}]})
+                .to_string();
+        write!(conn,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let input = root.join("EN_UI.json");
+    let doc = json!({"dataList":[{"id":1,"text":"Enter","other":777}]});
+    save(&input, &doc)?;
+    workbench::from_path(root, &input, &c)?;
+    let result = workbench::translate(root, &c, &Job::default(), true, None)?;
+    worker.join().unwrap();
+    assert_eq!(result["rows"][0]["cn"], "进入");
+    workbench::export(root)?;
+    assert_eq!(
+        read(&root.join("translations/output/UI.json"))?["dataList"][0]["other"],
+        777
+    );
+    assert_eq!(read(&input)?, doc);
+    workbench::from_path(root, &input, &c)?;
+    let cached = workbench::translate(root, &c, &Job::default(), false, None)?;
+    assert_eq!(cached["rows"][0]["method"], "记忆");
+    Ok(())
+}
+#[test]
+fn interrupted() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    let j = Job::default();
+    let f = root.join("EN_UI.json");
+    save(&f, &json!({"dataList":[{"id":1,"text":"Enter"}]}))?;
+    let c = Config::default();
+    workbench::from_path(root, &f, &c)?;
+    j.stop.store(true, Ordering::Relaxed);
+    assert!(workbench::translate(root, &c, &j, true, None).is_err());
+    assert!(workbench::export(root).is_err());
+    Ok(())
+}
+#[test]
+fn sample_validation() -> Result<()> {
+    let t = fixture()?;
+    let p = workbench::demo(t.path())?;
+    assert_eq!(p.rows.len(), 6);
+    for u in p.rows {
+        assert!(u.issues.is_empty(), "{:?}", u)
+    }
+    assert!(workbench::export(t.path()).is_err());
+    Ok(())
+}
+#[test]
+#[ignore = "Local installation required, read-only"]
+fn corpus() -> Result<()> {
+    let c = Config::default();
+    let root = lang(&c)?
+        .parent()
+        .unwrap()
+        .join("Assets/Resources_moved/Localize");
+    let t = fixture()?;
+    let mut counts = [0usize; 5];
+    for f in fs::read_dir(root.join("kr"))?.flatten().filter(|e| {
+        e.file_name().to_string_lossy().starts_with("KR_Skills")
+            && e.path().extension().is_some_and(|x| x == "json")
+    }) {
+        let d = read(&f.path())?;
+        if !d["dataList"].is_array() {
+            continue;
+        }
+        if d["dataList"].as_array().unwrap().is_empty() {
+            continue;
+        }
+        let p = match workbench::from_path(t.path(), &f.path(), &c) {
+            Ok(p) => p,
+            Err(e) => {
+                println!("skip {e}");
+                continue;
+            }
+        };
+        counts[0] += 1;
+        for u in &p.rows {
+            counts[1] += 1;
+            counts[2] += usize::from(!u.en.is_empty() && !u.jp.is_empty());
+            if let Some(text) = neo_translation::rule(u) {
+                counts[3] += 1;
+                if neo_translation::validate(u, &text, &p.dict).is_empty() {
+                    counts[4] += 1
+                }
+            }
+        }
+    }
+    println!("files,rows,aligned,generated,valid: {counts:?}");
+    assert!(counts[4] > 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires local archive and game data"]
+fn local_import() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    let j = Job::default();
+    let archive = std::env::var_os("NEO_SAMPLE_ZIP").context("missing fixture")?;
+    let id = packages::import(root, Path::new(&archive), "packages", None, &j)?;
+    let path = root.join("packages").join(id["id"].as_str().unwrap());
+    ensure!(
+        path.join("BattleKeywords.json").is_file(),
+        "Wrong language root"
+    );
+    println!("package files {}", packages::files(&path).count());
+    let cfg = Config::default();
+    let snapshot = gaps::scan(root, &cfg, &j)?;
+    println!(
+        "missing {} across {} files, skipped {}",
+        snapshot["count"],
+        snapshot["files"].as_array().unwrap().len(),
+        snapshot["skipped"]
+    );
+    Ok(())
+}

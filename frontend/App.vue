@@ -1,0 +1,785 @@
+<script setup lang="ts">
+import {
+  ref,
+  computed,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+} from "vue";
+import {
+  Home,
+  Package,
+  Languages,
+  Layers3,
+  Play,
+  SlidersHorizontal,
+  Wrench,
+  Search,
+  ArrowUpRight,
+  ArrowRight,
+  Settings,
+  Plus,
+  History,
+  FolderOpen,
+  Check,
+  CircleAlert,
+  ChevronRight,
+  Sun,
+  Moon,
+  RefreshCcw,
+  RotateCcw,
+  Trash2,
+  X,
+  LoaderCircle,
+  Activity,
+  Download,
+  FileJson,
+  Box,
+  BookOpen,
+  Copy,
+  Terminal,
+  ShieldCheck,
+} from "lucide-vue-next";
+import {
+  request,
+  task,
+  titles,
+  type Action,
+  type Project,
+  type Status,
+  type Config,
+} from "./bridge";
+import Skyline from "./Skyline.vue";
+import Workbench from "./Workbench.vue";
+const nav = [
+  ["首页", Home],
+  ["汉化管理", Package],
+  ["翻译工作台", Languages],
+  ["模组管理", Layers3],
+  ["启动器", Play],
+  ["工具", Wrench],
+  ["任务中心", History],
+  ["设置", Settings],
+] as const;
+const page = ref(0),
+  s = ref<Status>(),
+  form = ref<Config>(),
+  project = ref<Project>(),
+  key = ref(""),
+  search = ref(""),
+  searchEl = ref<HTMLInputElement>();
+const busy = ref<Action>(),
+  stage = ref(""),
+  percent = ref(0),
+  dialog = ref(""),
+  note = ref(""),
+  error = ref(false),
+  dark = ref(true),
+  pending = ref<() => void>();
+const shortcuts = [
+  ["获取汉化", Download, "零协会发布", "llc"],
+  ["翻译文本", Languages, "打开工作台", 2],
+  ["预下载原文", FileJson, "韩 · 英 · 日", "preload"],
+  ["管理模组", Layers3, "文本覆盖", 3],
+] as const;
+const toggles = [
+  [
+    "notice",
+    "启动前同步已缓存的公告",
+    "从 notice.lcta.top 获取译文，保留原公告备份。",
+  ],
+  [
+    "auto_update",
+    "启动前更新汉化",
+    "获取并启用最新零协会版本，会切换当前语言包。",
+  ],
+  ["preload", "启动前预下载原文", "缓存游戏版本对应的 KR、EN 和 JP 文件。"],
+  ["mods", "部署时合并文本模组", "同一文件被多个模组覆盖时停止部署。"],
+] as const;
+const tools = [
+  [
+    "notice_sync",
+    RefreshCcw,
+    "同步公告汉化",
+    "只更新游戏已缓存的公告正文和标题，自动备份原文。",
+  ],
+  [
+    "notice_restore",
+    RotateCcw,
+    "还原公告",
+    "还原由 Neo 管理的公告，跳过后续已变动的文件。",
+  ],
+  ["network", Activity, "网络诊断", "测量资源、公告和 GitHub 端点的响应时间。"],
+  [
+    "preload",
+    Download,
+    "预下载三语原文",
+    "按当前游戏版本下载韩文、英文和日文文本到本地缓存。",
+  ],
+  [
+    "extract",
+    Box,
+    "Unity 文本提取",
+    "选择可信的 UnityFS 或 .assets 文件，提取 TextAsset。",
+  ],
+  [
+    "open",
+    BookOpen,
+    "本地公告翻译",
+    "选择已下载的公告 JSON，在工作台处理文本。",
+  ],
+  [
+    "diagnose",
+    ShieldCheck,
+    "生成诊断报告",
+    "检查游戏、语言包和数据目录，不包含 API 密钥。",
+  ],
+] as const;
+const checks = computed(
+  () =>
+    [
+      ["游戏目录", s.value?.valid ? "已识别" : "需要配置", 7],
+      ["当前语言", s.value?.active || "未选用", 1],
+      ["模型服务", s.value?.config.model || "未配置", 7],
+    ] as const,
+);
+const found = computed(() =>
+  [
+    ...nav.map(([n], i) => ({ n, run: () => go(i) })),
+    ...tools.map(([a, , n]) => ({ n, run: () => act(a, { id: "notice" }) })),
+    { n: "启动游戏", run: () => act("launch") },
+    { n: "下载零协会汉化", run: () => act("llc") },
+    { n: "导入本地语言包", run: () => act("import") },
+  ].filter((t) => t.n.toLowerCase().includes(search.value.toLowerCase())),
+);
+const confirm: Partial<Record<Action, string>> = {
+  clear_cache:
+    "将移除下载缓存、三语预下载和已提取的 Unity 文件。汉化库、译稿和备份都会保留。",
+  batch:
+    "将替换当前工作台草稿。批量翻译会把所选文件的缺失文本和必要上下文发给模型，可能产生费用。通过检查的文件会保存到输出目录。",
+  steam:
+    "请先退出 Steam。将备份最近使用账号的原启动选项，并写入当前 Neo 命令。",
+  steam_restore: "请先退出 Steam。将恢复 Neo 写入前的启动选项。",
+  notice_sync: "从 notice.lcta.top 下载并应用已缓存公告的中文译文。",
+  notice_restore: "将还原由 Neo 写入的本地公告。",
+  demo: "打开示例将替换当前工作台的草稿。已导出文件和已保存的翻译记忆不受影响。",
+  install: "将生成新的 Neo 语言目录并切换游戏语言。原配置会先备份。",
+  change: "切换当前游戏语言并备份原配置。",
+  remove: "备份后卸载所选 Neo 语言包。",
+  restore: "将游戏语言设置恢复至上一次操作前。",
+  translate:
+    "会向设置中的模型服务发送选中文本、相关上下文及命中术语，可能产生费用。",
+  launch: "将按启动器配置准备资源并运行游戏。",
+  llc: "将从 GitHub 获取零协会文本和字体，仅导入本地库。译文遵循 CC BY-NC-SA 4.0。",
+};
+let timer = 0,
+  hide = 0;
+function toast(msg: string, bad = false) {
+  error.value = bad;
+  note.value = msg;
+  clearTimeout(hide);
+  hide = window.setTimeout(() => (note.value = ""), bad ? 9000 : 4200);
+}
+function go(i: number) {
+  dialog.value = "";
+  page.value = i;
+  document.querySelector("main")?.scrollTo(0, 0);
+}
+function theme(v: string) {
+  dark.value =
+    v === "dark" ||
+    (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.mode = dark.value ? "dark" : "light";
+}
+async function refresh() {
+  s.value = await request<Status>("snapshot");
+  if (!form.value) {
+    form.value = { ...s.value.config };
+    theme(form.value.theme);
+  }
+}
+async function act(
+  action: Action,
+  args: Record<string, unknown> = {},
+  yes = false,
+) {
+  if (busy.value) return toast("请等待当前操作结束", true);
+  if (!yes && confirm[action] && (action !== "demo" || s.value?.project)) {
+    pending.value = () => act(action, args, true);
+    dialog.value =
+      confirm[action] +
+      (args.files
+        ? " 文件数 " + (args.files as string[]).length
+        : " " + String(args.id || ""));
+    return;
+  }
+  dialog.value = "";
+  busy.value = action;
+  stage.value = titles[action];
+  percent.value = 0;
+  timer = window.setInterval(async () => {
+    try {
+      const p = await task();
+      if (p && busy.value) {
+        stage.value = p.cancel ? "正在取消…" : p.stage || titles[action];
+        percent.value = p.percent;
+      }
+    } catch {}
+  }, 400);
+  try {
+    const r = await request<{ path?: string; message?: string; file?: string }>(
+      action,
+      args,
+    );
+    if (r.path && form.value) form.value.game = r.path;
+    if (r.file) {
+      project.value = r as Project;
+      go(2);
+    } else if (action === "scan") go(2);
+    if (r.message) toast(r.message);
+    if (action === "save") {
+      key.value = "";
+      theme(form.value!.theme);
+    }
+    await refresh();
+  } catch (e) {
+    if (action === "translate" || action === "batch" || action === "rules") {
+      try {
+        project.value = await request<Project>("project");
+      } catch {}
+    }
+    if (!String(e).includes("已取消选择")) toast(String(e), true);
+    await refresh().catch(() => {});
+  } finally {
+    window.clearInterval(timer);
+    busy.value = undefined;
+  }
+}
+function save(clear = false) {
+  if (
+    !form.value ||
+    !Number.isFinite(form.value.timeout) ||
+    form.value.timeout < 10 ||
+    form.value.timeout > 600
+  )
+    return toast("超时需为 10 到 600 秒", true);
+  act("save", { config: form.value, secret: key.value, clear });
+}
+function toggleTheme() {
+  if (!s.value || !form.value || busy.value) return;
+  const target = dark.value ? "light" : "dark";
+  form.value.theme = target;
+  act("save", { config: { ...s.value.config, theme: target } });
+}
+function command() {
+  dialog.value = "search";
+  search.value = "";
+  nextTick(() => searchEl.value?.focus());
+}
+function hot(e: KeyboardEvent) {
+  if (e.ctrlKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    command();
+  }
+  if (e.key === "Escape") dialog.value = "";
+}
+function time(at: number) {
+  return new Date(at * 1000).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+function copy() {
+  navigator.clipboard.writeText(s.value!.steam).then(
+    () => toast("已复制 Steam 启动项"),
+    () => toast("请手动选中启动项复制", true),
+  );
+}
+onMounted(() => {
+  refresh()
+    .then(() => nextTick())
+    .then(() => request("ready"))
+    .catch((e) => toast(String(e), true));
+  window.addEventListener("keydown", hot);
+});
+onBeforeUnmount(() => {
+  clearInterval(timer);
+  window.removeEventListener("keydown", hot);
+});
+watch(
+  () => form.value?.theme,
+  (v) => v && theme(v),
+);
+</script>
+<template>
+  <aside>
+    <header>
+      <svg viewBox="0 0 40 40" width="32" height="32">
+        <rect width="40" height="40" rx="10" fill="currentColor" />
+        <path
+          d="M10 31V10L30 30V9"
+          stroke="var(--side)"
+          stroke-width="4"
+          fill="none"
+        /></svg
+      >LCTA <span>Neo</span>
+    </header>
+    <button class="search" @click="command">
+      <Search />搜索<kbd>Ctrl K</kbd>
+    </button>
+    <nav>
+      <template v-for="([title, icon], i) in nav" :key="title"
+        ><div v-if="i === 6" class="grow"></div>
+        <small v-if="i === 0 || i === 4">{{
+          i === 0 ? "工作区" : "管理"
+        }}</small>
+        <button :class="{ on: i === page }" @click="go(i)">
+          <component :is="icon" />{{ title
+          }}<i v-if="busy && i === 6"></i></button
+      ></template>
+    </nav>
+    <footer><span>NEO</span> v0.1.0</footer>
+  </aside>
+  <main v-if="s && form">
+    <div class="content">
+      <div class="crumb">
+        <span>LCTA Neo</span><ChevronRight />{{ nav[page][0] }}
+        <div class="grow"></div>
+        <button
+          class="text"
+          :disabled="!!busy"
+          title="切换主题并保存"
+          @click="toggleTheme"
+        >
+          <Sun v-if="dark" /><Moon v-else />
+        </button>
+        <button class="text" title="刷新" :disabled="!!busy" @click="refresh">
+          <RefreshCcw />
+        </button>
+      </div>
+      <template v-if="page === 0">
+        <div class="hero">
+          <Skyline />
+          <div class="fade"></div>
+          <div class="heroText">
+            <div class="eyebrow">
+              <i></i>{{ s.valid ? "游戏已就绪" : "待完成设置" }}
+            </div>
+            <h1>Limbus Company</h1>
+            <p>
+              {{
+                s.valid
+                  ? (s.active || "尚未选择汉化") +
+                    "　/　" +
+                    s.enabled.length +
+                    " 个文本模组"
+                  : "选择游戏安装目录，开始配置汉化。"
+              }}
+            </p>
+            <button class="launch" @click="s.valid ? act('launch') : go(7)">
+              <Play v-if="s.valid" fill="currentColor" /><FolderOpen v-else />{{
+                s.valid ? "启动游戏" : "选择游戏目录"
+              }}
+            </button>
+          </div>
+        </div>
+        <h2>快捷操作</h2>
+        <div class="quick">
+          <button
+            v-for="[title, ic, desc, a] in shortcuts"
+            :key="title"
+            class="card"
+            @click="typeof a === 'number' ? go(a) : act(a)"
+          >
+            <div class="bar"><component :is="ic" /><ArrowUpRight /></div>
+            <b>{{ title }}</b>
+            <p>{{ desc }}</p>
+          </button>
+        </div>
+        <div class="cols">
+          <section>
+            <h2>环境状态</h2>
+            <div class="card rows">
+              <button
+                v-for="[label, v, k] in checks"
+                :key="label"
+                @click="go(k)"
+              >
+                <span>{{ label }}</span
+                ><small class="trim">{{ v }}</small
+                ><ChevronRight />
+              </button>
+            </div>
+          </section>
+          <section>
+            <h2>
+              最近活动
+              <button class="text" @click="go(6)">
+                查看全部<ArrowRight />
+              </button>
+            </h2>
+            <div class="card rows">
+              <div v-if="!s.history.length" class="blank">
+                <History />
+                <p>完成的任务会显示在这里</p>
+              </div>
+              <button v-for="t in s.history.slice(0, 3)" @click="go(6)">
+                <Check v-if="t.ok" /><CircleAlert v-else />{{
+                  titles[t.name as Action]
+                }}<small>{{ time(t.at) }}</small>
+              </button>
+            </div>
+          </section>
+        </div></template
+      >
+      <template v-if="page === 1"
+        ><div class="bar">
+          <div class="grow">
+            <h1>汉化管理</h1>
+            <p>导入到本地库，部署后在游戏中使用。</p>
+          </div>
+          <button @click="act('import', { id: 'directory' })">文件夹</button
+          ><button @click="act('import')"><Plus />导入</button
+          ><button class="primary" @click="act('llc')">
+            <Download />获取汉化
+          </button>
+        </div>
+        <h2>本地库</h2>
+        <section class="card rows">
+          <div class="line" v-for="id in s.packages" :key="id">
+            <Package /><b class="trim grow">{{ id }}</b
+            ><button @click="act('install', { id })">部署并启用</button>
+          </div>
+          <div v-if="s.canApply" class="line">
+            <Languages /><b class="grow">Neo 译文 + 当前语言</b
+            ><button @click="act('install', { id: '@translation' })">
+              合并并启用
+            </button>
+          </div>
+          <div v-if="!s.packages.length && !s.canApply" class="blank">
+            <Package />
+            <p>支持 ZIP、7z 和已解压的语言包</p>
+          </div>
+        </section>
+        <h2>
+          游戏中的语言包
+          <button class="text" @click="act('restore')">
+            <RotateCcw />恢复配置
+          </button>
+        </h2>
+        <section class="card rows">
+          <div v-if="!s.installed.length" class="line">
+            尚未检测到游戏语言包
+          </div>
+          <div v-for="id in s.installed" class="line">
+            <span class="grow">{{ id }}</span
+            ><span v-if="s.active === id" class="pill">当前使用</span
+            ><template v-else
+              ><button @click="act('change', { id })">切换</button
+              ><button
+                v-if="id.startsWith('Neo_')"
+                title="卸载"
+                @click="act('remove', { id })"
+              >
+                <Trash2 /></button
+            ></template>
+          </div></section
+      ></template>
+      <Workbench
+        v-if="page === 2"
+        :status="s"
+        :busy="!!busy"
+        :project="project"
+        @act="act"
+        @settings="go(7)"
+      />
+      <template v-if="page === 3"
+        ><div class="bar">
+          <div class="grow">
+            <h1>文本模组</h1>
+            <p>按游戏语言目录结构导入 JSON 覆盖包。</p>
+          </div>
+          <button @click="act('mod', { id: 'directory' })">
+            <FolderOpen />文件夹</button
+          ><button class="primary" @click="act('mod')">
+            <Plus />导入压缩包
+          </button>
+        </div>
+        <section class="card rows">
+          <div v-if="!s.mods.length" class="empty">
+            <Layers3 />
+            <h2>还没有文本模组</h2>
+            <p>启用后重新部署汉化包，Neo 会先检查覆盖冲突。</p>
+          </div>
+          <div class="line" v-for="id in s.mods">
+            <Box /><b class="grow trim">{{ id }}</b
+            ><button @click="act('toggle', { id })">
+              {{ s.enabled.includes(id) ? "已启用 · 关闭" : "启用" }}
+            </button>
+          </div>
+        </section>
+        <button @click="go(1)">前往部署<ArrowRight /></button
+      ></template>
+      <template v-if="page === 4"
+        ><div class="bar">
+          <h1>启动器</h1>
+          <button class="primary" @click="act('launch')">
+            <Play />启动游戏
+          </button>
+        </div>
+        <h2>工作模式</h2>
+        <section class="card rows">
+          <label v-for="[k, title, desc] of toggles" class="line"
+            ><div class="grow">
+              <b>{{ title }}</b>
+              <p>{{ desc }}</p>
+            </div>
+            <input type="checkbox" class="switch" v-model="form[k]"
+          /></label>
+        </section>
+        <button class="primary" @click="save()">保存启动配置</button>
+        <h2>Steam 启动选项</h2>
+        <section class="card">
+          <p>
+            将以下命令粘贴至 Steam 的游戏属性 › 通用 › 启动选项。移动 EXE
+            后需更新路径。
+          </p>
+          <div class="bar">
+            <input class="mono grow" readonly :value="s.steam" /><button
+              @click="copy"
+            >
+              <Copy />复制
+            </button>
+          </div>
+          <div class="bar steamControls">
+            <button @click="act('steam')">写入并备份</button
+            ><button @click="act('steam_restore')">还原启动项</button>
+          </div>
+        </section></template
+      >
+      <template v-if="page === 5"
+        ><h1>工具</h1>
+        <section class="card rows">
+          <div class="line" v-for="[a, ic, title, desc] of tools">
+            <component :is="ic" />
+            <div class="grow">
+              <b>{{ title }}</b>
+              <p>{{ desc }}</p>
+            </div>
+            <button @click="act(a, { id: 'notice' })">
+              运行<ArrowUpRight />
+            </button>
+          </div>
+        </section>
+        <section class="card rows" v-if="s.network.length">
+          <div v-for="r in s.network" class="line">
+            <b class="grow mono">{{ r.host }}</b
+            ><small>{{ r.status ? "HTTP " + r.status : "未连接" }}</small
+            >{{ r.ms }} ms
+          </div>
+        </section>
+        <div class="bar">
+          <button @click="act('folder', { id: 'extract' })">提取目录</button
+          ><button @click="act('folder', { id: 'logs' })">诊断目录</button>
+        </div></template
+      >
+      <template v-if="page === 6"
+        ><h1>任务中心</h1>
+        <section class="card rows">
+          <div class="line" v-if="!s.history.length">暂无历史记录</div>
+          <div class="line" v-for="t of s.history">
+            <Check v-if="t.ok" /><CircleAlert v-else />
+            <div class="grow wrap">
+              <b>{{ titles[t.name as Action] }}</b>
+              <p>{{ t.message }}</p>
+            </div>
+            <small>{{ time(t.at) }}</small>
+          </div>
+        </section></template
+      >
+      <template v-if="page === 7"
+        ><div class="bar">
+          <h1>设置</h1>
+          <button class="primary" @click="save()"><Check />保存设置</button>
+        </div>
+        <h2>通用</h2>
+        <section class="card settings">
+          <label
+            >游戏目录
+            <div class="bar">
+              <input
+                v-model="form.game"
+                placeholder="LimbusCompany.exe 所在目录"
+              /><button @click="act('choose')"><FolderOpen />选择</button>
+            </div></label
+          >
+          <label
+            >外观<select v-model="form.theme">
+              <option value="dark">深色</option>
+              <option value="light">浅色</option>
+              <option value="system">跟随系统</option>
+            </select></label
+          >
+          <label
+            >应用数据
+            <div class="bar">
+              <input readonly :value="s.root" /><button @click="act('folder')">
+                打开
+              </button>
+            </div></label
+          >
+        </section>
+        <h2>部署时的文本增强</h2>
+        <section class="card settings">
+          <label
+            >紧凑技能标点<input
+              class="switch"
+              v-model="form.spacing"
+              type="checkbox" /></label
+          ><label
+            >技能数字加粗<input
+              class="switch"
+              v-model="form.highlight"
+              type="checkbox"
+          /></label>
+        </section>
+        <p>仅作用于新部署的副本，跳过已有富文本和参数的段落。</p>
+        <h2>翻译服务</h2>
+        <section class="card settings">
+          <label
+            >API 地址<input
+              v-model.trim="form.endpoint"
+              placeholder="https://api.openai.com/v1"
+          /></label>
+          <label
+            >模型名称<input
+              v-model.trim="form.model"
+              placeholder="填写服务商提供的模型 ID"
+          /></label>
+          <label
+            >API Key
+            <div class="bar">
+              <input
+                type="password"
+                autocomplete="off"
+                v-model="key"
+                :placeholder="
+                  s.hasKey ? '已加密保存，留空保持原值' : '本地服务可留空'
+                "
+              /><button v-if="s.hasKey" @click="save(true)">清除</button>
+            </div></label
+          >
+          <label
+            >翻译模式<select v-model="form.mode">
+              <option value="quick">快速 · 单轮翻译</option>
+              <option value="standard">标准 · 问题复核</option>
+              <option value="quality">精校 · 全量二次审校</option>
+            </select></label
+          >
+          <label
+            >默认原文<select v-model="form.lang">
+              <option value="kr">韩国语</option>
+              <option value="jp">日语</option>
+              <option value="en">英语</option>
+            </select></label
+          >
+          <label
+            >请求超时（秒）<input
+              v-model.number="form.timeout"
+              type="number"
+              min="10"
+              max="600"
+          /></label>
+          <label
+            >按文体整理标点<input
+              type="checkbox"
+              class="switch"
+              v-model="form.short"
+          /></label>
+        </section>
+        <p>
+          OpenAI 兼容接口 · 当前翻译记忆 {{ s.memory }} 条 · 密钥仅在当前
+          Windows 用户下可解密。
+        </p>
+        <h2>存储管理</h2>
+        <div class="bar">
+          <button @click="act('clear_cache')">清理下载与提取缓存</button
+          ><button @click="act('folder', { id: 'packages' })">
+            打开汉化库
+          </button>
+        </div>
+        <h2>关于</h2>
+        <p>
+          LCTA Neo 0.1.0 · 独立社区项目。零协会译文由 Localize Limbus Company 按
+          CC BY-NC-SA 4.0 发布。
+        </p></template
+      >
+    </div>
+  </main>
+  <main v-else class="blank">
+    <LoaderCircle class="spin" />
+    <p>正在读取本地数据</p>
+  </main>
+  <div class="status" v-if="busy">
+    <LoaderCircle class="spin" />
+    <div class="grow">
+      <b>{{ stage }}</b
+      ><progress v-if="percent" :value="percent" max="100" />
+    </div>
+    <button
+      v-if="
+        [
+          'llc',
+          'translate',
+          'notice_sync',
+          'batch',
+          'scan',
+          'preload',
+          'network',
+          'import',
+          'install',
+          'mod',
+          'rules',
+        ].includes(busy)
+      "
+      @click="task(true)"
+    >
+      取消
+    </button>
+  </div>
+  <div class="status" :class="{ error }" v-if="note" role="status">
+    <CircleAlert v-if="error" /><Check v-else /><span class="wrap grow">{{
+      note
+    }}</span
+    ><button class="text" @click="note = ''"><X /></button>
+  </div>
+  <div v-if="dialog" class="scrim" @click.self="dialog = ''">
+    <section class="modal card" role="dialog">
+      <template v-if="dialog === 'search'"
+        ><input
+          ref="searchEl"
+          v-model="search"
+          placeholder="搜索页面和操作"
+          @keydown.enter="found[0]?.run()"
+        />
+        <div class="results">
+          <button v-for="r in found" @click="r.run()">
+            {{ r.n }}<ArrowRight />
+          </button>
+          <p v-if="!found.length">没有匹配的结果</p>
+        </div></template
+      >
+      <template v-else
+        ><h2>确认操作</h2>
+        <p class="wrap">{{ dialog }}</p>
+        <div class="bar end">
+          <button @click="dialog = ''">取消</button
+          ><button class="primary" @click="pending?.()">继续</button>
+        </div></template
+      >
+    </section>
+  </div>
+</template>

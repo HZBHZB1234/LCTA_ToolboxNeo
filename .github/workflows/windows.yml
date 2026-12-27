@@ -1,0 +1,21 @@
+name: Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: ./build.ps1 -Check
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LCTA_ToolboxNeo-x64
+          path: release/LCTA_ToolboxNeo.exe
