@@ -346,3 +346,20 @@ button.model-line b {
 .service-strip .model-switch {
   max-width: 100%;
 }
+
+.route-panel {
+  margin-top: 12px;
+  padding: 18px 20px;
+  display: grid;
+  gap: 12px;
+}
+.route-panel .bar {
+  min-width: 0;
+}
+.route-panel select {
+  width: 100%;
+  min-width: 0;
+}
+.route-panel .trim {
+  flex: 1 1 0;
+}

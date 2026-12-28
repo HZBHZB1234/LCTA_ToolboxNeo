@@ -270,3 +270,42 @@ fn one_target_per_job_and_no_key_in_results() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn failover_and_accounting() -> Result<()> {
+    let (t, mut c, s) = test_config()?;
+    c.provider_id = "first".into();
+    c.concurrency = 2000;
+    let (_, mut alt, backup) = test_config()?;
+    alt.provider_id = "second".into();
+    alt.model = "backup".into();
+    alt.concurrency = 20;
+    c.routes.push(alt);
+    let mut pool = Pool::new(&c)?;
+    let j = Job::default();
+    let server = std::thread::spawn(move || -> Result<()> {
+        serve(s.accept()?.0, 1, 402, GOOD)?;
+        for _ in 0..2 {
+            serve(backup.accept()?.0, 1, 200, GOOD)?;
+        }
+        Ok(())
+    });
+    for i in 0..2 {
+        let p = sample(t.path(), &c, i)?;
+        let result = process(t.path(), &c, &j, vec![p], true, None, &mut pool)?;
+        assert_eq!(result[0].rows[0].cn, "打开");
+        assert_eq!(pool.lane.window, 20);
+    }
+    server.join().unwrap()?;
+    assert_eq!(j.events.lock().unwrap().len(), 1);
+    let db = db(t.path())?;
+    assert_eq!(
+        db.query_row(
+            "select count(*) from usage_log where provider='second' and model='backup'",
+            [],
+            |r| r.get::<_, usize>(0)
+        )?,
+        2
+    );
+    Ok(())
+}

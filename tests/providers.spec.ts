@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import catalog from "../src-tauri/src/providers/catalog.json" with { type: "json" };
+import catalog from "../crates/engine/src/providers/catalog.json" with { type: "json" };
 async function openSettings(page: Page) {
   await page.addInitScript((catalog) => {
     const state: any = {
@@ -72,6 +72,10 @@ async function openSettings(page: Page) {
               ] = profile;
             profile.hasKey = !!a.secret || (!!profile.hasKey && !a.clear);
             if (a.activate) api.active = profile.id;
+          }
+          if (a.op === "fallback") {
+            api.fallback = a.enabled;
+            api.backups = a.backups;
           }
           if (a.op === "activate") {
             api.active = a.id;
@@ -146,6 +150,11 @@ for (const width of [1160, 880])
     await modal.getByPlaceholder("选择或手填模型 ID").fill("local-chat");
     await modal.getByText("直接保存").click();
     await expect(section.locator("article")).toHaveCount(2);
+    await section.getByLabel("自动回退").check();
+    await section.getByLabel("添加备用模型").selectOption({ index: 1 });
+    await expect(section.locator(".route-panel")).toContainText(
+      "本机推理 / local-chat",
+    );
     await section.scrollIntoViewIfNeeded();
     await page.screenshot({ path: "test-results/services-" + width + ".png" });
     await section.getByRole("button", { name: "测试翻译" }).first().click();

@@ -1,0 +1,18 @@
+[package]
+name="neo-engine"
+version="0.6.0"
+edition="2021"
+
+[dependencies]
+neo-translation = {path="../translation"}
+serde.workspace=true
+serde_json.workspace=true
+regex.workspace=true
+sha2.workspace=true
+anyhow.workspace=true
+tempfile.workspace=true
+reqwest = {version="0.12", default-features=false, features=["blocking","json","rustls-tls","rustls-tls-native-roots","gzip","brotli"]}
+walkdir = "2"
+rusqlite = { version="0.37", features=["bundled"] }
+tokio = {version="1",features=["rt-multi-thread","time","sync","macros"]}
+aho-corasick = "1"

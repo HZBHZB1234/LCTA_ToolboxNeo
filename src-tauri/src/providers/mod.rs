@@ -1,20 +1,13 @@
-//! Only the active account is resolved into an immutable job configuration.
-//! No model routing or automatic account failover.
+//! Resolve the ordered, explicitly enabled accounts into a job snapshot.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::collections::BTreeMap;
 mod models;
-pub(crate) mod wire;
 use models::Model;
+pub use neo_engine::providers::*;
 #[cfg(test)]
 mod tests;
 
-static CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("catalog.json")).expect("built-in provider catalog")
-});
-fn preset(id: &str) -> Option<&'static Value> {
-    CATALOG.iter().find(|e| e["id"] == id)
-}
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct Price {
@@ -73,6 +66,10 @@ struct Account {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Registry {
+    #[serde(default)]
+    fallback: bool,
+    #[serde(default)]
+    backups: Vec<String>,
     active: String,
     accounts: Vec<Account>,
 }
@@ -92,38 +89,6 @@ fn generate_id() -> Result<String> {
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
         .map_err(|_| anyhow!("无法创建供应商编号"))?;
     Ok(bytes.iter().map(|x| format!("{x:02x}")).collect())
-}
-pub fn normalize(endpoint: &str) -> Result<String> {
-    let trimmed = endpoint.trim();
-    ensure!(
-        !trimmed.contains(['\\', '?', '#', '@'])
-            && !trimmed.chars().any(char::is_whitespace)
-            && trimmed.len() < 1024,
-        "服务地址不能包含凭据、空格、查询参数或片段"
-    );
-    let url = reqwest::Url::parse(trimmed).context("请填写完整的 API 地址")?;
-    let host = url.host_str().context("服务地址缺少域名")?;
-    ensure!(
-        (url.scheme() == "https"
-            || url.scheme() == "http" && matches!(host, "127.0.0.1" | "localhost" | "[::1]"))
-            && url.username().is_empty()
-            && url.password().is_none(),
-        "仅本机服务允许 HTTP，远程服务请使用 HTTPS"
-    );
-    let mut s = url.as_str().trim_end_matches('/').to_string();
-    for tail in ["/chat/completions", "/messages", "/models"] {
-        if let Some(base) = s.strip_suffix(tail) {
-            s = base.trim_end_matches('/').to_owned();
-            break;
-        }
-    }
-    while s.ends_with("/v1/v1") {
-        s.truncate(s.len() - 3)
-    }
-    Ok(s)
-}
-fn valid_id(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 320 && !s.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 fn validate(p: &mut Profile, saving: bool) -> Result<()> {
     p.endpoint = normalize(&p.endpoint)?;
@@ -162,11 +127,13 @@ fn validate(p: &mut Profile, saving: bool) -> Result<()> {
     );
     ensure!(!saving || valid_id(&p.model), "请选择模型或手动输入模型 ID");
     ensure!(
-        (1..=128).contains(&p.concurrency)
+        (1..=4096).contains(&p.concurrency)
+            && (p.kind != "go" || p.concurrency <= 20)
+            && (p.kind != "deepseek" || p.concurrency <= 2000)
             && p.rpm <= 1_000_000
             && p.tpm <= 10_000_000_000
             && (10..=600).contains(&p.timeout),
-        "请检查并发、限流和超时"
+        "请检查并发、限流和超时。DeepSeek 上限 2000，OpenCode Go 上限 20"
     );
     ensure!(
         matches!(
@@ -222,6 +189,7 @@ impl Profile {
     }
     fn apply(&self, c: &mut Config) {
         c.provider_id = self.id.clone();
+        c.account_name = self.name.clone();
         c.provider_kind = self.kind.clone();
         c.protocol = self.protocol.clone();
         c.reasoning = self.reasoning.clone();
@@ -376,6 +344,8 @@ pub fn effective(root: &Path, mut c: Config) -> Result<Config> {
             let copied = !sealed.is_empty();
             let book = Registry {
                 active: p.id.clone(),
+                fallback: false,
+                backups: vec![],
                 accounts: vec![Account { profile: p, sealed }],
             };
             save(&file, &book)?;
@@ -388,7 +358,18 @@ pub fn effective(root: &Path, mut c: Config) -> Result<Config> {
     if file.exists() {
         let book = load(root)?;
         if !book.active.is_empty() {
-            book.find(&book.active)?.profile.apply(&mut c)
+            book.find(&book.active)?.profile.apply(&mut c);
+            if book.fallback {
+                for id in &book.backups {
+                    if id == &book.active {
+                        continue;
+                    }
+                    let mut alt = c.clone();
+                    alt.routes.clear();
+                    book.find(id)?.profile.apply(&mut alt);
+                    c.routes.push(alt);
+                }
+            }
         } else {
             c.model.clear();
             c.endpoint.clear();
@@ -409,7 +390,9 @@ pub fn view(root: &Path) -> Result<Value> {
             p
         })
         .collect::<Vec<_>>();
-    Ok(json!({"active":book.active,"accounts":accounts,"catalog":&*CATALOG}))
+    Ok(
+        json!({"fallback":book.fallback,"backups":book.backups,"active":book.active,"accounts":accounts,"catalog":&*CATALOG}),
+    )
 }
 pub fn execute(root: &Path, c: &Config, args: &Value) -> Result<Value> {
     let op = args["op"].as_str().unwrap_or("");
@@ -429,7 +412,21 @@ pub fn execute(root: &Path, c: &Config, args: &Value) -> Result<Value> {
             Command::new("explorer.exe").arg(url).spawn()?;
             return Ok(json!({}));
         }
+        "fallback" => {
+            let ids: Vec<String> = serde_json::from_value(args["backups"].clone())?;
+            let mut seen = std::collections::HashSet::new();
+            for id in &ids {
+                let p = &book.find(id)?.profile;
+                ensure!(
+                    valid_id(&p.model) && seen.insert(id),
+                    "备用账号重复或未选择模型"
+                );
+            }
+            book.fallback = args["enabled"] == true;
+            book.backups = ids;
+        }
         "delete" => {
+            book.backups.retain(|v| v != id);
             book.find(id)?;
             book.accounts.retain(|a| a.profile.id != id);
             if book.active == id {

@@ -1,0 +1,8 @@
+[package]
+name = "lcta-engine"
+version = "0.6.0"
+edition = "2021"
+[dependencies]
+neo-engine = {path="../engine"}
+serde_json.workspace=true
+anyhow.workspace=true

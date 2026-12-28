@@ -174,60 +174,54 @@ impl Dictionary {
     pub fn new(c: &Config) -> Self {
         let tags = glossary(c);
         let mut words = Words::default();
-        if let Ok(l) = lang(c) {
-            let active = packages::active(c);
-            if name(&active).is_ok() {
-                let original = l.parent().unwrap().join("Assets/Resources_moved/Localize");
-                for e in fs::read_dir(l.join(active)).into_iter().flatten().flatten() {
-                    let file = e.file_name().to_string_lossy().into_owned();
-                    if !file.ends_with(".json")
-                        || ![
-                            "BattleKeywords",
-                            "AssociationName",
-                            "Personality",
-                            "Personalities",
-                            "Character",
-                            "Buf",
-                            "Abnormality",
-                            "EGOgift",
-                            "Item",
-                            "Skills",
-                            "Passive",
-                            "UnitKeyword",
-                            "GachaTitle",
-                        ]
-                        .iter()
-                        .any(|p| file.starts_with(p))
-                    {
-                        continue;
-                    }
-                    let Ok(cn) = read(&e.path()) else { continue };
-                    let cn = align(&file, &cn, "kr", &[])
-                        .into_iter()
-                        .filter(|u| {
-                            is_name(u)
-                                || ((file.starts_with("AssociationName")
-                                    || file.starts_with("UnitKeyword"))
-                                    && u.label.ends_with("/content"))
-                                || (file.starts_with("Personalities")
-                                    && u.label.ends_with("/title"))
-                        })
-                        .map(|u| (u.label, u.kr))
-                        .collect::<HashMap<_, _>>();
-                    if cn.is_empty() {
-                        continue;
-                    }
-                    for locale in ["kr", "jp", "en"] {
-                        let path = original.join(locale).join(format!(
-                            "{}_{}",
-                            locale.to_uppercase(),
-                            file
-                        ));
-                        let Ok(raw) = read(&path) else { continue };
-                        for row in align(&file, &raw, "kr", &[]) {
-                            if let Some(t) = cn.get(&row.label) {
-                                words.add(domain(&file, &row), &row.kr, t)
-                            }
+        if let Ok((original, l)) = paths(c) {
+            for e in fs::read_dir(l).into_iter().flatten().flatten() {
+                let file = e.file_name().to_string_lossy().into_owned();
+                if !file.ends_with(".json")
+                    || ![
+                        "BattleKeywords",
+                        "AssociationName",
+                        "Personality",
+                        "Personalities",
+                        "Character",
+                        "Buf",
+                        "Abnormality",
+                        "EGOgift",
+                        "Item",
+                        "Skills",
+                        "Passive",
+                        "UnitKeyword",
+                        "GachaTitle",
+                    ]
+                    .iter()
+                    .any(|p| file.starts_with(p))
+                {
+                    continue;
+                }
+                let Ok(cn) = read(&e.path()) else { continue };
+                let cn = align(&file, &cn, "kr", &[])
+                    .into_iter()
+                    .filter(|u| {
+                        is_name(u)
+                            || ((file.starts_with("AssociationName")
+                                || file.starts_with("UnitKeyword"))
+                                && u.label.ends_with("/content"))
+                            || (file.starts_with("Personalities") && u.label.ends_with("/title"))
+                    })
+                    .map(|u| (u.label, u.kr))
+                    .collect::<HashMap<_, _>>();
+                if cn.is_empty() {
+                    continue;
+                }
+                for locale in ["kr", "jp", "en"] {
+                    let path =
+                        original
+                            .join(locale)
+                            .join(format!("{}_{}", locale.to_uppercase(), file));
+                    let Ok(raw) = read(&path) else { continue };
+                    for row in align(&file, &raw, "kr", &[]) {
+                        if let Some(t) = cn.get(&row.label) {
+                            words.add(domain(&file, &row), &row.kr, t)
                         }
                     }
                 }

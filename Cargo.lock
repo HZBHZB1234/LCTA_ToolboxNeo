@@ -2270,14 +2270,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "lcta-engine"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "neo-engine",
+ "serde_json",
+]
+
+[[package]]
 name = "lcta-neo"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
  "base64 0.22.1",
  "junction",
  "md-5",
+ "neo-engine",
  "neo-translation",
  "regex",
  "reqwest 0.12.28",
@@ -2653,6 +2663,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "neo-engine"
+version = "0.6.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "neo-translation",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "walkdir",
 ]
 
 [[package]]

@@ -8,12 +8,12 @@ use neo_translation::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
-pub(crate) struct Planner {
+pub struct Planner {
     candidates: BTreeMap<(Domain, String), Unit>,
     existing: Words,
     chapters: BTreeMap<String, String>,
 }
-pub(crate) struct Plan {
+pub struct Plan {
     index: Index,
     briefs: BTreeMap<String, String>,
 }

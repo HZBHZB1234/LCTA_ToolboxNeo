@@ -1,0 +1,40 @@
+name: Engine
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            source: lcta-engine
+            asset: lcta-engine-linux-x64
+          - os: windows-latest
+            source: lcta-engine.exe
+            asset: lcta-engine-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: engine-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            engine-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - run: cargo test --locked --release -p neo-engine -p neo-translation -p lcta-engine
+      - run: cargo build --locked --release -p lcta-engine
+      - shell: bash
+        run: |
+          cp target/release/${{ matrix.source }} ${{ matrix.asset }}
+          ./${{ matrix.asset }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}

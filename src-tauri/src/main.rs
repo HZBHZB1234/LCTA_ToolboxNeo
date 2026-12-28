@@ -6,10 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 #[cfg(test)]
 mod acceptance;
@@ -33,32 +30,9 @@ mod storage;
 mod transfer;
 mod unity;
 mod update;
-mod workbench;
+use neo_engine::{stamp, workbench, Job};
 use storage::*;
 
-#[derive(Default)]
-struct Job {
-    stop: AtomicBool,
-    stats: Mutex<Value>,
-    wake: tokio::sync::Notify,
-    dispatching: AtomicBool,
-    progress: Mutex<(String, u32)>,
-}
-impl Job {
-    fn set(&self, text: &str, pct: u32) {
-        *self.progress.lock().unwrap_or_else(|p| p.into_inner()) = (text.to_owned(), pct)
-    }
-    fn check(&self) -> Result<()> {
-        ensure!(!self.stop.load(Ordering::Relaxed), "已取消操作");
-        Ok(())
-    }
-}
-fn stamp() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-}
 struct App {
     root: PathBuf,
     running: Mutex<Option<Arc<Job>>>,
@@ -266,11 +240,11 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
                 v.auto_update = false
             }
             ensure!(
-                (1..=128).contains(&v.concurrency)
+                (1..=4096).contains(&v.concurrency)
                     && v.rpm <= 1000000
                     && v.tpm <= 10000000000
                     && (10..=600).contains(&v.timeout),
-                "并发需在 1 到 128 之间，请检查速率和超时设置"
+                "并发需在 1 到 4096 之间，请检查速率和超时设置"
             );
             v.presets.sort_unstable();
             v.presets.dedup();
@@ -554,7 +528,7 @@ fn task(state: tauri::State<App>, cancel: bool) -> Value {
             j.wake.notify_one()
         }
         let p = j.progress.lock().unwrap_or_else(|p| p.into_inner());
-        json!({"stats":*j.stats.lock().unwrap(),"stage":p.0,"percent":p.1,"cancel":j.stop.load(Ordering::Relaxed)})
+        json!({"stats":*j.stats.lock().unwrap(),"stage":if let Some(last)=j.events.lock().unwrap().last(){format!("已回退 · {} · {}",last["reason"].as_str().unwrap_or_default(),p.0)}else{p.0.clone()},"percent":p.1,"cancel":j.stop.load(Ordering::Relaxed)})
     } else {
         Value::Null
     }

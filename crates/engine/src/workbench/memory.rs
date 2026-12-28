@@ -137,15 +137,23 @@ pub(super) fn contexts(rows: &[Unit], dict: &Glossary) -> HashMap<String, Source
 }
 
 fn key(p: &Project, c: &Config, u: &Unit) -> Result<String> {
-    let context = p
-        .contexts
+    scoped_key(&p.relative, &p.contexts, &p.chapter, c, u)
+}
+pub(super) fn scoped_key(
+    relative: &str,
+    contexts: &std::collections::HashMap<String, SourceContext>,
+    chapter: &str,
+    c: &Config,
+    u: &Unit,
+) -> Result<String> {
+    let context = contexts
         .get(context_id(u))
         .ok_or_else(|| anyhow::anyhow!("原文上下文缺失，请重新打开文件"))?;
     let scope = serde_json::to_string(&(
         KEY_VERSION,
-        &p.relative,
+        relative,
         &context.digest,
-        &p.chapter,
+        chapter,
         &u.hints,
         &c.model,
         &c.mode,

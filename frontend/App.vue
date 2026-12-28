@@ -320,9 +320,16 @@ async function act(
     const selected = s.value?.services?.accounts.find(
       (v) => v.id === s.value?.services?.active,
     );
-    const target = [selected?.name, selected?.model]
-      .filter(Boolean)
-      .join(" / ");
+    const service = s.value?.services;
+    const backups = service?.fallback
+      ? service.backups
+          ?.filter((id) => id !== selected?.id)
+          .map((id) => service.accounts.find((p) => p.id === id))
+          .map((p) => p?.name + " / " + p?.model)
+      : [];
+    const target =
+      [selected?.name, selected?.model].filter(Boolean).join(" / ") +
+      (backups?.length ? "（故障时依次转交 " + backups.join(" → ") + "）" : "");
     pending.value = () => act(action, args, true);
     dialog.value =
       (action === "batch"

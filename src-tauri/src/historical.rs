@@ -15,6 +15,7 @@ fn replay() -> Result<()> {
         fs::create_dir_all(root.join(d))?
     }
     let c = Config {
+        credential: Some(key),
         game: game.display().to_string(),
         model: "deepseek-v4.1-flash".into(),
         endpoint: "https://opencode.ai/inference/go/openai/v1".into(),

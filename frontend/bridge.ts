@@ -106,7 +106,13 @@ export type Totals = {
   allowance: number | null;
 };
 export type Status = {
-  services?: { accounts: Profile[]; active: string; catalog: Preset[] };
+  services?: {
+    fallback?: boolean;
+    backups?: string[];
+    accounts: Profile[];
+    active: string;
+    catalog: Preset[];
+  };
   byAccount?: Totals[];
   version: string;
   pendingVersion?: string;

@@ -130,7 +130,17 @@ fn seed(
         }
         let k = &keys[i];
         if only.is_none() {
-            if let Some(cn) = memory::lookup(db, k)? {
+            let mut cached = memory::lookup(db, k)?;
+            for alt in &c.routes {
+                if cached.is_some() {
+                    break;
+                }
+                cached = memory::lookup(
+                    db,
+                    &memory::scoped_key(&p.relative, &p.contexts, &p.chapter, alt, u)?,
+                )?;
+            }
+            if let Some(cn) = cached {
                 u.cn = cn;
                 u.method = "记忆".into()
             } else if let Some(cn) = rule(u) {
@@ -161,10 +171,10 @@ fn seed(
     })
 }
 enum Save {
-    Usage(Value),
+    Usage(Arc<Config>, Value),
     Rows(Vec<String>, Vec<Unit>),
 }
-fn writer(root: &Path, c: &Config, _j: &Job, rx: std::sync::mpsc::Receiver<Save>) -> Result<()> {
+fn writer(root: &Path, _c: &Config, _j: &Job, rx: std::sync::mpsc::Receiver<Save>) -> Result<()> {
     let mut db = db(root)?;
     // Group adjacent completions and accounting records into one short transaction.
     while let Ok(first) = rx.recv() {
@@ -176,7 +186,7 @@ fn writer(root: &Path, c: &Config, _j: &Job, rx: std::sync::mpsc::Receiver<Save>
         let tx = db.transaction()?;
         for msg in pending {
             match msg {
-                Save::Usage(value) => record(&tx, c, &value)?,
+                Save::Usage(cfg, value) => record(&tx, &cfg, &value)?,
                 Save::Rows(keys, rows) => {
                     memory::insert(&tx, &keys, &rows, 0..rows.len(), &Job::default())?
                 }
@@ -299,6 +309,7 @@ fn metrics(
     done: usize,
     total: usize,
     start: Instant,
+    cfg: &Config,
 ) {
     let seconds = start.elapsed().as_secs_f64().max(0.001);
     let speed = done as f64 / seconds;
@@ -306,8 +317,8 @@ fn metrics(
     *j.stats.lock().unwrap() = json!({"completed":done,"total":total,"active":active,"limit":limit,"speed":speed,"eta":if speed>0.{Some(((total-done)as f64/speed).ceil() as u64)}else{None}});
     j.set(
         &format!(
-            "翻译 {} 份文件 · {done}/{total} · 并发 {active}/{limit}",
-            file_count
+            "{} · {} · {done}/{total} · 并发 {active}/{limit} · {} 文件",
+            cfg.account_name, cfg.model, file_count
         ),
         percent as u32,
     )
@@ -320,23 +331,18 @@ async fn pump(
     q: &mut VecDeque<Batch>,
     feed: Option<&Feed>,
     tx: &std::sync::mpsc::SyncSender<Save>,
-    limits: &mut Limits,
-    http: &reqwest::Client,
-    target: &mut Option<Arc<Target>>,
+    lane: &mut Lane,
 ) -> Result<()> {
     if q.is_empty() && feed.is_none() {
         return Ok(());
     }
     #[cfg(test)]
     let trace = root.join("trace").is_dir();
-    let target = match target {
-        Some(v) => {
-            v.check(c)?;
-            v.clone()
-        }
-        slot => slot.insert(Arc::new(Target::open(root, c)?)).clone(),
-    };
-    let limit = c.concurrency.clamp(1, 128);
+    let primary = c;
+    let mut switching = None::<String>;
+    let mut failures = 0usize;
+    let mut limited_rounds = 0;
+    let mut throttled = false;
     let mut tasks = JoinSet::new();
     // This marker is released as soon as dispatch stops, before disk flush and draft saving.
     struct Dispatch<'a>(&'a Job);
@@ -359,74 +365,114 @@ async fn pump(
         })
         .sum();
     let mut done = total - pending;
-    let mut rate_delay = Instant::now();
+
     let mut n = states.len();
     let mut eof = feed.is_none();
     loop {
         j.check()?;
-        if let Some(f) = feed {
-            while !eof && states.len() < limit + 8 && q.len() < limit * 3 {
-                j.check()?;
-                match f.input.try_recv() {
-                    Ok(next) => {
-                        let (i, s, batches) = next?;
-                        n += 1;
-                        total += s.p.rows.len();
-                        done += s.p.rows.len() - s.copies.values().map(Vec::len).sum::<usize>();
-                        if s.remaining == 0 {
-                            f.finish(i, s.p)?
-                        } else {
-                            states.insert(i, s);
-                            q.extend(batches)
-                        }
+        // Drain already paid requests before handing unsent work to the next account.
+        if tasks.is_empty() {
+            if let Some(reason) = switching.take() {
+                lane.advance(primary, j, reason)?;
+                failures = 0;
+                limited_rounds = 0;
+                throttled = false;
+                for b in q.iter_mut() {
+                    b.attempt = 0;
+                    b.ready = Instant::now();
+                }
+            }
+            if lane.target.is_none() {
+                let cfg = lane.current.as_ref();
+                match Target::open(root, cfg) {
+                    Ok(t) => {
+                        lane.target = Some(Arc::new(t));
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => eof = true,
+                    Err(e) if lane.index < primary.routes.len() => {
+                        switching = Some(e.to_string());
+                        continue;
+                    }
+                    Err(e) => return Err(e),
                 }
             }
         }
-        let mut attempts = q.len();
-        while attempts > 0 && tasks.len() < limit && rate_delay <= Instant::now() {
-            attempts -= 1;
-            let b = q.pop_front().unwrap();
-            if b.ready > Instant::now() {
-                q.push_back(b);
-                continue;
+        let c = lane.current.as_ref();
+        let target = lane.target.as_ref().context("尚未连接供应商")?;
+        target.check(c)?;
+        let http = &lane.http;
+        let limit = lane.window;
+        let limits = &mut lane.limits;
+        let rate_delay = lane.delay;
+        if Instant::now() >= rate_delay {
+            throttled = false;
+        }
+        if switching.is_none() {
+            if let Some(f) = feed {
+                while !eof && states.len() < (limit + 8).min(512) && q.len() < (limit * 3).min(8192)
+                {
+                    j.check()?;
+                    match f.input.try_recv() {
+                        Ok(next) => {
+                            let (i, s, batches) = next?;
+                            n += 1;
+                            total += s.p.rows.len();
+                            done += s.p.rows.len() - s.copies.values().map(Vec::len).sum::<usize>();
+                            if s.remaining == 0 {
+                                f.finish(i, s.p)?
+                            } else {
+                                states.insert(i, s);
+                                q.extend(batches)
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => eof = true,
+                    }
+                }
             }
-            j.check()?;
-            let p = &states[&b.file].p;
-            let body = payload(c, p, &b.ids, b.review);
-            let cost = if c.tpm == 0 {
-                0
-            } else {
-                (tokens(&body.to_string())
-                    + b.ids
-                        .iter()
-                        .map(|i| tokens(p.rows[*i].source()) + 18)
-                        .sum::<usize>()) as u64
-            };
-            if c.tpm > 0 && cost > c.tpm && b.ids.len() > 1 {
-                split(q, b);
-                continue;
-            }
-            ensure!(
-                c.tpm == 0 || cost <= c.tpm,
-                "单条输入超出每分钟 Token 预算，请提高上限"
-            );
-            let sent = Instant::now();
-            if !limits.admit(c, cost, sent) {
-                if c.tpm > 0 && (c.rpm == 0 || limits.window.len() < c.rpm as usize) {
+            let mut attempts = q.len();
+            while attempts > 0 && tasks.len() < limit && rate_delay <= Instant::now() {
+                attempts -= 1;
+                let b = q.pop_front().unwrap();
+                if b.ready > Instant::now() {
                     q.push_back(b);
-                    attempts = attempts.min(8);
                     continue;
                 }
-                q.push_front(b);
-                break;
+                j.check()?;
+                let p = &states[&b.file].p;
+                let body = payload(c, p, &b.ids, b.review);
+                let cost = if c.tpm == 0 {
+                    0
+                } else {
+                    (tokens(&body.to_string())
+                        + b.ids
+                            .iter()
+                            .map(|i| tokens(p.rows[*i].source()) + 18)
+                            .sum::<usize>()) as u64
+                };
+                if c.tpm > 0 && cost > c.tpm && b.ids.len() > 1 {
+                    split(q, b);
+                    continue;
+                }
+                ensure!(
+                    c.tpm == 0 || cost <= c.tpm,
+                    "单条输入超出每分钟 Token 预算，请提高上限"
+                );
+                let sent = Instant::now();
+                if !limits.admit(c, cost, sent) {
+                    if c.tpm > 0 && (c.rpm == 0 || limits.window.len() < c.rpm as usize) {
+                        q.push_back(b);
+                        attempts = attempts.min(8);
+                        continue;
+                    }
+                    q.push_front(b);
+                    break;
+                }
+                j.check()?;
+                tasks.spawn(send(http.clone(), target.clone(), body, b, sent));
             }
-            j.check()?;
-            tasks.spawn(send(http.clone(), target.clone(), body, b, sent));
         }
-        metrics(j, n, tasks.len(), limit, done, total, start);
+        metrics(j, n, tasks.len(), limit, done, total, start, c);
+
         if tasks.is_empty() {
             if q.is_empty() && eof {
                 break;
@@ -466,22 +512,58 @@ async fn pump(
                     );
                 }
                 limits.account(sent, reply["usage"]["total_tokens"].as_u64());
-                tx.send(Save::Usage(reply["usage"].clone()))
+                failures = 0;
+                if !throttled && Instant::now() >= lane.delay {
+                    lane.window = (lane.window + 1).min(c.concurrency.clamp(1, 4096));
+                    limited_rounds = 0;
+                }
+                tx.send(Save::Usage(lane.current.clone(), reply["usage"].clone()))
                     .map_err(|_| anyhow!("用量记录失败"))?;
                 decode(&reply, &batch.ids)
             }
             Err(e) => {
+                let too_large = status == 413;
+                let temporary = matches!(status, 0 | 408 | 429 | 500..=599);
+                if switching.is_some() && (temporary || matches!(status, 401..=404 | 451)) {
+                    q.push_back(batch);
+                    continue;
+                }
+                if matches!(status, 401..=404 | 451) && lane.index < primary.routes.len() {
+                    switching = Some(format!("HTTP {status}"));
+                    q.push_back(batch);
+                    continue;
+                }
                 if fatal {
                     return Err(e);
                 }
-                let too_large = status == 413;
+                let limited = status == 429;
+                if temporary {
+                    failures += 1;
+                    if limited && !throttled {
+                        limited_rounds += 1;
+                        throttled = true;
+                        lane.window = (limit / 2).max(1);
+                    }
+                    if (limited && (limited_rounds >= 3 || retry > 120)
+                        || !limited && failures >= 3
+                        || batch.attempt >= 3)
+                        && lane.index < primary.routes.len()
+                    {
+                        switching = Some(if status == 0 {
+                            "网络故障".into()
+                        } else {
+                            format!("HTTP {status}")
+                        });
+                        q.push_back(batch);
+                        continue;
+                    }
+                }
                 if !too_large && batch.attempt < 3 {
-                    let limited = status == 429;
                     let wait = retry.max(1u64 << batch.attempt);
                     ensure!(wait < 86400, "服务要求延迟时间过长，请稍后继续");
                     batch.ready = Instant::now() + Duration::from_secs(wait);
                     if limited {
-                        rate_delay = batch.ready
+                        lane.delay = lane.delay.max(batch.ready);
                     }
                     batch.attempt += 1;
                     q.push_back(batch);
@@ -551,7 +633,11 @@ async fn pump(
             let key = &s.keys[i];
             done += s.copies[key].len();
             if u.issues.is_empty() {
-                keys.push(key.clone());
+                keys.push(if lane.index == 0 {
+                    key.clone()
+                } else {
+                    memory::scoped_key(&s.p.relative, &s.p.contexts, &s.p.chapter, c, u)?
+                });
                 rows.push(u.clone());
             }
             let cn = u.cn.clone();
@@ -611,9 +697,7 @@ pub(super) fn process(
                 &mut q,
                 None,
                 &tx,
-                &mut pool.limits,
-                &pool.http,
-                &mut pool.target,
+                &mut pool.lane,
             ));
             drop(tx);
             handle.join().map_err(|_| anyhow!("数据库线程中断"))??;
@@ -639,36 +723,63 @@ pub(super) fn process(
         .map(|n| states.remove(&n).unwrap().p)
         .collect())
 }
-pub(crate) struct Pool {
-    http: reqwest::Client,
+struct Lane {
+    index: usize,
+    current: Arc<Config>,
     target: Option<Arc<Target>>,
-    rt: tokio::runtime::Runtime,
     limits: Limits,
+    window: usize,
+    delay: Instant,
+    http: reqwest::Client,
 }
-impl Pool {
-    pub(crate) fn new(c: &Config) -> Result<Self> {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(3)
-            .enable_all()
-            .build()?;
+impl Lane {
+    fn new(c: &Config, index: usize) -> Result<Self> {
         let mut builder = reqwest::Client::builder();
         if c.endpoint.starts_with("http://") {
-            builder = builder.no_proxy().tls_built_in_root_certs(false);
+            builder = builder.no_proxy().tls_built_in_root_certs(false)
         }
+        let ceiling = c.concurrency.clamp(1, 4096);
         let http = builder
             .timeout(Duration::from_secs(c.timeout.clamp(10, 600)))
-            .pool_max_idle_per_host(c.concurrency.clamp(1, 128))
+            .pool_max_idle_per_host(ceiling)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
-            http,
+            index,
+            current: Arc::new(c.clone()),
             target: None,
-            rt,
             limits: Limits::default(),
+            window: ceiling.min(32),
+            delay: Instant::now(),
+            http,
+        })
+    }
+    fn advance(&mut self, primary: &Config, j: &Job, reason: String) -> Result<()> {
+        let next = primary
+            .routes
+            .get(self.index)
+            .context("所有供应商均不可用")?;
+        let event = json!({"from":self.current.account_name,"to":next.account_name,"model":next.model,"reason":reason,"concurrency":next.concurrency});
+        j.events.lock().unwrap().push(event);
+        *self = Self::new(next, self.index + 1)?;
+        Ok(())
+    }
+}
+pub struct Pool {
+    rt: tokio::runtime::Runtime,
+    lane: Lane,
+}
+impl Pool {
+    pub fn new(c: &Config) -> Result<Self> {
+        Ok(Self {
+            rt: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(3)
+                .enable_all()
+                .build()?,
+            lane: Lane::new(c, 0)?,
         })
     }
 }
-
 type Input = Result<(usize, Session, VecDeque<Batch>)>;
 struct Feed {
     input: std::sync::mpsc::Receiver<Input>,
@@ -679,9 +790,8 @@ impl Feed {
         self.out.send((i, p)).map_err(|_| anyhow!("写入译文失败"))
     }
 }
-/// Preparation, network, SQLite and export operate independently, with bounded backpressure.
 #[cfg(test)]
-pub(crate) fn stream<F, G, T>(
+pub fn stream<F, G, T>(
     root: &Path,
     c: &Config,
     j: &Job,
@@ -696,7 +806,7 @@ where
 {
     stream_with_pool(&mut Pool::new(c)?, root, c, j, count, prepare, finish)
 }
-pub(crate) fn stream_with_pool<F, G, T>(
+pub fn stream_with_pool<F, G, T>(
     pool: &mut Pool,
     root: &Path,
     c: &Config,
@@ -740,9 +850,7 @@ where
             &mut VecDeque::new(),
             Some(&f),
             &tx,
-            &mut pool.limits,
-            &pool.http,
-            &mut pool.target,
+            &mut pool.lane,
         ));
         drop(f);
         drop(tx);

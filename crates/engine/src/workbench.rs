@@ -1,9 +1,9 @@
 mod dictionary;
 use crate::providers::wire;
 mod memory;
-pub(crate) mod planning;
+pub mod planning;
 use neo_translation::{mechanics, protection::Protected};
-pub(crate) mod scheduler;
+pub mod scheduler;
 use super::*;
 pub use dictionary::Dictionary;
 use neo_translation::{align, instruction, normalize, rule, terms, validate, Glossary, Unit};
@@ -46,18 +46,15 @@ fn file_key(filename: &str) -> &str {
 }
 fn glossary(c: &Config) -> Glossary {
     let mut g = Glossary::new();
-    if let Ok(p) = lang(c) {
-        let id = packages::active(c);
-        if !id.is_empty() && name(&id).is_ok() {
-            for e in fs::read_dir(p.join(id)).into_iter().flatten().flatten() {
-                if e.file_name()
-                    .to_string_lossy()
-                    .starts_with("BattleKeywords")
-                    && e.path().extension().is_some_and(|x| x == "json")
-                {
-                    if let Ok(d) = read(&e.path()) {
-                        terms(&d, &mut g)
-                    }
+    if let Ok((_, p)) = paths(c) {
+        for e in fs::read_dir(p).into_iter().flatten().flatten() {
+            if e.file_name()
+                .to_string_lossy()
+                .starts_with("BattleKeywords")
+                && e.path().extension().is_some_and(|x| x == "json")
+            {
+                if let Ok(d) = read(&e.path()) {
+                    terms(&d, &mut g)
                 }
             }
         }

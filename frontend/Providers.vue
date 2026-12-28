@@ -88,6 +88,33 @@ const panel = ref<Panel>(""),
   editing = ref(false),
   box = ref<HTMLElement>(),
   input = ref<HTMLInputElement>();
+const maxRequests = computed(() =>
+  draft.value?.kind === "go"
+    ? 20
+    : draft.value?.kind === "deepseek"
+      ? 2000
+      : 4096,
+);
+const backups = computed(() =>
+  (props.status.services?.backups || [])
+    .map((id) => accounts.value.find((a) => a.id === id))
+    .filter((a): a is Profile => !!a),
+);
+const candidates = computed(() =>
+  accounts.value.filter(
+    (a) => a.id !== active.value?.id && a.model && !backups.value.includes(a),
+  ),
+);
+const enabled = computed(() => !!props.status.services?.fallback);
+function priority(ids: string[], value = enabled.value) {
+  return invoke("fallback", { enabled: value, backups: ids }, true);
+}
+function moveBackup(index: number, step: number) {
+  const ids = backups.value.map((p) => p.id);
+  if (!step) ids.splice(index, 1);
+  else ids.splice(index + step, 0, ...ids.splice(index, 1));
+  return priority(ids);
+}
 const builtin = computed(() => entry(draft.value?.kind || ""));
 const previous = computed(() =>
   accounts.value.find((p) => p.id === draft.value?.id),
@@ -358,13 +385,16 @@ async function store(probe = false) {
   if (
     !Number.isInteger(p.concurrency) ||
     p.concurrency < 1 ||
-    p.concurrency > 128 ||
+    p.concurrency > maxRequests.value ||
     !Number.isInteger(p.timeout) ||
     p.timeout < 10 ||
     p.timeout > 600 ||
     ![p.rpm, p.tpm].every((v) => Number.isSafeInteger(v) && v >= 0)
   ) {
-    problem.value = "并发应为 1–128，超时应为 10–600 秒，限流应为非负整数";
+    problem.value =
+      "并发应为 1–" +
+      maxRequests.value +
+      "，超时应为 10–600 秒，限流应为非负整数";
     return;
   }
   if (!p.name.trim() || !p.endpoint.trim() || !p.model.trim()) {
@@ -591,6 +621,69 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </article>
+    </section>
+    <section class="card rows route-panel" v-if="accounts.length > 1">
+      <div class="bar">
+        <b class="grow">自动回退</b>
+        <input
+          type="checkbox"
+          class="switch"
+          aria-label="自动回退"
+          :checked="enabled"
+          :disabled="busy"
+          @change="
+            priority(
+              backups.map((p) => p.id),
+              !enabled,
+            )
+          "
+        />
+      </div>
+      <template v-if="enabled">
+        <p class="wrap">
+          主模型 · {{ active?.name || "请选择当前账号" }}
+          {{
+            active?.model
+          }}。故障时按以下顺序使用各账号所选模型，当前账号会自动跳过。
+        </p>
+        <div v-for="(p, i) in backups" :key="p.id" class="bar">
+          <span class="trim grow"
+            >{{ i + 1 }}. {{ p.name }} / {{ p.model }} · 并发
+            {{ p.concurrency }}
+            {{ p.id === active?.id ? "（跳过）" : "" }}</span
+          >
+          <button :disabled="busy || i === 0" @click="moveBackup(i, -1)">
+            上移
+          </button>
+          <button
+            :disabled="busy || i === backups.length - 1"
+            @click="moveBackup(i, 1)"
+          >
+            下移
+          </button>
+          <button :disabled="busy" @click="moveBackup(i, 0)">移除</button>
+        </div>
+        <select
+          v-if="candidates.length"
+          :disabled="busy"
+          aria-label="添加备用模型"
+          value=""
+          @change="
+            priority([
+              ...backups.map((p) => p.id),
+              ($event.target as HTMLSelectElement).value,
+            ])
+          "
+        >
+          <option value="" disabled>＋ 添加备用模型</option>
+          <option v-for="p in candidates" :key="p.id" :value="p.id">
+            {{ p.name }} / {{ p.model }}
+          </option>
+        </select>
+        <p v-if="!backups.some((p) => p.id !== active?.id)">
+          尚未选择可用的备用账号。
+        </p>
+      </template>
     </section>
     <p v-if="loading && !panel">
       <LoaderCircle class="spin" /> 正在访问供应商…
@@ -835,7 +928,7 @@ onBeforeUnmount(() => {
                 <label
                   >并发上限<input
                     min="1"
-                    max="128"
+                    :max="maxRequests"
                     type="number"
                     v-model.number="draft.concurrency"
                 /></label>
