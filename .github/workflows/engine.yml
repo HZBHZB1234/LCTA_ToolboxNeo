@@ -38,3 +38,27 @@ jobs:
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compile
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Prepare release for local desktop signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Existing release left intact"
+            exit 0
+          fi
+          cd artifacts
+          sha256sum lcta-engine-* > SHA256SUMS
+          gh release create "$TAG" --verify-tag --draft --generate-notes lcta-engine-* SHA256SUMS

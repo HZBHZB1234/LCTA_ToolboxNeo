@@ -15,6 +15,10 @@
 ## 资料
 [零协会技能规范](https://www.zeroasso.top/docs/translate/skills)、[标点](https://www.zeroasso.top/docs/translate/punctuation)、[角色语言](https://www.zeroasso.top/docs/translate/sinnerstyle)、[开发者须知](https://www.zeroasso.top/docs/devNotes)。零协会译文由 Localize Limbus Company 按 CC BY-NC-SA 4.0 发布，代码库不打包译文、字体、游戏文件或密钥。只从本地已获授权的材料和公开发布渠道使用，不直连其下载服务。
 
+## 0.6.0 共享核心
+
+[neo-engine](engine.md) 面向桌面和命令行。原 workbench 目录、模型预设及协议、数据库读写和任务状态都位于 crates/engine/src。Tauri 负责 Windows 的账号保护与桌面操作。CLI 从环境变量读取密钥并接收可复现的文件系统任务。预译和正文共用连接池，账户切换后独立计量。下列版本记录中的路径按当时布局保留。
+
 ## 0.5.0 模型服务
 
 | 入口 | 职责 |

@@ -1,9 +1,9 @@
 # Neo 发布和更新
 <!-- Last updated: 2026-12-28 -->
 
-## 构建 0.5.0
+## 构建 0.6.0
 
-项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。0.5.0 保留现有编译参数。供应商预设和前端资源随 EXE 嵌入。字体解析、目录联接、翻译调度和移动包转换均编译进可执行文件。执行以下命令。
+项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。0.6.0 保留现有编译参数。供应商预设和前端资源随 EXE 嵌入。字体解析、目录联接、翻译调度和移动包转换均编译进可执行文件。执行以下命令。
 
 ```powershell
 npm ci
@@ -14,7 +14,9 @@ npx playwright install chromium
 
 build.ps1 和 Windows CI 使用相同的 Cargo 锁文件及构建参数。发行给用户的运行文件只有 release/LCTA_ToolboxNeo.exe。冒烟测试将 EXE 复制到新目录，使用隔离的 APPDATA 启动主窗口及独立启动窗口，后者只执行测试子进程。测试不启动真实游戏。
 
-本地验收时若根目录已有旧版 EXE，可在前端构建、界面测试和 Rust 测试通过后，将 `cargo build --locked --release -p lcta-neo` 生成的二进制复制到版本子目录。本次产物使用 `release/0.5.0/LCTA_ToolboxNeo.exe`，冒烟测试的 -Exe 参数相应指向该路径。切换版本前先退出原主窗口。
+本地验收时若根目录已有旧版 EXE，可在前端构建、界面测试和 Rust 测试通过后，将 `cargo build --locked --release -p lcta-neo` 生成的二进制复制到版本子目录。本次产物使用 `release/0.6.0/LCTA_ToolboxNeo.exe`，冒烟测试的 -Exe 参数相应指向该路径。切换版本前先退出原主窗口。
+
+引擎的 engine.yml 工作流在版本标签或手动触发时测试并编译 Windows 和 Linux x64 版本。发布任务按标签准备草稿。桌面程序在 Windows 验收后使用本机发布者身份签名，再上传桌面文件、latest.json、两个 CLI 及 SHA256SUMS。上传前核对版本和摘要，发布者私钥不进入 Actions。自动更新仓库在发布后单独更新 engine.lock.json，固定 CLI 版本和散列。
 
 ## 发布者身份
 
@@ -36,7 +38,7 @@ $env:NEO_SIGNED = $stage
 cargo test -p lcta-neo --release --locked release_signature -- --ignored
 ```
 
-将 EXE 放至签名清单中指定的不可变 HTTPS 地址，校验线上文件摘要后，再更新清单。可以使用静态文件托管。清单的 payload 是 Base64 编码的完整 JSON 字节，signature 是对这些字节的 Ed25519 签名。签名覆盖产品、目标平台、版本、地址、字节数及 SHA-256。未绑定远程仓库，未设默认更新域名。无公网服务时，用户可以在同一文件夹保存 latest.json 和 LCTA_ToolboxNeo.exe 并导入清单。
+将 EXE 放至签名清单中指定的不可变 HTTPS 地址，校验线上文件摘要后，再更新清单。可以使用静态文件托管。清单的 payload 是 Base64 编码的完整 JSON 字节，signature 是对这些字节的 Ed25519 签名。签名覆盖产品、目标平台、版本、地址、字节数及 SHA-256。默认更新地址为 https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest/download/latest.json 。旧版已保存的自定义地址继续沿用。无公网服务时，用户可以在同一文件夹保存 latest.json 和 LCTA_ToolboxNeo.exe 并导入清单。
 
 ## 客户端
 

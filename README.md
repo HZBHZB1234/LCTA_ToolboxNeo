@@ -3,9 +3,15 @@
 
 [下载最新版本](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest) · [反馈问题](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/issues)
 
-独立的 Windows x64 汉化工具。Rust 处理本地文件、部署和翻译，Vue 3 通过 Tauri 2 显示界面。当前版本为 0.5.0，支持导入 Neo 0.4 的单服务配置。
+独立的 Windows x64 汉化工具。Rust 处理本地文件、部署和翻译，Vue 3 通过 Tauri 2 显示界面。当前版本为 0.6.0，支持导入 Neo 0.4 的单服务配置。
 
 ![首页布局，界面测试数据](docs/home.png)
+
+## 0.6.0 共享翻译引擎
+
+- 提供 [Linux 和 Windows x64 命令行引擎](docs/engine.md)。自动更新任务可以直接使用 Release 中的预编译文件。
+- 在「设置 → 模型服务」保存两个以上账号后，可启用自动回退、选择备用模型及调整先后顺序。任务中显示当前账号和回退原因。
+- 桌面程序和 CLI 共用字段解析、技能保护、专名预译、翻译记忆和并发调度。DeepSeek 并发上限 2000，OpenCode Go 上限 20。
 
 ## 0.5.0 模型服务
 
@@ -43,7 +49,7 @@
 
 ## 运行
 
-只需 LCTA_ToolboxNeo.exe 和 Windows 系统 WebView2 Runtime。本地 0.5.0 构建位于 `release/0.5.0/LCTA_ToolboxNeo.exe`。无需 Python、Node.js 或外部解压工具。移动 EXE 时请更新指向该程序的 Steam 启动选项。为避免同时修改工作台草稿，只允许一个主窗口。Steam 模式可单独运行。
+只需 LCTA_ToolboxNeo.exe 和 Windows 系统 WebView2 Runtime。本地 0.6.0 构建位于 `release/0.6.0/LCTA_ToolboxNeo.exe`。无需 Python、Node.js 或外部解压工具。移动 EXE 时请更新指向该程序的 Steam 启动选项。为避免同时修改工作台草稿，只允许一个主窗口。Steam 模式可单独运行。
 
 1. 从设置检查游戏目录。自动检测读取 Steam 库清单，也可选择包含 LimbusCompany.exe 的文件夹并保存。
 2. 退出游戏。可在首页一键启用 LCTAAU。它是维护者基于零协会制作的完整预翻译包，获取时不会合并其他汉化或调用模型。也可选零协会、OurPlay 标准版或趣味版，点击“获取汉化”，在本地库选择“部署并启用”。本地来源会关闭启动前自动更新。手机包可以单独转换，详细覆盖记录见 logs/ourplay.json。
