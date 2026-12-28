@@ -78,7 +78,7 @@ pub fn parse_bundle(mut data: Vec<u8>) -> Result<AssetBundle> {
     }
     Ok(AssetBundle::from_bytes(data)?)
 }
-fn serialized(mut bytes: Vec<u8>) -> Result<(SerializedFile, bool)> {
+pub(super) fn serialized(mut bytes: Vec<u8>) -> Result<(SerializedFile, bool)> {
     // Stripped release CABs use "0.0.0". The type registry needs the real
     // Unity 6 string table. Add four metadata bytes to preserve 4-byte
     // object-table alignment. Keep all payload bytes and relative offsets.
@@ -257,6 +257,8 @@ pub fn build(root: &Path, dir: &Path, j: &Job) -> Result<Value> {
             )
         })
         .collect::<Vec<_>>();
+    #[cfg(test)]
+    unity::verify_reference(&path)?;
     let mut actual = unity::read(&path)?
         .into_iter()
         .map(|(n, b)| (n, digest(&b)))
@@ -281,6 +283,7 @@ fn roundtrip() -> Result<()> {
     for var in ["NEO_UNITY_ASSETS", "NEO_UNITY_BUNDLE"] {
         let src = PathBuf::from(std::env::var_os(var).context("缺少测试资源")?);
         let j = Job::default();
+        unity::verify_reference(&src)?;
         let dir = extract(root.path(), &src, &j)?;
         let m: Manifest = serde_json::from_value(read(&dir.join("neo-assets.json"))?)?;
         assert!(build(root.path(), &dir, &j).is_err());

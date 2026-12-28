@@ -1,15 +1,33 @@
-use anyhow::{anyhow, ensure, Result};
+//! Keep the independent UnityFS container reader, but share the writer's
+//! version-aware serialized-object table. Do not link a second type database.
+use crate::repack::serialized;
+use anyhow::{anyhow, ensure, Context, Result};
 use std::{fs, path::Path};
-use unityfs::{assets::AssetManager, Bundle, Reader, SerializedFile, UnityValue, UnityVersion};
+use unityfs::{Bundle, Reader, UnityVersion};
 
-/// Only for trusted local game assets. Never use an archive entry name as an output path.
+fn collect(bytes: Vec<u8>, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+    let (sf, _) = serialized(bytes)?;
+    for obj in sf.handles().filter(|h| h.info().class_id.0 == 49) {
+        let value = obj.read().context("TextAsset 解码失败")?.class;
+        let name = value
+            .get("m_Name")
+            .and_then(|v| v.as_str())
+            .context("TextAsset 缺少名称")?;
+        let content = value
+            .get("m_Script")
+            .and_then(|v| v.as_bytes())
+            .context("TextAsset 缺少内容")?;
+        out.push((name.to_owned(), content.to_vec()));
+    }
+    Ok(())
+}
 pub fn read(path: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     ensure!(
         fs::metadata(path)?.len() < 512 * 1024 * 1024,
         "资源超过 512 MiB"
     );
     let bytes = fs::read(path)?;
-    let mut manager = AssetManager::new();
+    let mut out = Vec::new();
     if bytes.starts_with(b"UnityFS\0") {
         let b = Bundle::read(&mut Reader::new(bytes, UnityVersion::default()))
             .map_err(|e| anyhow!("{e}"))?;
@@ -17,35 +35,28 @@ pub fn read(path: &Path) -> Result<Vec<(String, Vec<u8>)>> {
             if e.name.ends_with(".resS") || e.name.ends_with(".resource") || e.data.len() < 32 {
                 continue;
             }
-            let sf = SerializedFile::read(&mut Reader::new(e.data, b.engine_version.clone()));
-            manager.add_file(e.name, sf)
+            collect(e.data, &mut out)?;
         }
     } else {
         ensure!(
             path.extension().is_some_and(|e| e == "assets") && bytes.len() > 48,
             "请选取 UnityFS 或 .assets"
         );
-        manager.add_file(
-            "data".into(),
-            SerializedFile::read(&mut Reader::new(bytes, UnityVersion::default())),
-        );
-    }
-    let mut out = vec![];
-    for (file, sf) in &manager.files {
-        for o in sf.objects.iter().filter(|o| o.class_id == 49) {
-            let Ok(v) = manager.read_object_value(file, 0, o.path_id) else {
-                continue;
-            };
-            let Some(UnityValue::String(name)) = v.get("m_Name") else {
-                continue;
-            };
-            let content = match v.get("m_Script") {
-                Some(UnityValue::String(s)) => s.as_bytes().to_vec(),
-                Some(UnityValue::Bytes(b)) => b.clone(),
-                _ => continue,
-            };
-            out.push((name.clone(), content));
-        }
+        collect(bytes, &mut out)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+#[path = "../examples/common/reference.rs"]
+mod reference;
+
+#[cfg(test)]
+pub fn verify_reference(path: &Path) -> Result<()> {
+    let mut expected = reference::read(path)?;
+    let mut actual = read(path)?;
+    expected.sort();
+    actual.sort();
+    ensure!(expected == actual, "TextAsset 与完整参考解析器不一致");
+    Ok(())
 }

@@ -1,4 +1,4 @@
-#[path = "../src/unity.rs"]
+#[path = "common/reference.rs"]
 mod unity;
 fn main() {
     for p in std::env::args_os().skip(1) {

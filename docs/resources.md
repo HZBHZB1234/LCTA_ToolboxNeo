@@ -18,7 +18,7 @@ logs/bundles.json 保存清单来源、成功、缺失、未映射及失败详�
 3. 选择“重打包 Unity 资源”并选择含清单的目录。程序检查源文件摘要及文本变化。修改同名多对象或无法完整识别类型时中止。
 4. 在 repacked 目录获取独立输出。工具不会自动替换游戏缓存或部署资源包。清理提取缓存前请备份编辑中的副本。
 
-读取使用 unityfs。写入使用 unity-asset-binary 的类型树、SerializedFile 编辑会话和 LZ4 写入器。对当前 PC 游戏缺失版本号的特定 UnityFS v8 和 SerializedFile v22，解析期间在内存中使用 Unity 6 类型表，写回时保留原来的版本占位符。检查对象路径 ID 和未改动的对象字节。最后使用第二个库独立解析全部 TextAsset 并比对摘要。当前只编辑 TextAsset，不处理受保护资源、任意纹理、音频或脚本。
+UnityFS 容器由 unityfs 读取，序列化对象的读取和写回共用 unity-asset-binary 的版本化类型表。写回使用 SerializedFile 编辑会话和 LZ4 写入器。对当前 PC 游戏缺失版本号的特定 UnityFS v8 和 SerializedFile v22，解析期间在内存中使用 Unity 6 类型表，写回时保留原来的版本占位符。检查对象路径 ID 和未改动的对象字节。输出后重新读取全部 TextAsset 并比对摘要。专项测试还会使用原 unityfs 全量解析器独立核对原件和输出中的名称与内容，完整参考解析器只在测试和开发探针中使用。当前只编辑 TextAsset，不处理受保护资源、任意纹理、音频或脚本。
 
 ## 独立启动器
 
