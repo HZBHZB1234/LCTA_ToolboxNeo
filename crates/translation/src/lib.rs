@@ -22,6 +22,8 @@ pub struct Unit {
     pub method: String,
     pub issues: Vec<String>,
     pub speaker: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hints: Glossary,
 }
 impl Unit {
     pub fn source(&self) -> &str {
@@ -89,6 +91,7 @@ fn field(s: &str) -> bool {
             | "prevDesc"
             | "nextDesc"
             | "passiveName"
+            | "displayName"
             | "detail"
             | "illustDesc"
             | "eventDesc"
@@ -129,6 +132,8 @@ fn walk(v: &Value, ptr: &str, key: &str, group: &str, sp: &str, kind: &str, out:
                 let id = b
                     .get("id")
                     .or_else(|| b.get("level"))
+                    .or_else(|| b.get("key"))
+                    .or_else(|| b.get("coinIndex"))
                     .map(|id| format!("={id}"))
                     .unwrap_or_else(|| i.to_string());
                 let count = seen.entry(id.clone()).or_insert(0);

@@ -15,7 +15,14 @@ export type Config = {
   input_rate: number;
   output_rate: number;
   auto_update: boolean;
-  mods: boolean;
+  source: string;
+  configured: boolean;
+  presets: number[];
+  sync_presets: boolean;
+  optimize_cdn: boolean;
+  concurrency: number;
+  rpm: number;
+  tpm: number;
   preload: boolean;
   spacing: boolean;
   highlight: boolean;
@@ -34,6 +41,7 @@ export type Row = {
   issues: string[];
   method: string;
   speaker: string;
+  hints?: Record<string, string>;
 };
 export type Project = {
   glossary?: Record<string, string>;
@@ -69,14 +77,25 @@ export type Status = {
     active: string;
     files: { name: string; count: number }[];
     count: number;
+    changed: number;
     skipped: number;
   };
   config: Config;
   root: string;
   installed: string[];
   packages: string[];
-  mods: string[];
-  enabled: string[];
+  font?: { name: string };
+  fonts: string[];
+  canUndo: boolean;
+  resumable: boolean;
+  moved: boolean;
+  location?: string;
+  coverage?: {
+    mobile: number;
+    reference: number;
+    original: number;
+    ambiguous: number;
+  };
   active: string;
   memory: number;
   hasKey: boolean;
@@ -117,13 +136,20 @@ export type Action =
   | "review"
   | "export"
   | "import"
-  | "mod"
-  | "toggle"
+  | "font"
+  | "enhance"
+  | "sync_presets"
+  | "mobile"
+  | "migrate"
+  | "return_cache"
+  | "drop"
+  | "setup"
+  | "undo_setup"
   | "install"
   | "change"
   | "remove"
   | "restore"
-  | "llc"
+  | "fetch"
   | "preload"
   | "network"
   | "extract"
@@ -133,8 +159,23 @@ export const request = <T>(
   action: Action,
   args: Record<string, unknown> = {},
 ) => invoke<T>("execute", { action, args });
+export type Stats = {
+  completed: number;
+  total: number;
+  speed: number;
+  eta: number | null;
+  active: number;
+  limit: number;
+};
+export const dropped = () =>
+  invoke<{ token: string; path: string; kind: string } | null>("dropped");
 export const task = (cancel = false) =>
-  invoke<{ stage: string; percent: number; cancel: boolean } | null>("task", {
+  invoke<{
+    stats?: Stats;
+    stage: string;
+    percent: number;
+    cancel: boolean;
+  } | null>("task", {
     cancel,
   });
 export const titles: Record<Action, string> = {
@@ -166,13 +207,20 @@ export const titles: Record<Action, string> = {
   review: "保存修订",
   export: "导出译文",
   import: "导入汉化",
-  mod: "导入模组",
-  toggle: "更改模组",
+  font: "应用字体",
+  enhance: "应用文本增强",
+  sync_presets: "同步文本资源",
+  mobile: "转换手机端汉化",
+  migrate: "迁移游戏缓存",
+  return_cache: "还原游戏缓存",
+  drop: "处理拖入文件",
+  setup: "推荐配置",
+  undo_setup: "撤销推荐配置",
   install: "部署语言包",
   change: "切换语言包",
   remove: "卸载语言包",
   restore: "恢复配置",
-  llc: "获取零协会汉化",
+  fetch: "获取汉化",
   preload: "预下载原文",
   network: "网络诊断",
   extract: "提取 TextAsset",

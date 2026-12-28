@@ -9,6 +9,7 @@ for (const [width, height] of [
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => {
       const state = {
+        version: "0.3.0",
         config: {
           game: "E:/Games/Limbus Company",
           lang: "kr",
@@ -16,15 +17,19 @@ for (const [width, height] of [
           model: "",
           mode: "standard",
           timeout: 90,
-          mods: true,
+          source: "au",
+          concurrency: 6,
+          rpm: 0,
+          tpm: 0,
+          presets: [],
+          configured: false,
         },
         root: "AppData/LCTA_ToolboxNeo",
         valid: true,
         installed: ["LLC_zh-CN"],
         active: "LLC_zh-CN",
         packages: [],
-        mods: [],
-        enabled: [],
+        fonts: ["example.ttf"],
         network: [],
         history: [],
         memory: 0,
@@ -33,7 +38,7 @@ for (const [width, height] of [
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
           invoke: async (cmd: string, params: any) => {
-            if (cmd === "task") return null;
+            if (cmd === "task" || cmd === "dropped") return null;
             if (params.action === "snapshot") return state;
             if (params.action === "demo")
               return {
@@ -64,9 +69,9 @@ for (const [width, height] of [
     for (const label of [
       "汉化管理",
       "翻译工作台",
-      "模组管理",
+      "文本增强",
       "启动器",
-      "工具",
+
       "任务中心",
       "设置",
     ]) {
@@ -81,6 +86,16 @@ for (const [width, height] of [
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBeTruthy();
     }
+    await page.locator("nav").getByText("汉化管理").click();
+    await page.getByRole("button", { name: /OurPlay 趣味/ }).click();
+    await expect(page.getByText("转换手机 ZIP")).toBeVisible();
+    await page.screenshot({ path: "test-results/packages-" + width + ".png" });
+    await page.getByText("本地包", { exact: true }).click();
+    await expect(page.getByRole("button", { name: "获取汉化" })).toHaveCount(0);
+    await page.locator("nav").getByText("启动器").click();
+    await expect(
+      page.getByText("启动前更新汉化").locator("../..").locator("input"),
+    ).toBeDisabled();
     await page.keyboard.press("Control+k");
     await page.getByPlaceholder("搜索页面和操作").fill("翻译工作台");
     await page.keyboard.press("Enter");
@@ -145,7 +160,8 @@ test("download and update are confirmed separately", async ({ page }) => {
     });
   });
   await page.goto("/");
-  await page.locator("nav").getByText("工具", { exact: true }).click();
+  await page.locator("nav").getByText("设置", { exact: true }).click();
+  await page.getByText("资源与其他工具").click();
   await expect(page.getByText(/共 16 个远程包/)).toBeVisible();
   await page.getByRole("button", { name: "预下载", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("流量");

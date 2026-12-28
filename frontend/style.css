@@ -730,3 +730,53 @@ progress {
     transition: none !important;
   }
 }
+
+.sources {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 9px;
+}
+.sources button {
+  padding: 14px 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.45;
+}
+.sources button[aria-pressed="true"] {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+  background: var(--side);
+}
+.sources small {
+  font-size: 11px;
+  white-space: normal;
+}
+.sourceAction,
+.setup,
+.batchScope {
+  margin-top: 16px;
+  gap: 12px;
+}
+.fontChoice select {
+  max-width: 170px;
+}
+.settings details summary {
+  cursor: pointer;
+  padding: 12px 0;
+}
+.settings details label {
+  margin: 12px 0;
+}
+@media (max-width: 990px) {
+  .sources {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .fontChoice,
+  .batchScope,
+  .setup {
+    flex-wrap: wrap;
+  }
+}

@@ -1,0 +1,657 @@
+//! One bounded ready queue per desktop translation job, shared by every file and review.
+//! The coordinator owns project state, workers own HTTP and the writer owns SQLite.
+use super::*;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
+
+#[derive(Clone)]
+struct Batch {
+    file: usize,
+    ids: Vec<usize>,
+    review: bool,
+    attempt: u8,
+    ready: Instant,
+}
+struct Session {
+    remaining: usize,
+    p: Project,
+    keys: Vec<String>,
+    copies: HashMap<String, Vec<usize>>,
+}
+#[derive(Default)]
+struct Limits {
+    window: VecDeque<(Instant, u64)>,
+    reserved: u64,
+}
+impl Limits {
+    fn admit(&mut self, c: &Config, mut cost: u64, now: Instant) -> bool {
+        if c.rpm == 0 && c.tpm == 0 {
+            return true;
+        }
+        while self
+            .window
+            .front()
+            .is_some_and(|v| now.duration_since(v.0) >= Duration::from_secs(60))
+        {
+            self.reserved -= self.window.pop_front().unwrap().1;
+        }
+        if c.rpm > 0 && self.window.len() as u64 >= c.rpm {
+            return false;
+        }
+        if c.tpm > 0 {
+            cost = cost.min(c.tpm);
+            if self.reserved + cost > c.tpm {
+                return false;
+            }
+        }
+        self.window.push_back((now, cost));
+        self.reserved += cost;
+        true
+    }
+    fn account(&mut self, sent: Instant, used: Option<u64>) {
+        if let (Some(entry), Some(n)) = (self.window.iter_mut().find(|x| x.0 == sent), used) {
+            self.reserved = self.reserved.saturating_sub(entry.1).saturating_add(n);
+            entry.1 = n
+        }
+    }
+}
+fn tokens(text: &str) -> usize {
+    // Conservative mixed-script estimate. Never claim provider-exact tokenization.
+    let ascii = text.bytes().filter(u8::is_ascii).count();
+    (ascii + 2) / 3 + (text.len() - ascii).div_ceil(2)
+}
+fn plan(p: &Project, todo: &[usize], idx: usize, q: &mut VecDeque<Batch>, c: &Config) {
+    let mut at = 0;
+    while at < todo.len() {
+        let head = todo[at];
+        let u = &p.rows[head];
+        let (max, mut budget) = match u.kind.as_str() {
+            "技能" | "状态" => (28, 2900),
+            "剧情" => (18, 2350),
+            _ => (60, 3550),
+        };
+        if c.tpm > 0 {
+            budget = budget.min(((c.tpm as usize).saturating_sub(400) / 2).max(100))
+        }
+        let mut total = 0;
+        let mut end = at;
+        while end < todo.len() && end - at < max {
+            let id = todo[end];
+            let row = &p.rows[id];
+            if end > at
+                && (matches!(u.kind.as_str(), "技能" | "状态") && row.group != u.group
+                    || u.kind == "剧情" && !memory::nearby(p, todo[end - 1], id))
+            {
+                break;
+            }
+            let size =
+                60 + tokens(&row.en) + tokens(&row.kr) + tokens(&row.jp) + tokens(row.source());
+            if end > at && total + size > budget {
+                break;
+            }
+            total += size;
+            end += 1;
+        }
+        q.push_back(Batch {
+            file: idx,
+            ids: todo[at..end].to_vec(),
+            review: false,
+            attempt: 0,
+            ready: Instant::now(),
+        });
+        at = end
+    }
+}
+fn seed(
+    p: Project,
+    c: &Config,
+    j: &Job,
+    db: &mut rusqlite::Connection,
+    only: Option<usize>,
+    file: usize,
+    q: &mut VecDeque<Batch>,
+) -> Result<Session> {
+    let mut p = p;
+    let keys = memory::keys(db, &p, c, j)?;
+    let mut todo = vec![];
+    let mut copies = HashMap::<String, Vec<usize>>::new();
+    if let Some(ix) = only {
+        ensure!(ix < p.rows.len(), "记录不存在")
+    }
+    for (i, u) in p.rows.iter_mut().enumerate() {
+        j.check()?;
+        if let Some(ix) = only {
+            if i != ix {
+                continue;
+            }
+        } else if !u.cn.is_empty() && u.issues.is_empty() {
+            continue;
+        }
+        let k = &keys[i];
+        if only.is_none() {
+            if let Some(cn) = memory::lookup(db, k)? {
+                u.cn = cn;
+                u.method = "记忆".into()
+            } else if let Some(cn) = rule(u) {
+                u.cn = cn;
+                u.method = "句型".into()
+            }
+        }
+        u.issues = validate(u, &u.cn, &p.dict);
+        if only.is_some() || !u.issues.is_empty() {
+            let ids = copies.entry(k.clone()).or_default();
+            if ids.is_empty() {
+                todo.push(i)
+            }
+            ids.push(i)
+        }
+    }
+    plan(&p, &todo, file, q, c);
+    Ok(Session {
+        remaining: todo.len(),
+        p,
+        keys,
+        copies,
+    })
+}
+enum Save {
+    Usage(Value),
+    Rows(Vec<String>, Vec<Unit>),
+}
+fn writer(root: &Path, c: &Config, _j: &Job, rx: std::sync::mpsc::Receiver<Save>) -> Result<()> {
+    let mut db = db(root)?;
+    // Group adjacent completions and accounting records into one short transaction.
+    while let Ok(first) = rx.recv() {
+        let mut pending = vec![first];
+        if let Ok(second) = rx.recv_timeout(Duration::from_millis(2)) {
+            pending.push(second)
+        }
+        pending.extend(rx.try_iter().take(62));
+        let tx = db.transaction()?;
+        for msg in pending {
+            match msg {
+                Save::Usage(value) => record(&tx, c, &value)?,
+                Save::Rows(keys, rows) => {
+                    memory::insert(&tx, &keys, &rows, 0..rows.len(), &Job::default())?
+                }
+            }
+        }
+        tx.commit()?;
+    }
+    Ok(())
+}
+struct Response {
+    batch: Batch,
+    sent: Instant,
+    retry: u64,
+    fatal: bool,
+    result: Result<Value>,
+}
+async fn send(
+    http: reqwest::Client,
+    url: reqwest::Url,
+    secret: Arc<String>,
+    body: Value,
+    batch: Batch,
+    sent: Instant,
+) -> Response {
+    let mut retry = 0;
+    let mut fatal = false;
+    let result = async {
+        let mut request = http.post(url).json(&body);
+        if !secret.is_empty() {
+            request = request.bearer_auth(secret.as_str())
+        }
+        let r = request.send().await?;
+        retry = r
+            .headers()
+            .get("retry-after")
+            .and_then(|x| x.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let status = r.status().as_u16();
+        fatal = matches!(status, 400..=499) && !matches!(status, 408 | 413 | 429);
+        Ok(r.error_for_status()?.json::<Value>().await?)
+    }
+    .await;
+    Response {
+        batch,
+        sent,
+        retry,
+        fatal,
+        result,
+    }
+}
+fn split(q: &mut VecDeque<Batch>, mut b: Batch) {
+    let second = b.ids.split_off(b.ids.len() / 2);
+    b.attempt = 0;
+    q.push_front(Batch {
+        ids: second,
+        ..b.clone()
+    });
+    q.push_front(b)
+}
+fn metrics(
+    j: &Job,
+    file_count: usize,
+    active: usize,
+    limit: usize,
+    done: usize,
+    total: usize,
+    start: Instant,
+) {
+    let seconds = start.elapsed().as_secs_f64().max(0.001);
+    let speed = done as f64 / seconds;
+    let percent = if total == 0 { 100 } else { done * 100 / total };
+    *j.stats.lock().unwrap() = json!({"completed":done,"total":total,"active":active,"limit":limit,"speed":speed,"eta":if speed>0.{Some(((total-done)as f64/speed).ceil() as u64)}else{None}});
+    j.set(
+        &format!(
+            "翻译 {} 份文件 · {done}/{total} · 并发 {active}/{limit}",
+            file_count
+        ),
+        percent as u32,
+    )
+}
+async fn pump(
+    root: &Path,
+    c: &Config,
+    j: &Job,
+    states: &mut HashMap<usize, Session>,
+    q: &mut VecDeque<Batch>,
+    feed: Option<&Feed>,
+    tx: &std::sync::mpsc::SyncSender<Save>,
+    limits: &mut Limits,
+    http: &reqwest::Client,
+) -> Result<()> {
+    if q.is_empty() && feed.is_none() {
+        return Ok(());
+    }
+    let (url, secret) = endpoint(root, c)?;
+    let secret = Arc::new(secret);
+    let limit = c.concurrency.clamp(1, 128);
+    let mut tasks = JoinSet::new();
+    // This marker is released as soon as dispatch stops, before disk flush and draft saving.
+    struct Dispatch<'a>(&'a Job);
+    impl Drop for Dispatch<'_> {
+        fn drop(&mut self) {
+            self.0.dispatching.store(false, Ordering::Release)
+        }
+    }
+    j.dispatching.store(true, Ordering::Release);
+    let _dispatch = Dispatch(j);
+    let start = Instant::now();
+    let mut total: usize = states.values().map(|s| s.p.rows.len()).sum();
+    let pending: usize = q
+        .iter()
+        .map(|b| {
+            b.ids
+                .iter()
+                .map(|i| states[&b.file].copies[&states[&b.file].keys[*i]].len())
+                .sum::<usize>()
+        })
+        .sum();
+    let mut done = total - pending;
+    let mut rate_delay = Instant::now();
+    let mut n = states.len();
+    let mut eof = feed.is_none();
+    loop {
+        j.check()?;
+        if let Some(f) = feed {
+            while !eof && states.len() < limit + 8 && q.len() < limit * 3 {
+                j.check()?;
+                match f.input.try_recv() {
+                    Ok(next) => {
+                        let (i, s, batches) = next?;
+                        n += 1;
+                        total += s.p.rows.len();
+                        done += s.p.rows.len() - s.copies.values().map(Vec::len).sum::<usize>();
+                        if s.remaining == 0 {
+                            f.finish(i, s.p)?
+                        } else {
+                            states.insert(i, s);
+                            q.extend(batches)
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => eof = true,
+                }
+            }
+        }
+        let mut attempts = q.len();
+        while attempts > 0 && tasks.len() < limit && rate_delay <= Instant::now() {
+            attempts -= 1;
+            let b = q.pop_front().unwrap();
+            if b.ready > Instant::now() {
+                q.push_back(b);
+                continue;
+            }
+            j.check()?;
+            let p = &states[&b.file].p;
+            let body = payload(c, p, &b.ids, b.review);
+            let cost = if c.tpm == 0 {
+                0
+            } else {
+                (tokens(&body.to_string())
+                    + b.ids
+                        .iter()
+                        .map(|i| tokens(p.rows[*i].source()) + 18)
+                        .sum::<usize>()) as u64
+            };
+            if c.tpm > 0 && cost > c.tpm && b.ids.len() > 1 {
+                split(q, b);
+                continue;
+            }
+            ensure!(
+                c.tpm == 0 || cost <= c.tpm,
+                "单条输入超出每分钟 Token 预算，请提高上限"
+            );
+            let sent = Instant::now();
+            if !limits.admit(c, cost, sent) {
+                if c.tpm > 0 && (c.rpm == 0 || limits.window.len() < c.rpm as usize) {
+                    q.push_back(b);
+                    attempts = attempts.min(8);
+                    continue;
+                }
+                q.push_front(b);
+                break;
+            }
+            j.check()?;
+            tasks.spawn(send(
+                http.clone(),
+                url.clone(),
+                secret.clone(),
+                body,
+                b,
+                sent,
+            ));
+        }
+        metrics(j, n, tasks.len(), limit, done, total, start);
+        if tasks.is_empty() {
+            if q.is_empty() && eof {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(if eof || !q.is_empty() {
+                25
+            } else {
+                1
+            }))
+            .await;
+            continue;
+        }
+        let tick = if !eof && tasks.len() < limit && q.is_empty() {
+            1
+        } else {
+            25
+        };
+        let completed = tokio::select! {v=tasks.join_next()=>v,
+        _=j.wake.notified()=>continue,
+        _=tokio::time::sleep(Duration::from_millis(tick))=>continue};
+        let Response {
+            mut batch,
+            sent,
+            retry,
+            fatal,
+            result,
+        } = completed.unwrap()?;
+        j.check()?;
+        let decoded = match result {
+            Ok(reply) => {
+                limits.account(sent, reply["usage"]["total_tokens"].as_u64());
+                tx.send(Save::Usage(reply["usage"].clone()))
+                    .map_err(|_| anyhow!("用量记录失败"))?;
+                decode(&reply, &batch.ids)
+            }
+            Err(e) => {
+                if fatal {
+                    return Err(e);
+                }
+                let too_large = e
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(|x| x.status())
+                    .is_some_and(|s| s.as_u16() == 413);
+                if !too_large && batch.attempt < 3 {
+                    let limited = e
+                        .downcast_ref::<reqwest::Error>()
+                        .and_then(|x| x.status())
+                        .is_some_and(|s| s.as_u16() == 429);
+                    let wait = retry.max(1u64 << batch.attempt);
+                    ensure!(wait < 86400, "服务要求延迟时间过长，请稍后继续");
+                    batch.ready = Instant::now() + Duration::from_secs(wait);
+                    if limited {
+                        rate_delay = batch.ready
+                    }
+                    batch.attempt += 1;
+                    q.push_back(batch);
+                    continue;
+                }
+                if too_large {
+                    Err(e)
+                } else {
+                    return Err(e);
+                }
+            }
+        };
+        let out = match decoded {
+            Ok(o) => o,
+            Err(_) if batch.ids.len() > 1 => {
+                split(q, batch);
+                continue;
+            }
+            Err(_) if batch.attempt < 2 => {
+                batch.attempt += 1;
+                q.push_back(batch);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let s = states.get_mut(&batch.file).unwrap();
+        let mut review = vec![];
+        let mut keys = vec![];
+        let mut rows = vec![];
+        for &i in &batch.ids {
+            let u = &mut s.p.rows[i];
+            let text = if c.short {
+                normalize(&u.kind, &out[&i])
+            } else {
+                out[&i].clone()
+            };
+            let issues = validate(u, &text, &s.p.dict);
+            if !batch.review || issues.len() <= u.issues.len() {
+                u.cn = text;
+                u.issues = issues;
+                u.method = if batch.review { "审校" } else { "模型" }.into()
+            }
+            if !batch.review
+                && (c.mode == "quality" || c.mode == "standard" && !u.issues.is_empty())
+            {
+                review.push(i);
+                continue;
+            }
+            s.remaining -= 1;
+            let key = &s.keys[i];
+            done += s.copies[key].len();
+            if u.issues.is_empty() {
+                keys.push(key.clone());
+                rows.push(u.clone());
+                let cn = u.cn.clone();
+                for &target in s.copies[key].iter().skip(1) {
+                    let copy = &mut s.p.rows[target];
+                    copy.cn = cn.clone();
+                    copy.method = "同组复用".into();
+                    copy.issues.clear()
+                }
+            }
+        }
+        if !rows.is_empty() {
+            tx.send(Save::Rows(keys, rows))
+                .map_err(|_| anyhow!("译文写入队列已关闭"))?;
+        }
+        if s.remaining == 0 {
+            if let Some(f) = feed {
+                f.finish(batch.file, states.remove(&batch.file).unwrap().p)?;
+            }
+        }
+        if !review.is_empty() {
+            q.push_front(Batch {
+                ids: review,
+                review: true,
+                attempt: 0,
+                ready: Instant::now(),
+                ..batch
+            })
+        }
+    }
+    Ok(())
+}
+pub(super) fn process(
+    root: &Path,
+    c: &Config,
+    j: &Job,
+    projects: Vec<Project>,
+    online: bool,
+    only: Option<usize>,
+    pool: &mut Pool,
+) -> Result<Vec<Project>> {
+    let mut q = VecDeque::new();
+    let mut db = db(root)?;
+    let mut states = HashMap::new();
+    for (n, p) in projects.into_iter().enumerate() {
+        states.insert(n, seed(p, c, j, &mut db, only, n, &mut q)?);
+    }
+    drop(db);
+    if online && !q.is_empty() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(256);
+        let result = std::thread::scope(|scope| {
+            let handle = scope.spawn(move || writer(root, c, j, rx));
+            let r = pool.rt.block_on(pump(
+                root,
+                c,
+                j,
+                &mut states,
+                &mut q,
+                None,
+                &tx,
+                &mut pool.limits,
+                &pool.http,
+            ));
+            drop(tx);
+            handle.join().map_err(|_| anyhow!("数据库线程中断"))??;
+            r
+        });
+        if let Err(e) = result {
+            if let Some(s) = states.get_mut(&0) {
+                if c.mode == "quality" {
+                    for u in &mut s.p.rows {
+                        if u.method == "模型" {
+                            u.issues.push("待审校".into())
+                        }
+                    }
+                }
+                save(&project_path(root), &s.p)?;
+            }
+            return Err(e);
+        }
+    }
+    Ok((0..states.len())
+        .map(|n| states.remove(&n).unwrap().p)
+        .collect())
+}
+pub(crate) struct Pool {
+    http: reqwest::Client,
+    rt: tokio::runtime::Runtime,
+    limits: Limits,
+}
+impl Pool {
+    pub(crate) fn new(c: &Config) -> Result<Self> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(3)
+            .enable_all()
+            .build()?;
+        let mut builder = reqwest::Client::builder();
+        if c.endpoint.starts_with("http://") {
+            builder = builder.no_proxy().tls_built_in_root_certs(false);
+        }
+        let http = builder
+            .timeout(Duration::from_secs(c.timeout.clamp(10, 600)))
+            .pool_max_idle_per_host(c.concurrency.clamp(1, 128))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            http,
+            rt,
+            limits: Limits::default(),
+        })
+    }
+}
+
+type Input = Result<(usize, Session, VecDeque<Batch>)>;
+struct Feed {
+    input: std::sync::mpsc::Receiver<Input>,
+    out: std::sync::mpsc::SyncSender<(usize, Project)>,
+}
+impl Feed {
+    fn finish(&self, i: usize, p: Project) -> Result<()> {
+        self.out.send((i, p)).map_err(|_| anyhow!("写入译文失败"))
+    }
+}
+/// Preparation, network, SQLite and export operate independently, with bounded backpressure.
+pub(crate) fn stream<F, G, T>(
+    root: &Path,
+    c: &Config,
+    j: &Job,
+    count: usize,
+    prepare: F,
+    finish: G,
+) -> Result<T>
+where
+    F: Fn(usize) -> Result<Option<Project>> + Send,
+    G: FnOnce(std::sync::mpsc::Receiver<(usize, Project)>) -> Result<T> + Send,
+    T: Send,
+{
+    let mut pool = Pool::new(c)?;
+    // Establish WAL and the schema once before the reader and writer race to open a new file.
+    let mut conn = db(root)?;
+    std::thread::scope(|scope| {
+        let (s, input) = std::sync::mpsc::sync_channel(5);
+        let (out, r) = std::sync::mpsc::sync_channel(16);
+        let (tx, rx) = std::sync::mpsc::sync_channel(256);
+        let prep = scope.spawn(move || -> Result<()> {
+            for i in 0..count {
+                j.check()?;
+                let Some(p) = prepare(i)? else { continue };
+                let mut q = VecDeque::new();
+                let state = seed(p, c, j, &mut conn, None, i, &mut q)?;
+                if s.send(Ok((i, state, q))).is_err() {
+                    break;
+                }
+                j.wake.notify_one();
+            }
+            Ok(())
+        });
+        let exporter = scope.spawn(move || finish(r));
+        let handle = scope.spawn(move || writer(root, c, j, rx));
+        let f = Feed { input, out };
+        let result = pool.rt.block_on(pump(
+            root,
+            c,
+            j,
+            &mut HashMap::new(),
+            &mut VecDeque::new(),
+            Some(&f),
+            &tx,
+            &mut pool.limits,
+            &pool.http,
+        ));
+        drop(f);
+        drop(tx);
+        let output = exporter.join().map_err(|_| anyhow!("导出任务中断"))??;
+        handle.join().map_err(|_| anyhow!("写入任务中断"))??;
+        prep.join().map_err(|_| anyhow!("原文读取中断"))??;
+        result?;
+        Ok(output)
+    })
+}
+
+#[cfg(test)]
+mod tests;

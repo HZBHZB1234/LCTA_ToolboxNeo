@@ -179,6 +179,7 @@ pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
     let data = root.join("cache/launcher-webview");
     tauri::Builder::default()
         .manage(App {
+            dropped: Mutex::new(None),
             root,
             running: Mutex::new(None),
         })

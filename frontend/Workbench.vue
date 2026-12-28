@@ -113,6 +113,30 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
       ↶ 切换至上一份草稿
     </button>
   </div>
+  <section class="card bar batchScope">
+    <div class="grow">
+      <b>批量翻译</b>
+      <p>
+        {{ status.config.model || "先设置模型" }} · 并发
+        {{ status.config.concurrency }} · 自动复用已校验的译文
+      </p>
+    </div>
+    <button
+      v-if="status.resumable"
+      @click="emit('act', 'batch', { id: 'resume', online: true })"
+    >
+      继续任务
+    </button>
+    <button @click="emit('act', 'batch', { id: 'directory', online: true })">
+      选择目录
+    </button>
+    <button
+      :disabled="!status.valid"
+      @click="emit('act', 'batch', { id: 'full', online: true })"
+    >
+      全量翻译
+    </button>
+  </section>
   <details v-if="status.usage?.calls" class="card usage">
     <summary>
       {{ status.config.model }} · {{ status.usage.calls }} 次模型响应 ·
@@ -141,10 +165,12 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
               ? gaps.files.length +
                 " 份文件 · " +
                 gaps.count +
-                " 处缺失 · " +
+                " 处待处理（含 " +
+                gaps.changed +
+                " 处原文变更） · " +
                 gaps.skipped +
                 " 份异常"
-              : "按 ID 比较韩文原文与当前中文语言包"
+              : "按 ID 比较当前汉化，首次扫描会建立原文快照"
           }}
         </p>
       </div>
@@ -158,17 +184,26 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
     <template v-if="gaps && gapOpen && gaps.files.length">
       <div class="gapList">
         <label v-for="g of gaps.files" :key="g.name"
-          ><input
-            v-model="selected"
-            type="checkbox"
-            :value="g.name"
-            :disabled="selected.length >= 32 && !selected.includes(g.name)"
-          /><span class="grow trim">{{ g.name }}</span
+          ><input v-model="selected" type="checkbox" :value="g.name" /><span
+            class="grow trim"
+            >{{ g.name }}</span
           ><small>{{ g.count }} 条</small></label
         >
       </div>
       <div class="bar">
-        <p class="grow">{{ selected.length }} / 32 份已选</p>
+        <p class="grow">
+          {{ selected.length }} / {{ gaps.files.length }} 份已选
+        </p>
+        <button
+          @click="
+            selected =
+              selected.length === gaps.files.length
+                ? []
+                : gaps.files.map((g) => g.name)
+          "
+        >
+          {{ selected.length === gaps.files.length ? "取消全选" : "全选" }}
+        </button>
         <button
           :disabled="selected.length !== 1"
           @click="emit('act', 'batch', { files: selected })"
@@ -267,6 +302,11 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
           <small>{{ k }}</small
           ><span>{{ s }}</span>
         </div>
+        <p v-if="row.hints" class="wrap">
+          <span v-for="(target, term) in row.hints" :key="term"
+            >{{ term }} → {{ target }}　</span
+          >
+        </p>
         <div v-if="draft && row.kind === '技能'" class="preview">
           <small>效果预览</small>
           <div>

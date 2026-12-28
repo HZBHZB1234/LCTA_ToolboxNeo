@@ -8,7 +8,7 @@ fn fixture() -> Result<tempfile::TempDir> {
         "database",
         "logs",
         "packages",
-        "mods",
+        "fonts",
     ] {
         fs::create_dir_all(t.path().join(d))?
     }
@@ -106,6 +106,7 @@ fn corpus() -> Result<()> {
         .unwrap()
         .join("Assets/Resources_moved/Localize");
     let t = fixture()?;
+    let dict = workbench::Dictionary::new(&c);
     let mut counts = [0usize; 5];
     for f in fs::read_dir(root.join("kr"))?.flatten().filter(|e| {
         e.file_name().to_string_lossy().starts_with("KR_Skills")
@@ -118,7 +119,7 @@ fn corpus() -> Result<()> {
         if d["dataList"].as_array().unwrap().is_empty() {
             continue;
         }
-        let p = match workbench::from_path(t.path(), &f.path(), &c) {
+        let p = match workbench::parse(t.path(), &f.path(), &c, &dict) {
             Ok(p) => p,
             Err(e) => {
                 println!("skip {e}");
@@ -164,5 +165,72 @@ fn local_import() -> Result<()> {
         snapshot["files"].as_array().unwrap().len(),
         snapshot["skipped"]
     );
+    Ok(())
+}
+
+#[test]
+fn complete_pack_and_scoped_exports() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    let c = Config {
+        game: root.display().to_string(),
+        ..Default::default()
+    };
+    fs::write(root.join("LimbusCompany.exe"), [])?;
+    let language = root.join("LimbusCompany_Data/lang");
+    save(&language.join("config.json"), &json!({"lang":"LLC_zh-CN"}))?;
+    save(
+        &language.join("LLC_zh-CN/Extra.json"),
+        &json!({"dataList":[{"id":2,"name":"旧版内容"}]}),
+    )?;
+    let payload = json!({"dataList":[{"id":7,"name":"维护者译文","raw":true}]});
+    save(&root.join("packages/LCTAAU/Skills.json"), &payload)?;
+    let j = Job::default();
+    packages::install(root, &c, "LCTAAU", &j)?;
+    let path = language.join(packages::active(&c));
+    assert_eq!(read(&path.join("Skills.json"))?, payload);
+    assert!(!path.join("Extra.json").exists());
+    save(&root.join("translations/output/Extra.json"), &payload)?;
+    save(&root.join("translations/output/UI.json"), &payload)?;
+    workbench::publish(root, &["UI.json".into()])?;
+    packages::install(root, &c, "@translation", &j)?;
+    let path = language.join(packages::active(&c));
+    assert_eq!(read(&path.join("UI.json"))?, payload);
+    assert!(!path.join("Extra.json").exists());
+    let mut fancy = c.clone();
+    fancy.highlight = true;
+    packages::install(root, &fancy, "@enhance", &j)?;
+    packages::install(root, &c, "@enhance", &j)?;
+    assert_eq!(
+        read(&language.join(packages::active(&c)).join("Skills.json"))?,
+        payload
+    );
+    Ok(())
+}
+#[test]
+#[ignore = "published packages; sandbox game only"]
+fn published_packs() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    fs::write(root.join("LimbusCompany.exe"), [])?;
+    fs::create_dir_all(root.join("LimbusCompany_Data/lang"))?;
+    let c = Config {
+        game: root.display().to_string(),
+        ..Default::default()
+    };
+    let j = Job::default();
+    for au in [true, false] {
+        let result = network::github(root, &c, au, &j)?;
+        let id = result["id"].as_str().unwrap();
+        println!("imported {id}");
+        network::ensure_font(root, &c, id, &j)?;
+        packages::install(root, &c, id, &j)?;
+        let dst = lang(&c)?.join(packages::active(&c));
+        assert!(dst.join("Font").exists());
+        assert_eq!(
+            fs::read(dst.join("BattleKeywords.json"))?,
+            fs::read(root.join("packages").join(id).join("BattleKeywords.json"))?
+        );
+    }
     Ok(())
 }

@@ -86,20 +86,6 @@ fn catalog(data: &[u8]) -> Result<Plan> {
         local: local.len(),
     })
 }
-fn cache() -> Result<PathBuf> {
-    let unity = PathBuf::from(std::env::var_os("USERPROFILE").context("用户目录不存在")?)
-        .join("AppData/LocalLow/Unity");
-    // A user may move the Unity parent directory to another disk. Resolve only
-    // that known root; reject reparse points in all game and catalog subpaths.
-    let base = if unity.exists() {
-        unity.canonicalize()?
-    } else {
-        unity
-    };
-    let dir = base.join("ProjectMoon_LimbusCompany");
-    plain(&dir)?;
-    Ok(dir)
-}
 fn remote(aa: &Path) -> Result<(String, String)> {
     let settings = read(&aa.join("settings.json"))?;
     let re = regex::Regex::new(
@@ -165,11 +151,19 @@ fn put(cache: &Path, src: &Path, e: &Entry) -> Result<()> {
 pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
     let aa = lang(c)?.parent().unwrap().join("StreamingAssets/aa");
     let (ver, url) = remote(&aa)?;
-    let dir = cache()?;
+    let dir = migration::cache(root)?;
     plain(&dir)?;
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert("X-Requested-With", "this_is_header_value".parse()?);
-    let client = Client::builder()
+    let mut builder = Client::builder();
+    if let Some(addr) = c
+        .optimize_cdn
+        .then(|| network::best_endpoint(root, HOST, j))
+        .flatten()
+    {
+        builder = builder.resolve(HOST, addr)
+    }
+    let client = builder
         .default_headers(headers)
         .user_agent("UnityPlayer/6000.3.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)")
         .connect_timeout(Duration::from_secs(10))
@@ -255,7 +249,14 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
         )
     };
     std::thread::scope(|s| {
-        for _ in 0..missing.len().min(3) {
+        let width = if missing.iter().any(|e| e.size.is_none_or(|s| s > 128 << 20)) {
+            2
+        } else {
+            std::thread::available_parallelism()
+                .map_or(3, usize::from)
+                .clamp(2, 6)
+        };
+        for _ in 0..missing.len().min(width) {
             s.spawn(batch);
         }
     });
@@ -296,7 +297,7 @@ mod tests {
             ),
         )?;
         let p = catalog(&data)?;
-        let cache = cache()?;
+        let cache = migration::cache(&user_root()?)?;
         let n = p.entries.iter().filter(|e| inspect(&cache, e)).count();
         println!(
             "remote={} builtin={} matched={} unknown={:?}",

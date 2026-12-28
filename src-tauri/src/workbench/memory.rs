@@ -21,6 +21,9 @@ pub(super) fn terms<'a>(
 ) -> BTreeMap<&'a str, &'a str> {
     let mut hits = BTreeMap::new();
     for row in rows {
+        for (a, b) in &row.hints {
+            hits.insert(a.as_str(), b.as_str());
+        }
         for source in [&row.kr, &row.jp, &row.en] {
             for part in source.split('[').skip(1) {
                 if let Some((id, _)) = part.split_once(']') {
@@ -229,6 +232,27 @@ pub(super) fn lookup(db: &Connection, k: &str) -> Result<Option<String>> {
 
 /// No network requests, validation, draft serialization or UI callbacks while
 /// SQLite holds the write lock. Dropping the transaction rolls back the batch.
+pub(super) fn insert(
+    tx: &Connection,
+    keys: &[String],
+    rows: &[Unit],
+    ids: impl IntoIterator<Item = usize>,
+    j: &Job,
+) -> Result<()> {
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO memory(k,cn) VALUES(?1,?2)
+             ON CONFLICT(k) DO UPDATE SET cn=excluded.cn WHERE memory.manual=0",
+    )?;
+    for i in ids {
+        j.check()?;
+        if !rows[i].issues.is_empty() || rows[i].cn.trim().is_empty() {
+            continue;
+        }
+        stmt.execute(params![keys[i], rows[i].cn])?;
+    }
+    j.check()
+}
+#[cfg(test)]
 pub(super) fn commit_batch(
     db: &mut Connection,
     keys: &[String],
@@ -247,16 +271,8 @@ pub(super) fn commit_batch(
     }
     let tx = db.transaction()?;
     {
-        let mut stmt = tx.prepare_cached(
-            "INSERT INTO memory(k,cn) VALUES(?1,?2)
-             ON CONFLICT(k) DO UPDATE SET cn=excluded.cn WHERE memory.manual=0",
-        )?;
-        for i in valid {
-            j.check()?;
-            stmt.execute(params![keys[i], rows[i].cn])?;
-        }
+        insert(&tx, keys, rows, valid, j)?;
     }
-    j.check()?;
     tx.commit()?;
     Ok(())
 }

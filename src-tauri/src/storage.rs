@@ -58,7 +58,14 @@ pub struct Config {
     pub model: String,
     pub mode: String,
     pub auto_update: bool,
-    pub mods: bool,
+    pub source: String,
+    pub concurrency: usize,
+    pub rpm: u64,
+    pub tpm: u64,
+    pub presets: Vec<u8>,
+    pub sync_presets: bool,
+    pub optimize_cdn: bool,
+    pub configured: bool,
     pub preload: bool,
     pub bundles: bool,
     pub progress_window: bool,
@@ -83,7 +90,14 @@ impl Default for Config {
             model: "".into(),
             mode: "standard".into(),
             auto_update: false,
-            mods: true,
+            source: "au".into(),
+            concurrency: 6,
+            rpm: 0,
+            tpm: 0,
+            presets: vec![],
+            sync_presets: false,
+            optimize_cdn: true,
+            configured: false,
             preload: false,
             bundles: false,
             progress_window: true,
@@ -132,7 +146,7 @@ pub fn user_root() -> Result<PathBuf> {
     for d in [
         "cache/webview",
         "packages",
-        "mods",
+        "fonts",
         "database",
         "temp",
         "backups",
@@ -148,7 +162,7 @@ pub fn user_root() -> Result<PathBuf> {
 pub fn db(root: &Path) -> Result<rusqlite::Connection> {
     let c = rusqlite::Connection::open(root.join("database/neo.db"))?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
-    c.execute_batch("PRAGMA temp_store=MEMORY;
+    c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA temp_store=MEMORY;
  CREATE TABLE IF NOT EXISTS memory(k TEXT PRIMARY KEY, cn TEXT NOT NULL, manual INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS usage_log(at INTEGER DEFAULT(unixepoch()), model TEXT NOT NULL, prompt INTEGER, completion INTEGER, estimate REAL);
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,at INTEGER DEFAULT(unixepoch()),name TEXT,msg TEXT,ok INTEGER);")?;

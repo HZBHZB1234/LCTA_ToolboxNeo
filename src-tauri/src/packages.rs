@@ -145,7 +145,7 @@ pub fn import(
     font: Option<&Path>,
     j: &Job,
 ) -> Result<Value> {
-    ensure!(matches!(kind, "mods" | "packages"), "类型错误");
+    ensure!(kind == "packages", "类型错误");
     let temp = tempfile::tempdir_in(root.join("temp"))?;
     ensure!(
         !temp
@@ -156,11 +156,7 @@ pub fn import(
     );
     j.set("检查并解压文件", 20);
     unpack(input, temp.path(), j)?;
-    let dir = if kind == "mods" {
-        temp.path().to_owned()
-    } else {
-        base(temp.path())?
-    };
+    let dir = base(temp.path())?;
     if let Some(fp) = font {
         let stage = tempfile::tempdir_in(root.join("temp"))?;
         unpack(fp, stage.path(), j)?;
@@ -177,8 +173,6 @@ pub fn import(
         let doc = read(file.path())?;
         if doc["dataList"].is_array() {
             count += 1
-        } else if kind == "mods" {
-            bail!("仅支持以游戏语言目录为根、含 dataList 的 JSON 文本模组")
         }
     }
     ensure!(count > 0, "没有发现有效的 dataList");
@@ -200,12 +194,24 @@ pub fn active(c: &Config) -> String {
         .and_then(|v| v["lang"].as_str().map(str::to_owned))
         .unwrap_or_default()
 }
-pub fn enabled(root: &Path) -> Result<Vec<String>> {
-    let p = root.join("mods/enabled.json");
-    if !p.exists() {
-        return Ok(vec![]);
-    }
-    Ok(serde_json::from_value(read(&p)?)?)
+pub fn cached(root: &Path, identity: &str) -> Option<String> {
+    let file = root
+        .join("database/sources")
+        .join(format!("{}.json", name(identity).ok()?));
+    let record = read(&file).ok()?;
+    let id = name(record["id"].as_str()?).ok()?;
+    root.join("packages")
+        .join(id)
+        .is_dir()
+        .then(|| id.to_string())
+}
+pub fn remember(root: &Path, identity: &str, result: &Value) -> Result<()> {
+    save(
+        &root
+            .join("database/sources")
+            .join(format!("{}.json", name(identity)?)),
+        result,
+    )
 }
 pub fn available() -> Result<()> {
     use std::os::windows::process::CommandExt;
@@ -248,8 +254,31 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
     let dir = lang(c)?;
     plain(&dir)?;
     fs::create_dir_all(&dir)?;
-    let src = if id == "@translation" {
-        root.join("translations/output")
+    let current = active(c);
+    let record = if name(&current).is_ok() {
+        read(&root.join(format!("database/{current}.json"))).ok()
+    } else {
+        None
+    };
+    let origin = record
+        .as_ref()
+        .and_then(|v| v["base"].as_str())
+        .unwrap_or(&current);
+    let prior = || -> Result<PathBuf> {
+        if let Some(pack) = origin.strip_prefix("package:") {
+            return Ok(root.join("packages").join(name(pack)?));
+        }
+        if let Some(pack) = origin.strip_prefix("translated:") {
+            return Ok(root.join("translations/bases").join(name(pack)?));
+        }
+        Ok(dir.join(name(origin)?))
+    };
+    let src = if matches!(id, "@translation" | "@enhance") {
+        if id == "@enhance" {
+            prior()?
+        } else {
+            root.join("translations/output")
+        }
     } else {
         root.join("packages").join(name(id)?)
     };
@@ -264,28 +293,20 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
     if id == "@translation" {
         let current = active(c);
         if !current.is_empty() {
-            let p = dir.join(name(&current)?);
-            if p.is_dir() {
-                sources.push(p)
-            }
+            let p = prior()?;
+            ensure!(p.is_dir(), "缺少原始语言包");
+            sources.push(p)
         }
     }
-    sources.push(src);
-    if c.mods {
-        for m in enabled(root)? {
-            sources.push(root.join("mods").join(name(&m)?));
-        }
+    if id != "@translation" {
+        sources.push(src);
     }
-    let mut changed = HashSet::new();
     let mut n = 0;
-    for (i, s) in sources.iter().enumerate() {
-        if i > 0 && s.starts_with(root.join("mods")) {
-            for e in files(s).filter(|e| allowed(e.path())) {
-                let rel = e.path().strip_prefix(s)?.to_string_lossy().to_lowercase();
-                ensure!(changed.insert(rel.clone()), "多个模组覆盖同一文件 {rel}")
-            }
-        }
+    for s in &sources {
         n += copy_tree(s, tmp.path(), j)?;
+    }
+    if id == "@translation" {
+        n += workbench::deploy_output(root, tmp.path(), j)?;
     }
     ensure!(
         n > 0 && files(tmp.path()).any(|f| is_json(f.path())),
@@ -301,12 +322,41 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
         }
     }
     j.check()?;
-    let changed = presets::apply(tmp.path(), c, j)?;
-    j.check()?;
+    if !tmp.path().join("Font").is_dir() && fonts::selected(root).is_none() {
+        let default_font = root.join("cache/default-font");
+        if default_font.is_dir() {
+            copy_tree(&default_font, &tmp.path().join("Font"), j)?;
+        }
+    }
     let folder = format!("Neo_{}", stamp());
+    let base = match id {
+        "@enhance" => origin.to_owned(),
+        "@translation" => {
+            let base = root.join("translations/bases").join(&folder);
+            copy_tree(tmp.path(), &base, j)?;
+            format!("translated:{folder}")
+        }
+        _ => format!("package:{id}"),
+    };
+    fonts::apply(root, tmp.path())?;
+    let changed = presets::apply(tmp.path(), c, j)?;
+    enhancements::apply(root, tmp.path(), c, j)?;
+    j.check()?;
+
     let final_path = dir.join(&folder);
     let receipt = root.join("database").join(format!("{folder}.json"));
-    save(&receipt, &json!({"path":final_path,"source":id}))?;
+    let source = if id == "@enhance" {
+        record
+            .as_ref()
+            .and_then(|v| v["source"].as_str())
+            .unwrap_or(id)
+    } else {
+        id
+    };
+    save(
+        &receipt,
+        &json!({"path":final_path,"source":source,"base":base}),
+    )?;
     fs::rename(tmp.path(), &final_path)?;
     if let Err(e) = switch(root, c, &folder) {
         let _ = fs::remove_dir_all(&final_path);
@@ -336,6 +386,7 @@ pub fn change(root: &Path, c: &Config, id: &str, remove: bool) -> Result<Value> 
         fs::remove_dir_all(path)?;
         fs::remove_file(receipt)?;
     } else {
+        fonts::apply(root, &path)?;
         switch(root, c, id)?
     }
     Ok(json!({"message":if remove{"已备份并卸载"}else{"已切换语言包"}}))
@@ -355,7 +406,9 @@ pub fn restore(root: &Path, c: &Config) -> Result<Value> {
             continue;
         }
         if let Some(old) = d["previous"]["lang"].as_str().filter(|s| !s.is_empty()) {
-            ensure!(lang(c)?.join(name(old)?).is_dir(), "原语言包已不在游戏目录");
+            let dst = lang(c)?.join(name(old)?);
+            ensure!(dst.is_dir(), "原语言包已不在游戏目录");
+            fonts::apply(root, &dst)?;
         }
         if d["existed"] == true {
             save(&cfg, &d["previous"])?
