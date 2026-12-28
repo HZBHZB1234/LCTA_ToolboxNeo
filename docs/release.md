@@ -1,9 +1,9 @@
 # Neo 发布和更新
 <!-- Last updated: 2026-12-28 -->
 
-## 构建 0.4.0
+## 构建 0.5.0
 
-项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。0.4.0 保留现有编译参数。字体解析、目录联接、翻译调度和移动包转换均编译进可执行文件。执行以下命令。
+项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。0.5.0 保留现有编译参数。供应商预设和前端资源随 EXE 嵌入。字体解析、目录联接、翻译调度和移动包转换均编译进可执行文件。执行以下命令。
 
 ```powershell
 npm ci
@@ -13,6 +13,8 @@ npx playwright install chromium
 ```
 
 build.ps1 和 Windows CI 使用相同的 Cargo 锁文件及构建参数。发行给用户的运行文件只有 release/LCTA_ToolboxNeo.exe。冒烟测试将 EXE 复制到新目录，使用隔离的 APPDATA 启动主窗口及独立启动窗口，后者只执行测试子进程。测试不启动真实游戏。
+
+本地验收时若根目录已有旧版 EXE，可在前端构建、界面测试和 Rust 测试通过后，将 `cargo build --locked --release -p lcta-neo` 生成的二进制复制到版本子目录。本次产物使用 `release/0.5.0/LCTA_ToolboxNeo.exe`，冒烟测试的 -Exe 参数相应指向该路径。切换版本前先退出原主窗口。
 
 ## 发布者身份
 

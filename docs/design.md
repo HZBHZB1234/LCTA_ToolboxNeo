@@ -15,6 +15,21 @@
 ## 资料
 [零协会技能规范](https://www.zeroasso.top/docs/translate/skills)、[标点](https://www.zeroasso.top/docs/translate/punctuation)、[角色语言](https://www.zeroasso.top/docs/translate/sinnerstyle)、[开发者须知](https://www.zeroasso.top/docs/devNotes)。零协会译文由 Localize Limbus Company 按 CC BY-NC-SA 4.0 发布，代码库不打包译文、字体、游戏文件或密钥。只从本地已获授权的材料和公开发布渠道使用，不直连其下载服务。
 
+## 0.5.0 模型服务
+
+| 入口 | 职责 |
+|---|---|
+| frontend/Providers.vue、services.css | 设置页和工作台共用同一账号、模型选择器和弹窗。内置列表只在添加时显示，等待后端状态刷新后解锁 |
+| src-tauri/src/providers/catalog.json | 按供应商 ID 定义地址、协议、地域、计费单位与可信站点 |
+| src-tauri/src/providers/mod.rs | 通过 provider 命令处理添加、更新、删除、当前选择、测试和收藏。将选中账号应用到当次 Config，返回界面时去除密钥和密文 |
+| src-tauri/src/providers/models.rs | 读取目录、分页、校验、去重、提取模型能力和可识别的价格。解析成功后才替换旧目录 |
+| src-tauri/src/providers/wire.rs | 组装认证头、协议路径和推理参数，统一响应结构与错误信息 |
+| src-tauri/src/workbench/scheduler.rs | 每个任务首次联网时取得凭据，预译、正文和复核共用一个请求目标和连接池 |
+| src-tauri/src/storage.rs、workbench/memory.rs | 升级用量表，按账号、模型、协议及上下文隔离记忆 |
+| tests/providers.spec.ts、src-tauri/src/providers/tests.rs | 覆盖空状态、多账号、目录不可用、凭据绑定、两种协议、用量和迁移 |
+
+`database/providers.json` 是账号设置的唯一依据。对话框保存后立即生效。常规设置保存时用当前账号覆盖旧表单中的服务字段，避免切换模型后被其他设置写回。首次打开已有 Neo 配置时按文件锁串行迁移，先原子保存账号，再移动可解密且重新加密成功的旧文件。删除最后一个账号也保留空的账号文件，防止再次导入。详细用法见[模型服务](providers.md)。
+
 ## 0.4.0 翻译实现
 
 | 模块 | 职责 |
@@ -66,7 +81,7 @@ UnityFS 是资源容器，里面的序列化文件有自己的对象布局。旧
 | 表 | 读写及收益 | 判断 |
 |---|---|---|
 | memory | 工作台按主键精确查找已校验译文，人工修订标为 manual，自动写入不覆盖同键的人工译文 | 长期使用翻译工作台时最有价值 |
-| usage_log | 保存服务返回的用量和按当时价格计算的费用估算，界面按模型名汇总 | 无须保留明细时可以只维护计数器，当前不同服务的同名模型会合并 |
+| usage_log | 保存用量和按当时价格计算的费用估算，界面按账号、模型和币种汇总 | 保留未报告用量或缺少单价的响应计数，同名模型可分开统计 |
 | jobs | 主程序和启动器追加操作结果，界面显示最近 60 条 | 可以用有容量上限的日志代替，当前显示上限不限制表内记录数 |
 
 纯翻译规则和游戏启动本身不要求 SQL。当前应用初始化、翻译记忆和用量记录直接依赖数据库，直接移除会导致功能失效。保留 SQLite 可以共享主键查询、事务和并发访问能力。按本次对照构建的链接映射估算，SQLite 及其 Rust 封装的代码和只读数据约占 1.5 MiB。这个数值不等于移除数据库后的实际净节省。

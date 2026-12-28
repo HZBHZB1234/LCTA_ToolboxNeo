@@ -250,3 +250,23 @@ fn scoped_model_options_and_local_ids() -> Result<()> {
     assert!(!go(&c));
     Ok(())
 }
+
+#[test]
+fn one_target_per_job_and_no_key_in_results() -> Result<()> {
+    let (t, mut c, _) = test_config()?;
+    c.endpoint = "https://opencode.ai/inference/go/openai/v1".into();
+    let mut target = Target::open(t.path(), &c)?;
+    assert!(target.auth.contains_key("x-opencode-session"));
+    target.check(&c)?;
+    c.model = "replacement".into();
+    assert!(target.check(&c).is_err());
+    c.model = target.model.clone();
+    c.provider_id = "second".into();
+    assert!(target.check(&c).is_err());
+    for protocol in ["anthropic", "openai"] {
+        target.auth = wire::headers(protocol, "custom", "", "example-credential", false)?;
+        assert!(target.echoes_key("echo: example-credential"));
+        assert!(!target.echoes_key("正常返回"));
+    }
+    Ok(())
+}

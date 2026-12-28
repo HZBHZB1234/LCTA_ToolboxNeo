@@ -1,9 +1,16 @@
 # LCTA Toolbox Neo
 <!-- Last updated: 2026-12-28 -->
 
-独立的 Windows x64 汉化工具。Rust 处理本地文件、部署和翻译，Vue 3 通过 Tauri 2 显示界面。当前版本为 0.4.0，无旧版配置迁移。
+独立的 Windows x64 汉化工具。Rust 处理本地文件、部署和翻译，Vue 3 通过 Tauri 2 显示界面。当前版本为 0.5.0，支持导入 Neo 0.4 的单服务配置。
 
 ![首页布局，界面测试数据](docs/home.png)
+
+## 0.5.0 模型服务
+
+- 「设置 → 模型服务」只列出已添加的账号。点击「添加内置供应商」从 18 个预设中选择，也可点击「添加自定义供应商」接入中转或本机服务。
+- 添加账号时获取模型列表，支持搜索、收藏、最近选择和手填 ID。工作台可以直接切换账号和模型，每次翻译固定使用一组选择。
+- 「测试连接」检查目录访问。「测试翻译」需确认后才发送内置技能样本，可能消耗额度。用量按账号、模型和币种分开。
+- [查看供应商清单、配置方法和迁移说明](docs/providers.md)。
 
 ## 0.4.0 翻译更新
 
@@ -34,13 +41,13 @@
 
 ## 运行
 
-只需要 release/LCTA_ToolboxNeo.exe 和 Windows 系统 WebView2 Runtime。无需 Python、Node.js 或外部解压工具。移动 EXE 时请更新指向该程序的 Steam 启动选项。为避免同时修改工作台草稿，只允许一个主窗口。Steam 模式可单独运行。
+只需 LCTA_ToolboxNeo.exe 和 Windows 系统 WebView2 Runtime。本地 0.5.0 构建位于 `release/0.5.0/LCTA_ToolboxNeo.exe`。无需 Python、Node.js 或外部解压工具。移动 EXE 时请更新指向该程序的 Steam 启动选项。为避免同时修改工作台草稿，只允许一个主窗口。Steam 模式可单独运行。
 
 1. 从设置检查游戏目录。自动检测读取 Steam 库清单，也可选择包含 LimbusCompany.exe 的文件夹并保存。
 2. 退出游戏。可在首页一键启用 LCTAAU。它是维护者基于零协会制作的完整预翻译包，获取时不会合并其他汉化或调用模型。也可选零协会、OurPlay 标准版或趣味版，点击“获取汉化”，在本地库选择“部署并启用”。本地来源会关闭启动前自动更新。手机包可以单独转换，详细覆盖记录见 logs/ourplay.json。
 3. 需要换字体时，在汉化管理选择系统字体或导入独立的中文 TTF、OTF。退出游戏后操作。Neo 立即替换当前汉化的正文与标题字体，之后安装、切换与恢复语言时自动沿用。未选择字体时优先使用包内或现有字体，在线获取缺少字体的包时会尝试下载默认字体。
 4. 工作台可先试用示例和离线规则。选择真实的 KR_、EN_ 或 JP_ 游戏原文会匹配其他语言、等级和硬币。以游戏当前中文包的 BattleKeywords 为术语来源。增量补译扫描本地韩文和当前语言包，需先启用中文包。
-5. 如需联网翻译，在设置填写 OpenAI 兼容的基础地址及模型 ID，程序在地址后附加 /chat/completions。远程地址要求 HTTPS。密钥按当前 Windows 用户加密，并绑定服务地址。离线处理、扫描、示例不会向模型发请求。
+5. 如需联网翻译，在设置中添加供应商并选择模型。自定义服务支持 OpenAI Chat Completions 和 Anthropic Messages。远程地址要求 HTTPS。密钥按当前 Windows 用户加密，并绑定账号与服务地址。离线处理、扫描和工作台离线示例不会向模型发请求。
 6. 模型翻译和逐条重译需在界面中确认，会向选定服务发送文本、命中术语和上下文，按供应商计费。精校会请求第二轮审校。取消后停止派发模型请求，已送达的请求仍可能计费。通过校验的译文保留在记忆库，批量任务中断后可点“继续任务”。
 7. 核对译稿。未处理或未通过结构校验的记录会拦截导出。点击导出，再到汉化管理选择“合并并启用”。只合并最近一次成功导出的文件或批次。历史输出留在 translations/output。公告另存到 translations/notices。
 8. 启动器可在退出 Steam 后备份并写入当前账号的启动项，也可手工复制命令。启动前的汉化更新、原文预下载、全量资源预下载和公告同步均默认关闭。启用汉化自动更新可能会切换当前语言包。自动更新或预下载失败时会记录日志，继续使用原有资源。
@@ -66,6 +73,6 @@ npx playwright install chromium
 
 ## 文档与授权
 
-[启动与资源](docs/resources.md) · [发布与更新](docs/release.md) · [设计记录](docs/design.md) · [翻译规则](docs/translation.md) · [验收记录与范围](docs/verification.md)
+[启动与资源](docs/resources.md) · [发布与更新](docs/release.md) · [设计记录](docs/design.md) · [模型服务](docs/providers.md) · [翻译规则](docs/translation.md) · [验收记录与范围](docs/verification.md)
 
 独立社区项目。零协会译文由 Localize Limbus Company 按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 发布，使用、修改和分发相应内容请遵守署名、非商业和相同方式共享条件。参阅[开发者须知](https://www.zeroasso.top/docs/devNotes)。仓库不附带游戏原文、汉化包、字体、用户日志或模型密钥。发行前需复核所有依赖及内容的分发许可。

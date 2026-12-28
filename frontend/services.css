@@ -1,0 +1,348 @@
+#services {
+  scroll-margin-top: 14px;
+}
+.provider-actions {
+  margin-top: 7px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.account {
+  padding: 16px 20px;
+}
+.account + .account {
+  border-top: 1px solid var(--line);
+}
+button.account-select {
+  font-size: 15px;
+  color: var(--fg);
+  padding: 4px 0;
+  min-width: 0;
+  max-width: 50%;
+  gap: 10px;
+}
+button.account-select:hover {
+  background: none;
+}
+.choice {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+  height: 19px;
+  width: 19px;
+  flex-shrink: 0;
+}
+.choice svg {
+  width: 13px !important;
+  height: 13px !important;
+  stroke-width: 3;
+}
+[aria-pressed="true"] .choice {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+}
+.profile-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) max-content;
+  gap: 9px 18px;
+  align-items: center;
+  margin: 9px 0 0 29px;
+}
+.profile-body small {
+  text-align: right;
+}
+.profile-body p,
+.account-tools {
+  grid-column: 1/-1;
+}
+.account-tools {
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-left: -6px;
+}
+.model-switch {
+  justify-content: space-between;
+  min-width: 0;
+  background: var(--bg);
+  font-size: 13px;
+}
+.service-strip {
+  padding-top: 16px;
+  gap: 8px;
+}
+.service-strip .model-switch {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+}
+.service-strip select {
+  width: 34%;
+  max-width: 270px;
+  font-size: 13px;
+}
+.service-overlay {
+  color: var(--fg);
+  z-index: 60;
+  align-items: center;
+  padding: 22px;
+  background: #0009;
+}
+section.service-dialog {
+  outline: none;
+  width: min(600px, 95vw);
+  padding: 0 24px 22px;
+  max-height: 90vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 22px 90px #0005;
+  scrollbar-gutter: stable;
+}
+.service-dialog h3 {
+  font-size: 18px;
+  margin: 0;
+}
+.service-top {
+  position: sticky;
+  top: 0;
+  padding: 20px 0 12px;
+  background: var(--card);
+  z-index: 3;
+}
+.service-find {
+  position: sticky;
+  top: 58px;
+  background: var(--card);
+  z-index: 2;
+  padding: 6px 0 14px;
+}
+.service-find > .bar:first-child {
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  padding: 0 12px;
+}
+.service-find > .bar:first-child:focus-within {
+  border-color: var(--muted);
+}
+.service-find input {
+  border: none;
+  outline: none;
+  padding: 10px 0;
+}
+.filters {
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.filters button {
+  font-size: 13px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 5px 11px;
+}
+.filters button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--stroke);
+}
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.service-grid button {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  padding: 12px;
+  gap: 10px;
+  border-color: var(--line);
+  overflow-wrap: anywhere;
+}
+.service-grid .mark {
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: var(--bg);
+  font-weight: 700;
+  width: 32px;
+  height: 32px;
+}
+.service-grid small,
+.model-line small {
+  display: block;
+  margin-top: 3px;
+}
+.service-grid button > svg {
+  color: var(--dim);
+}
+.service-fields {
+  border: 0;
+  padding: 0;
+  margin: 12px 0 0;
+  min-width: 0;
+}
+.service-fields label {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  font-size: 13px;
+  padding: 7px 0;
+}
+.service-fields details {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.service-fields summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.service-fields summary svg {
+  vertical-align: middle;
+  margin: 0 3px;
+}
+.service-fields summary:hover {
+  color: var(--fg);
+}
+.service-fields p {
+  font-size: 12px;
+  margin: 6px 0 10px;
+}
+.service-fields label > input.switch {
+  justify-self: end;
+}
+.inline-tools {
+  margin-left: 112px;
+  flex-wrap: wrap;
+}
+.inline-tools button.text,
+.links button.text {
+  font-size: 12px;
+  gap: 4px;
+}
+.service-hint {
+  line-height: 1.8;
+}
+.service-dialog .links {
+  margin: 5px 0 0 -5px;
+}
+.service-dialog .links svg,
+.inline-tools button.text svg {
+  width: 14px;
+  height: 14px;
+}
+.service-footer {
+  position: sticky;
+  bottom: -22px;
+  z-index: 4;
+  padding: 14px 0 18px;
+  margin: 14px 0 -22px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+.service-footer p {
+  margin: 0 0 10px;
+}
+.service-footer .warning {
+  color: var(--fg);
+  border-left: 2px solid;
+  padding-left: 10px;
+}
+.pick-line {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  gap: 9px;
+  padding: 4px 0;
+}
+button.model-line {
+  flex: 1;
+  white-space: normal;
+  justify-content: space-between;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 8px 9px;
+}
+button.model-line b {
+  color: var(--fg);
+  font-size: 14px;
+}
+.service-dialog button.manual {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 5px 0 12px;
+}
+.service-dialog .example,
+.usage-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 10px 0;
+  padding: 13px 16px;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.usage-item {
+  white-space: normal;
+}
+.empty-model {
+  padding: 28px 8px;
+  text-align: center;
+}
+@media (max-width: 990px) {
+  .profile-body {
+    margin-left: 0;
+  }
+  .account {
+    padding: 14px;
+  }
+  .service-grid button {
+    padding: 9px;
+  }
+  .service-top {
+    padding-top: 15px;
+  }
+  .service-find {
+    top: 53px;
+  }
+}
+
+.service-fields label > .bar,
+.service-find > .bar:first-child,
+.account > .bar {
+  flex-wrap: nowrap;
+}
+.service-fields label > .bar > input,
+.service-find > .bar:first-child > input {
+  flex: 1;
+  min-width: 0;
+}
+.service-dialog .service-top {
+  flex-wrap: nowrap;
+}
+.service-dialog .service-footer .bar {
+  flex-wrap: nowrap;
+}
+.service-dialog .service-hint {
+  margin-top: 2px;
+}
+.service-dialog .service-fields .inline-tools {
+  align-items: center;
+}
+.status[role="status"] {
+  max-width: min(65%, 580px);
+}
+.service-dialog .service-fields p {
+  overflow-wrap: anywhere;
+}
+.service-strip .model-switch {
+  max-width: 100%;
+}

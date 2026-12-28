@@ -54,6 +54,18 @@ pub fn crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
 pub struct Config {
     pub game: String,
     pub theme: String,
+    #[serde(skip)]
+    pub provider_id: String,
+    #[serde(skip)]
+    pub provider_kind: String,
+    #[serde(skip)]
+    pub protocol: String,
+    #[serde(skip)]
+    pub workspace: String,
+    #[serde(skip)]
+    pub currency: String,
+    #[serde(skip)]
+    pub reasoning: String,
     pub endpoint: String,
     pub model: String,
     pub mode: String,
@@ -86,6 +98,12 @@ impl Default for Config {
         Self {
             game: find_game(),
             theme: "dark".into(),
+            provider_id: String::new(),
+            provider_kind: String::new(),
+            protocol: "openai".into(),
+            workspace: String::new(),
+            currency: "USD".into(),
+            reasoning: "auto".into(),
             endpoint: "https://api.openai.com/v1".into(),
             model: "".into(),
             mode: "standard".into(),
@@ -166,17 +184,48 @@ pub fn db(root: &Path) -> Result<rusqlite::Connection> {
  CREATE TABLE IF NOT EXISTS memory(k TEXT PRIMARY KEY, cn TEXT NOT NULL, manual INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS usage_log(at INTEGER DEFAULT(unixepoch()), model TEXT NOT NULL, prompt INTEGER, completion INTEGER, estimate REAL);
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,at INTEGER DEFAULT(unixepoch()),name TEXT,msg TEXT,ok INTEGER);")?;
+    // Old databases contain four metrics without an account dimension.
+    if !c
+        .prepare("SELECT 1 FROM pragma_table_info('usage_log') WHERE name='provider'")?
+        .exists([])?
+    {
+        c.execute_batch("BEGIN IMMEDIATE;")?;
+        if !c
+            .prepare("SELECT 1 FROM pragma_table_info('usage_log') WHERE name='provider'")?
+            .exists([])?
+        {
+            c.execute_batch(
+                "ALTER TABLE usage_log ADD COLUMN provider TEXT NOT NULL DEFAULT 'legacy';
+        ALTER TABLE usage_log ADD COLUMN currency TEXT NOT NULL DEFAULT 'unknown';
+        ALTER TABLE usage_log ADD COLUMN cached INTEGER;
+        ALTER TABLE usage_log ADD COLUMN reasoning INTEGER;
+        ALTER TABLE usage_log ADD COLUMN allowance REAL;
+        CREATE INDEX IF NOT EXISTS usage_scope ON usage_log(provider,model,currency);",
+            )?;
+        }
+        c.execute_batch("COMMIT;")?;
+    }
     Ok(c)
 }
 pub fn config(root: &Path) -> Result<Config> {
     let p = root.join("config.json");
-    if p.exists() {
-        Ok(serde_json::from_value(read(&p)?)?)
+    let c = if p.exists() {
+        serde_json::from_value(read(&p)?)?
     } else {
-        Ok(Config::default())
-    }
+        Config::default()
+    };
+    providers::effective(root, c)
 }
 pub fn key(root: &Path, c: &Config) -> Result<String> {
+    if !c.provider_id.is_empty() {
+        return providers::credential(root, c);
+    }
+    if root.join("database/providers.json").is_file() {
+        return Ok(String::new());
+    }
+    legacy_key(root, c)
+}
+pub fn legacy_key(root: &Path, c: &Config) -> Result<String> {
     let p = root.join("database/key.bin");
     if !p.is_file() {
         return Ok(String::new());

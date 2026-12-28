@@ -50,17 +50,67 @@ export type Project = {
   terms: number;
   sample: boolean;
 };
+export type Price = { currency: string; input: number; output: number };
+export type Model = {
+  id: string;
+  name: string;
+  other: boolean;
+  price?: Price | null;
+  json?: boolean | null;
+  reasoning?: boolean | null;
+  context?: number | null;
+};
+export type Preset = {
+  id: string;
+  name: string;
+  search: string;
+  category: string;
+  protocol: string;
+  endpoint: string;
+  currency: string;
+  note: string;
+  regions: Record<string, string>;
+};
+export type Profile = {
+  id: string;
+  kind: string;
+  name: string;
+  endpoint: string;
+  workspace: string;
+  protocol: string;
+  model: string;
+  concurrency: number;
+  timeout: number;
+  rpm: number;
+  tpm: number;
+  reasoning: string;
+  prices: Record<string, Price>;
+  favorites: string[];
+  recent: string[];
+  models: Model[];
+  updated: number;
+  hasKey?: boolean;
+};
+export type Totals = {
+  provider: string;
+  model: string;
+  currency: string;
+  calls: number;
+  input: number | null;
+  output: number | null;
+  cost: number | null;
+  reported: number;
+  priced: number;
+  cached: number | null;
+  reasoning: number | null;
+  allowance: number | null;
+};
 export type Status = {
+  services?: { accounts: Profile[]; active: string; catalog: Preset[] };
+  byAccount?: Totals[];
   version: string;
   pendingVersion?: string;
-  usage?: {
-    calls: number;
-    input: number | null;
-    output: number | null;
-    cost: number | null;
-    priced: number;
-    reported: number;
-  };
+  usage?: Totals;
   bundles?: {
     time: number;
     total: number;
@@ -98,7 +148,6 @@ export type Status = {
   };
   active: string;
   memory: number;
-  hasKey: boolean;
   valid: boolean;
   history: { at: number; name: string; message: string; ok: boolean }[];
   project: boolean;
@@ -108,6 +157,7 @@ export type Status = {
   canApply: boolean;
 };
 export type Action =
+  | "provider"
   | "bundle_scan"
   | "bundles"
   | "check_update"
@@ -179,6 +229,7 @@ export const task = (cancel = false) =>
     cancel,
   });
 export const titles: Record<Action, string> = {
+  provider: "模型服务",
   bundles: "下载游戏资源",
   bundle_scan: "扫描资源",
   check_update: "检查更新",

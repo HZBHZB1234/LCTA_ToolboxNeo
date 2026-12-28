@@ -54,6 +54,7 @@ import {
 } from "./bridge";
 import Skyline from "./Skyline.vue";
 import Workbench from "./Workbench.vue";
+import Providers from "./Providers.vue";
 const nav = [
   ["首页", Home],
   ["汉化管理", Package],
@@ -68,7 +69,7 @@ const page = ref(0),
   s = ref<Status>(),
   form = ref<Config>(),
   project = ref<Project>(),
-  key = ref(""),
+  managing = ref(false),
   search = ref(""),
   searchEl = ref<HTMLInputElement>();
 const busy = ref<Action>(),
@@ -220,6 +221,7 @@ const found = computed(() =>
   [
     ...nav.map(([n], i) => ({ n, run: () => go(i) })),
     ...tools.map(([a, , n]) => ({ n, run: () => act(a, { id: "notice" }) })),
+    { n: "模型服务 · 供应商", run: serviceSettings },
     { n: "启动游戏", run: () => act("launch") },
     { n: "获取汉化", run: () => go(1) },
     { n: "导入本地语言包", run: () => act("import") },
@@ -271,7 +273,18 @@ function toast(msg: string, bad = false) {
   clearTimeout(hide);
   hide = window.setTimeout(() => (note.value = ""), bad ? 9000 : 4200);
 }
+function providerLock(value: boolean) {
+  if (value) busy.value = "provider";
+  else if (busy.value === "provider") busy.value = undefined;
+}
+function serviceSettings() {
+  go(7);
+  nextTick(() =>
+    document.querySelector("#services")?.scrollIntoView({ block: "start" }),
+  );
+}
 function go(i: number) {
+  if (busy.value === "provider") return;
   dialog.value = "";
   page.value = i;
   document.querySelector("main")?.scrollTo(0, 0);
@@ -295,7 +308,21 @@ async function act(
   yes = false,
 ) {
   if (busy.value) return toast("请等待当前操作结束", true);
+  if (
+    (action === "translate" || (action === "batch" && args.online)) &&
+    (!s.value?.config.model || !s.value?.services?.active)
+  ) {
+    serviceSettings();
+    toast("请先添加供应商并选择模型", true);
+    return;
+  }
   if (!yes && confirm[action] && (action !== "demo" || s.value?.project)) {
+    const selected = s.value?.services?.accounts.find(
+      (v) => v.id === s.value?.services?.active,
+    );
+    const target = [selected?.name, selected?.model]
+      .filter(Boolean)
+      .join(" / ");
     pending.value = () => act(action, args, true);
     dialog.value =
       (action === "batch"
@@ -309,12 +336,14 @@ async function act(
                   ? "上次未完成的任务"
                   : "选中的缺失和变更条目") +
             "。将向 " +
-            s.value?.config.model +
+            target +
             " 发送原文、相关上下文和术语，可能产生费用。校验通过后导出。"
           : "打开所选条目并保留上一份草稿。"
-        : action === "fetch"
-          ? sourceName.value + " · " + confirm[action]
-          : confirm[action]) +
+        : action === "translate"
+          ? "将向 " + target + " 发送选中文本、术语和上下文，可能产生费用。"
+          : action === "fetch"
+            ? sourceName.value + " · " + confirm[action]
+            : confirm[action]) +
       (args.files
         ? " 文件数 " + (args.files as string[]).length
         : " " + String(args.id || ""));
@@ -346,8 +375,7 @@ async function act(
       go(2);
     } else if (action === "scan") go(2);
     if (r.message) toast(r.message);
-    if (action === "save" && "secret" in args) {
-      key.value = "";
+    if (action === "save") {
       theme(form.value!.theme);
     }
     if (["setup", "undo_setup", "drop"].includes(action))
@@ -366,15 +394,8 @@ async function act(
     busy.value = undefined;
   }
 }
-function save(clear = false) {
-  if (
-    !form.value ||
-    !Number.isFinite(form.value.timeout) ||
-    form.value.timeout < 10 ||
-    form.value.timeout > 600
-  )
-    return toast("超时需为 10 到 600 秒", true);
-  act("save", { config: form.value, secret: key.value, clear });
+function save() {
+  if (form.value) act("save", { config: form.value });
 }
 function toggleTheme() {
   if (!s.value || !form.value || busy.value) return;
@@ -388,6 +409,7 @@ function command() {
   nextTick(() => searchEl.value?.focus());
 }
 function hot(e: KeyboardEvent) {
+  if (managing.value) return;
   if (e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
     command();
@@ -422,10 +444,16 @@ onMounted(() => {
     })
     .catch((e) => toast(String(e), true));
   watchDrop = window.setInterval(async () => {
-    if (dialog.value || busy.value) return;
+    if (managing.value || dialog.value || busy.value) return;
     try {
       const v = await dropped();
-      if (!v?.token || lastDrop === v.token || dialog.value || busy.value)
+      if (
+        !v?.token ||
+        lastDrop === v.token ||
+        managing.value ||
+        dialog.value ||
+        busy.value
+      )
         return;
       lastDrop = v.token;
       if (v.kind === "不支持的格式")
@@ -709,8 +737,17 @@ watch(
         :busy="!!busy"
         :project="project"
         @act="act"
-        @settings="go(7)"
-      />
+        @settings="serviceSettings"
+        ><Providers
+          compact
+          :status="s"
+          :busy="!!busy"
+          @lock="providerLock"
+          @modal="managing = $event"
+          :refresh="refresh"
+          @notify="toast"
+          @settings="serviceSettings"
+      /></Workbench>
       <template v-if="page === 3">
         <div class="bar">
           <h1>文本增强</h1>
@@ -922,31 +959,16 @@ watch(
         <div class="bar">
           <button @click="go(5)"><Wrench />资源与其他工具<ArrowRight /></button>
         </div>
-        <h2>翻译服务</h2>
+        <Providers
+          :status="s"
+          :busy="!!busy"
+          @lock="providerLock"
+          @modal="managing = $event"
+          :refresh="refresh"
+          @notify="toast"
+        />
+        <h2>翻译偏好</h2>
         <section class="card settings">
-          <label
-            >API 地址<input
-              v-model.trim="form.endpoint"
-              placeholder="https://api.openai.com/v1"
-          /></label>
-          <label
-            >模型名称<input
-              v-model.trim="form.model"
-              placeholder="填写服务商提供的模型 ID"
-          /></label>
-          <label
-            >API Key
-            <div class="bar">
-              <input
-                type="password"
-                autocomplete="off"
-                v-model="key"
-                :placeholder="
-                  s.hasKey ? '已加密保存，留空保持原值' : '本地服务可留空'
-                "
-              /><button v-if="s.hasKey" @click="save(true)">清除</button>
-            </div></label
-          >
           <label
             >翻译模式<select v-model="form.mode">
               <option value="quick">快速 · 单轮翻译</option>
@@ -955,71 +977,20 @@ watch(
             </select></label
           >
           <label
-            >并发上限<input
-              type="number"
-              min="1"
-              max="128"
-              v-model.number="form.concurrency"
+            >默认原文<select v-model="form.lang">
+              <option value="kr">韩国语</option>
+              <option value="jp">日语</option>
+              <option value="en">英语</option>
+            </select></label
+          >
+          <label
+            >按文体整理标点<input
+              type="checkbox"
+              class="switch"
+              v-model="form.short"
           /></label>
-          <details>
-            <summary>限流、计费与高级选项</summary>
-            <label
-              >每分钟请求数<input
-                type="number"
-                min="0"
-                v-model.number="form.rpm"
-            /></label>
-            <label
-              >每分钟 Token<input
-                type="number"
-                min="0"
-                v-model.number="form.tpm"
-            /></label>
-            <p>填 0 不设限。Token 按输入和预计输出预留，收到用量后校正。</p>
-            <label
-              >默认原文<select v-model="form.lang">
-                <option value="kr">韩国语</option>
-                <option value="jp">日语</option>
-                <option value="en">英语</option>
-              </select></label
-            >
-            <label
-              >输入单价<input
-                v-model.number="form.input_rate"
-                type="number"
-                min="0"
-                step="0.01"
-            /></label>
-            <label
-              >输出单价<input
-                v-model.number="form.output_rate"
-                type="number"
-                min="0"
-                step="0.01"
-            /></label>
-            <p>
-              按每百万
-              Token、同一币种填写，单价均大于零时估算费用。以供应商账单为准。
-            </p>
-            <label
-              >请求超时（秒）<input
-                v-model.number="form.timeout"
-                type="number"
-                min="10"
-                max="600"
-            /></label>
-            <label
-              >按文体整理标点<input
-                type="checkbox"
-                class="switch"
-                v-model="form.short"
-            /></label>
-          </details>
         </section>
-        <p>
-          OpenAI 兼容接口 · 当前翻译记忆 {{ s.memory }} 条 · 密钥仅在当前
-          Windows 用户下可解密。
-        </p>
+        <p>当前翻译记忆 {{ s.memory }} 条。翻译偏好在保存设置后生效。</p>
         <h2>存储管理</h2>
         <section class="card rows">
           <label class="line"
@@ -1092,7 +1063,7 @@ watch(
     <LoaderCircle class="spin" />
     <p>正在读取本地数据</p>
   </main>
-  <div class="status" v-if="busy">
+  <div class="status" v-if="busy && busy !== 'provider'">
     <LoaderCircle class="spin" />
     <div class="grow">
       <b>{{ stage }}</b>

@@ -191,33 +191,86 @@ struct Response {
     sent: Instant,
     retry: u64,
     fatal: bool,
+    status: u16,
     result: Result<Value>,
+}
+/// Resolve DPAPI and the provider session once, on the first online batch.
+/// Terminology, translation and review all use the same connection pool.
+struct Target {
+    url: reqwest::Url,
+    auth: reqwest::header::HeaderMap,
+    model: String,
+    account: String,
+}
+impl Target {
+    fn open(root: &Path, c: &Config) -> Result<Self> {
+        let (url, secret) = endpoint(root, c)?;
+        Ok(Self {
+            url,
+            auth: wire::headers(&c.protocol, &c.provider_kind, &c.workspace, &secret, go(c))?,
+            model: c.model.clone(),
+            account: c.provider_id.clone(),
+        })
+    }
+    fn check(&self, c: &Config) -> Result<()> {
+        ensure!(
+            self.model == c.model && self.account == c.provider_id && self.url == wire::url(c)?,
+            "任务中不能更换供应商或模型"
+        );
+        Ok(())
+    }
+    fn echoes_key(&self, content: &str) -> bool {
+        let key = self
+            .auth
+            .get("x-api-key")
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| {
+                self.auth
+                    .get("authorization")?
+                    .to_str()
+                    .ok()?
+                    .strip_prefix("Bearer ")
+            });
+        key.is_some_and(|s| s.len() >= 8 && content.contains(s))
+    }
 }
 async fn send(
     http: reqwest::Client,
-    url: reqwest::Url,
-    secret: Arc<String>,
+    target: Arc<Target>,
     body: Value,
     batch: Batch,
     sent: Instant,
 ) -> Response {
     let mut retry = 0;
     let mut fatal = false;
+    let mut status = 0;
     let result = async {
-        let mut request = http.post(url).json(&body);
-        if !secret.is_empty() {
-            request = request.bearer_auth(secret.as_str())
-        }
-        let r = request.send().await?;
+        let request = http
+            .post(target.url.clone())
+            .headers(target.auth.clone())
+            .json(&body);
+        let r = request.send().await.map_err(wire::network_error)?;
         retry = r
             .headers()
             .get("retry-after")
             .and_then(|x| x.to_str().ok())
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
-        let status = r.status().as_u16();
+        status = r.status().as_u16();
         fatal = matches!(status, 400..=499) && !matches!(status, 408 | 413 | 429);
-        Ok(r.error_for_status()?.json::<Value>().await?)
+        if !(200..300).contains(&status) {
+            fatal |= status < 400;
+            return Err(wire::status(status, false));
+        }
+        let reply = wire::unpack(r.json::<Value>().await.context("服务响应不是有效的 JSON")?)?;
+        if reply["choices"][0]["message"]["content"]
+            .as_str()
+            .is_some_and(|v| target.echoes_key(v))
+        {
+            fatal = true;
+            bail!("服务响应中存在异常凭据回显，已停止翻译");
+        }
+        Ok(reply)
     }
     .await;
     Response {
@@ -225,6 +278,7 @@ async fn send(
         sent,
         retry,
         fatal,
+        status,
         result,
     }
 }
@@ -268,14 +322,20 @@ async fn pump(
     tx: &std::sync::mpsc::SyncSender<Save>,
     limits: &mut Limits,
     http: &reqwest::Client,
+    target: &mut Option<Arc<Target>>,
 ) -> Result<()> {
     if q.is_empty() && feed.is_none() {
         return Ok(());
     }
     #[cfg(test)]
     let trace = root.join("trace").is_dir();
-    let (url, secret) = endpoint(root, c)?;
-    let secret = Arc::new(secret);
+    let target = match target {
+        Some(v) => {
+            v.check(c)?;
+            v.clone()
+        }
+        slot => slot.insert(Arc::new(Target::open(root, c)?)).clone(),
+    };
     let limit = c.concurrency.clamp(1, 128);
     let mut tasks = JoinSet::new();
     // This marker is released as soon as dispatch stops, before disk flush and draft saving.
@@ -364,14 +424,7 @@ async fn pump(
                 break;
             }
             j.check()?;
-            tasks.spawn(send(
-                http.clone(),
-                url.clone(),
-                secret.clone(),
-                body,
-                b,
-                sent,
-            ));
+            tasks.spawn(send(http.clone(), target.clone(), body, b, sent));
         }
         metrics(j, n, tasks.len(), limit, done, total, start);
         if tasks.is_empty() {
@@ -399,6 +452,7 @@ async fn pump(
             sent,
             retry,
             fatal,
+            status,
             result,
         } = completed.unwrap()?;
         j.check()?;
@@ -420,15 +474,9 @@ async fn pump(
                 if fatal {
                     return Err(e);
                 }
-                let too_large = e
-                    .downcast_ref::<reqwest::Error>()
-                    .and_then(|x| x.status())
-                    .is_some_and(|s| s.as_u16() == 413);
+                let too_large = status == 413;
                 if !too_large && batch.attempt < 3 {
-                    let limited = e
-                        .downcast_ref::<reqwest::Error>()
-                        .and_then(|x| x.status())
-                        .is_some_and(|s| s.as_u16() == 429);
+                    let limited = status == 429;
                     let wait = retry.max(1u64 << batch.attempt);
                     ensure!(wait < 86400, "服务要求延迟时间过长，请稍后继续");
                     batch.ready = Instant::now() + Duration::from_secs(wait);
@@ -565,6 +613,7 @@ pub(super) fn process(
                 &tx,
                 &mut pool.limits,
                 &pool.http,
+                &mut pool.target,
             ));
             drop(tx);
             handle.join().map_err(|_| anyhow!("数据库线程中断"))??;
@@ -592,6 +641,7 @@ pub(super) fn process(
 }
 pub(crate) struct Pool {
     http: reqwest::Client,
+    target: Option<Arc<Target>>,
     rt: tokio::runtime::Runtime,
     limits: Limits,
 }
@@ -602,16 +652,6 @@ impl Pool {
             .enable_all()
             .build()?;
         let mut builder = reqwest::Client::builder();
-        if go(c) {
-            let mut headers = reqwest::header::HeaderMap::new();
-            headers.insert(
-                "x-opencode-session",
-                format!("neo-{}-{}", std::process::id(), stamp()).parse()?,
-            );
-            builder = builder
-                .default_headers(headers)
-                .user_agent(concat!("LCTA-ToolboxNeo/", env!("CARGO_PKG_VERSION")));
-        }
         if c.endpoint.starts_with("http://") {
             builder = builder.no_proxy().tls_built_in_root_certs(false);
         }
@@ -622,6 +662,7 @@ impl Pool {
             .build()?;
         Ok(Self {
             http,
+            target: None,
             rt,
             limits: Limits::default(),
         })
@@ -701,6 +742,7 @@ where
             &tx,
             &mut pool.limits,
             &pool.http,
+            &mut pool.target,
         ));
         drop(f);
         drop(tx);

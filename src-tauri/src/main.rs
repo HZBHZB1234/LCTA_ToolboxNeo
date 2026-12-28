@@ -26,6 +26,7 @@ mod notices;
 mod ourplay;
 mod packages;
 mod presets;
+mod providers;
 mod repack;
 mod steam;
 mod storage;
@@ -67,7 +68,8 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let conn = db(root)?;
     let mut q = conn.prepare("SELECT at,name,msg,ok FROM jobs ORDER BY id DESC LIMIT 60")?;
     let history=q.query_map([],|r|Ok(json!({"at":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"message":r.get::<_,String>(2)?,"ok":r.get::<_,bool>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let usage=conn.query_row("SELECT COUNT(*), SUM(prompt), SUM(completion), SUM(estimate), COUNT(estimate), COUNT(prompt) FROM usage_log WHERE model=?1",[&c.model],|r|Ok(json!({"calls":r.get::<_,u64>(0)?,"input":r.get::<_,Option<u64>>(1)?,"output":r.get::<_,Option<u64>>(2)?,"cost":r.get::<_,Option<f64>>(3)?,"priced":r.get::<_,u64>(4)?,"reported":r.get::<_,u64>(5)?})))?;
+    let (usage, by_account) = providers::usage(&conn, c)?;
+    let service = providers::view(root)?;
     let mem: i64 = conn.query_row("SELECT count(*) FROM memory", [], |r| r.get(0))?;
     let installed = lang(c)
         .map(|p| {
@@ -84,12 +86,11 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let mut packages = list(&root.join("packages"));
     packages.reverse();
     let gaps = read(&root.join("translations/gaps.json")).ok();
-    let has_key = key(root, c).is_ok_and(|s| !s.is_empty());
     let bundles = read(&root.join("logs/bundles.json")).ok();
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"pendingVersion":update::pending(root),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"hasKey":has_key,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"packages":packages,"font":fonts::selected(root),"fonts":fonts::system(),"resumable":root.join("translations/queue.json").is_file(),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"usage":usage,"memory":mem,"history":history,"network":net,"cache":current,"project":root.join("translations/current.json").exists(),"previous":root.join("translations/previous.json").exists(),"canApply":root.join("translations/selection.json").is_file(),"steam":steam_arg()?}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"pendingVersion":update::pending(root),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"packages":packages,"font":fonts::selected(root),"fonts":fonts::system(),"resumable":root.join("translations/queue.json").is_file(),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":root.join("translations/current.json").exists(),"previous":root.join("translations/previous.json").exists(),"canApply":root.join("translations/selection.json").is_file(),"steam":steam_arg()?}),
     )
 }
 fn steam_arg() -> Result<String> {
@@ -247,6 +248,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
                 _ => bail!("不支持的文件类型"),
             }
         }
+        "provider" => providers::execute(root, &c, &a),
         "ready" => Ok(Value::Null),
         "snapshot" => snapshot(root, &c),
         "check_update" | "local_update" => update::fetch(root, &c, j, action == "local_update"),
@@ -282,18 +284,16 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
                 matches!(v.lang.as_str(), "kr" | "en" | "jp"),
                 "默认语言无效"
             );
-            if let Some(secret) = a["secret"].as_str().filter(|s| !s.is_empty()) {
-                write(
-                    &root.join("database/key.bin"),
-                    &crypt(
-                        &serde_json::to_vec(&json!({"key":secret,"endpoint":v.endpoint}))?,
-                        true,
-                    )?,
-                )?;
-            }
-            if a["clear"] == true && root.join("database/key.bin").exists() {
-                fs::remove_file(root.join("database/key.bin"))?
-            }
+            // The general form may predate a workbench switch. Model settings
+            // belong exclusively to the registry; ignore a stale form snapshot.
+            v.endpoint = c.endpoint;
+            v.model = c.model;
+            v.timeout = c.timeout;
+            v.concurrency = c.concurrency;
+            v.rpm = c.rpm;
+            v.tpm = c.tpm;
+            v.input_rate = c.input_rate;
+            v.output_rate = c.output_rate;
             save(&root.join("config.json"), &v)?;
             ok("设置已保存")
         }
@@ -602,7 +602,7 @@ async fn execute(
         let result = run(&root, &action, args, &j, path).map_err(|e| format!("{e:#}"));
         if !matches!(
             action.as_str(),
-            "snapshot" | "ready" | "save" | "folder" | "choose" | "project" | "review"
+            "snapshot" | "ready" | "provider" | "save" | "folder" | "choose" | "project" | "review"
         ) {
             let msg = match &result {
                 Ok(v) => v["message"].as_str().unwrap_or("完成"),

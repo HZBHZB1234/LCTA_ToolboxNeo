@@ -153,6 +153,22 @@ fn key(p: &Project, c: &Config, u: &Unit) -> Result<String> {
         c.spacing,
         c.short,
     ))?;
+    let scope = if c.provider_id.is_empty()
+        || (c.provider_id == "legacy"
+            && c.reasoning == "auto"
+            && c.workspace.is_empty()
+            && c.protocol == "openai")
+    {
+        scope
+    } else {
+        serde_json::to_string(&(
+            &scope,
+            &c.provider_id,
+            &c.protocol,
+            &c.workspace,
+            &c.reasoning,
+        ))?
+    };
     Ok(format!("{KEY_VERSION}:{}", u.memory_key(&scope)))
 }
 
@@ -181,12 +197,14 @@ pub(super) fn review(db: &Connection, p: &Project, c: &Config, i: usize) -> Resu
 pub(super) fn keys(db: &mut Connection, p: &Project, c: &Config, j: &Job) -> Result<Vec<String>> {
     let mut keys = Vec::with_capacity(p.rows.len());
     let mut moves = vec![];
-    let old_scope = (!p.version.is_empty()).then(|| {
-        format!(
-            "{}|{}|{}|{}|{}|{}|{}|2",
-            p.relative, p.version, c.model, c.mode, c.endpoint, c.spacing, c.short
-        )
-    });
+    let old_scope = (!p.version.is_empty()
+        && (c.provider_id.is_empty() || c.provider_id == "legacy"))
+        .then(|| {
+            format!(
+                "{}|{}|{}|{}|{}|{}|{}|2",
+                p.relative, p.version, c.model, c.mode, c.endpoint, c.spacing, c.short
+            )
+        });
     {
         let mut exists = db.prepare_cached("SELECT 1 FROM memory WHERE k=?1")?;
         for u in &p.rows {

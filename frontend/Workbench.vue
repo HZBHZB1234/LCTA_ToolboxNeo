@@ -108,6 +108,7 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
       <FolderOpen />打开原文
     </button>
   </div>
+  <slot />
   <div class="bar" v-if="status.previous">
     <button class="text" @click="emit('act', 'previous')">
       ↶ 切换至上一份草稿
@@ -142,13 +143,20 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
       {{ status.config.model }} · {{ status.usage.calls }} 次模型响应 ·
       {{
         status.usage.cost === null
-          ? "暂无费用估算"
-          : "已计价部分约 " + status.usage.cost.toFixed(5)
+          ? status.usage.allowance != null
+            ? "订阅额度用量 " + status.usage.allowance.toFixed(6)
+            : "暂无费用估算"
+          : "已计价部分约 " +
+            status.usage.cost.toFixed(5) +
+            " " +
+            status.usage.currency
       }}
     </summary>
     <p>
       输入 {{ status.usage.input ?? "未上报" }} · 输出
-      {{ status.usage.output ?? "未上报" }} Token ·
+      {{ status.usage.output ?? "未上报" }} Token · 缓存
+      {{ status.usage.cached ?? "—" }} · 推理
+      {{ status.usage.reasoning ?? "—" }} ·
       {{ status.usage.reported }} 次有用量，{{ status.usage.priced }} 次可计价
     </p>
     <p>

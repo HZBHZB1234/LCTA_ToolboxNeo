@@ -102,6 +102,27 @@ fn story_window_and_service_boundaries() -> Result<()> {
 }
 
 #[test]
+fn identical_model_accounts_do_not_share_memory() -> Result<()> {
+    let (t, mut c) = fixture()?;
+    let input = t.path().join("EN_UI.json");
+    save(&input, &json!({"dataList":[{"id":1,"text":"Open"}]}))?;
+    c.provider_id = "alpha".into();
+    from_path(t.path(), &input, &c)?;
+    manual(t.path(), &c, 0, "打开")?;
+    c.provider_id = "beta".into();
+    from_path(t.path(), &input, &c)?;
+    assert_eq!(
+        translate(t.path(), &c, &Job::default(), false, None)?["rows"][0]["cn"],
+        ""
+    );
+    c.provider_id = "alpha".into();
+    assert_eq!(
+        translate(t.path(), &c, &Job::default(), false, None)?["rows"][0]["cn"],
+        "打开"
+    );
+    Ok(())
+}
+#[test]
 fn legacy_manual_only_migrates_on_exact_match() -> Result<()> {
     let (t, c) = fixture()?;
     let root = t.path();
