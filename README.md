@@ -1,6 +1,8 @@
 # LCTA Toolbox Neo
 <!-- Last updated: 2026-12-28 -->
 
+[下载最新版本](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest) · [反馈问题](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/issues)
+
 独立的 Windows x64 汉化工具。Rust 处理本地文件、部署和翻译，Vue 3 通过 Tauri 2 显示界面。当前版本为 0.5.0，支持导入 Neo 0.4 的单服务配置。
 
 ![首页布局，界面测试数据](docs/home.png)
@@ -75,4 +77,4 @@ npx playwright install chromium
 
 [启动与资源](docs/resources.md) · [发布与更新](docs/release.md) · [设计记录](docs/design.md) · [模型服务](docs/providers.md) · [翻译规则](docs/translation.md) · [验收记录与范围](docs/verification.md)
 
-独立社区项目。零协会译文由 Localize Limbus Company 按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 发布，使用、修改和分发相应内容请遵守署名、非商业和相同方式共享条件。参阅[开发者须知](https://www.zeroasso.top/docs/devNotes)。仓库不附带游戏原文、汉化包、字体、用户日志或模型密钥。发行前需复核所有依赖及内容的分发许可。
+独立社区项目。项目原创代码按 [MIT](LICENSE) 授权。第三方库、游戏及汉化资源的权利归各自作者所有。零协会译文由 Localize Limbus Company 按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 发布，使用、修改和分发相应内容请遵守署名、非商业和相同方式共享条件。参阅[开发者须知](https://www.zeroasso.top/docs/devNotes)。仓库不附带游戏原文、汉化包、字体、用户日志或模型密钥。发行前需复核所有依赖及内容的分发许可。
