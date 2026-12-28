@@ -136,13 +136,13 @@ fn prepare_with(
     let mut p = workbench::parse_with(&path, c, dict, legacy)?;
     let labels = labels.iter().collect::<std::collections::HashSet<_>>();
     p.rows.retain(|u| {
-        if !labels.contains(&u.label) {
-            if let (Some(cn), Some(cell)) = (known.get(&u.label), p.doc.pointer_mut(&u.path)) {
-                *cell = json!(cn);
-                return false;
-            }
+        if labels.contains(&u.label) {
+            return true;
         }
-        true
+        if let (Some(cn), Some(cell)) = (known.get(&u.label), p.doc.pointer_mut(&u.path)) {
+            *cell = json!(cn);
+        }
+        false
     });
     ensure!(!p.rows.is_empty(), "该文件已经补齐，请重新扫描");
     Ok(p)
@@ -282,12 +282,45 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
     }
     let checkpoint = root.join("translations/queue.json");
     save(&checkpoint, &queue)?;
-    let (outputs, issues, project) =
-        workbench::scheduler::stream(root, c, j, queue.items.len(), prepare, |rx| {
+    let mut pool = workbench::scheduler::Pool::new(c)?;
+    let mut planner = workbench::planning::Planner::default();
+    for i in 0..queue.items.len() {
+        j.check()?;
+        j.set(
+            &format!("整理专名与章节上下文 {}/{}", i + 1, queue.items.len()),
+            0,
+        );
+        if let Some(p) = prepare(i)? {
+            planner.collect(&p)
+        }
+    }
+    let names = planner.resolve(root, c, j, &mut pool)?;
+    let prepared = |i| -> Result<_> {
+        let mut project = prepare(i)?;
+        if let Some(p) = &mut project {
+            names.apply(p)
+        }
+        Ok(project)
+    };
+    let (outputs, issues, project) = workbench::scheduler::stream_with_pool(
+        &mut pool,
+        root,
+        c,
+        j,
+        queue.items.len(),
+        prepared,
+        |rx| {
             let mut outputs = Vec::new();
             let mut issues = 0;
             let mut current: Option<(usize, workbench::Project)> = None;
             for (i, p) in rx {
+                #[cfg(test)]
+                if root.join("trace").is_dir() {
+                    save(
+                        &root.join("trace").join(&p.relative),
+                        &workbench::present(&p),
+                    )?;
+                }
                 let invalid = p
                     .rows
                     .iter()
@@ -305,7 +338,8 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
                 }
             }
             Ok((outputs, issues, current))
-        })?;
+        },
+    )?;
     j.check()?;
     let finished = outputs.len();
     workbench::publish(root, &outputs)?;

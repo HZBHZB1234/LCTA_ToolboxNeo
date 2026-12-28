@@ -15,6 +15,17 @@
 ## 资料
 [零协会技能规范](https://www.zeroasso.top/docs/translate/skills)、[标点](https://www.zeroasso.top/docs/translate/punctuation)、[角色语言](https://www.zeroasso.top/docs/translate/sinnerstyle)、[开发者须知](https://www.zeroasso.top/docs/devNotes)。零协会译文由 Localize Limbus Company 按 CC BY-NC-SA 4.0 发布，代码库不打包译文、字体、游戏文件或密钥。只从本地已获授权的材料和公开发布渠道使用，不直连其下载服务。
 
+## 0.4.0 翻译实现
+
+| 模块 | 职责 |
+|---|---|
+| crates/translation/src/mechanics.rs | 从原文提取效果、触发条件、阈值、作用对象、上限和硬币序号。确定性句型与校验共用单位表 |
+| crates/translation/src/protection.rs | 每条文本独立生成保护标记，按主语言恢复标签、格式与参数，检测错误序号 |
+| src-tauri/src/workbench/dictionary.rs | 按语域和原文上下文匹配。跳过标签内部文本，隔离同名异译和常见歧义 |
+| src-tauri/src/workbench/planning.rs | 提取名称、批量预译、建立任务内索引，为长剧情准备角色与场景摘录 |
+| src-tauri/src/workbench.rs、workbench/scheduler.rs | 服务参数、批内编号、共享请求额度、异常结果审校、写入与复用前再验证 |
+| tools/history.py、src-tauri/src/historical.rs、tools/compare.py | 隔离历史节点、按字段执行回放并生成 HTML、CSV 和汇总 JSON。仅供开发测试 |
+
 ## 0.3.0 模块
 
 | 路径 | 职责 |

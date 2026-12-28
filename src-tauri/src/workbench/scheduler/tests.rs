@@ -199,7 +199,7 @@ fn truncated_retry_preserves_order() -> Result<()> {
                 if String::from_utf8_lossy(&bytes[..n]).contains("Open") {
                     serve(socket, 70, 200, GOOD)
                 } else {
-                    serve(socket, 1, 200, r#"{"items":[{"id":1,"cn":"关闭"}]}"#)
+                    serve(socket, 1, 200, r#"{"items":[{"id":0,"cn":"关闭"}]}"#)
                 }
             }));
         }
@@ -221,5 +221,32 @@ fn truncated_retry_preserves_order() -> Result<()> {
     server.join().unwrap()?;
     assert_eq!(r[0].rows[0].cn, "打开");
     assert_eq!(r[0].rows[1].cn, "关闭");
+    Ok(())
+}
+
+#[test]
+fn scoped_model_options_and_local_ids() -> Result<()> {
+    let (t, mut c, _) = test_config()?;
+    let mut p = sample(t.path(), &c, 0)?;
+    let mut second = p.rows[0].clone();
+    second.en = "Gain 2 [Breath] Count next turn (max 4)".into();
+    second.kind = "技能".into();
+    p.rows.push(second);
+    let generic = payload(&c, &p, &[1], false);
+    assert!(generic.get("thinking").is_none() && generic.get("reasoning_effort").is_none());
+    c.endpoint = "https://opencode.ai/inference/go/openai/v1".into();
+    c.model = "deepseek-v4.1-flash".into();
+    c.mode = "standard".into();
+    let first = payload(&c, &p, &[1], false);
+    assert_eq!(first["thinking"]["type"], "disabled");
+    assert_eq!(payload(&c, &p, &[1], true)["reasoning_effort"], "low");
+    let doc: Value = serde_json::from_str(first["messages"][1]["content"].as_str().unwrap())?;
+    assert_eq!(doc["items"][0]["id"], 0);
+    assert_eq!(doc["items"][0]["slots"]["⟦T0⟧"], "[Breath]");
+    let reply = json!({"choices":[{"message":{"content":GOOD}}]});
+    assert_eq!(decode(&reply, &[1])?[&1], "打开");
+    assert!(decode(&reply, &[0, 1]).is_err());
+    c.endpoint = "https://opencode.ai.example.org/inference/go/openai/v1".into();
+    assert!(!go(&c));
     Ok(())
 }

@@ -17,6 +17,8 @@ mod bundles;
 mod enhancements;
 mod fonts;
 mod gaps;
+#[cfg(test)]
+mod historical;
 mod launcher;
 mod migration;
 mod network;

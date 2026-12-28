@@ -1,4 +1,8 @@
 //! Pure, deterministic translation primitives. Never sends files or touches disk.
+pub mod mechanics;
+pub mod protection;
+#[cfg(test)]
+mod regression;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -56,7 +60,11 @@ fn family(file: &str) -> &'static str {
     let n = file.to_lowercase();
     if n.contains("skill") || n.contains("passive") {
         "技能"
-    } else if n.contains("keyword") || n.contains("buff") || n.contains("gift") {
+    } else if n.contains("keyword")
+        || n.contains("buff")
+        || n.contains("bufs")
+        || n.contains("gift")
+    {
         "状态"
     } else if n.contains("story") || n.contains("dlg") || n.contains("voice") {
         "剧情"
@@ -219,6 +227,13 @@ static POWER: LazyLock<Regex> = LazyLock::new(|| {
 });
 fn nums(t: &str) -> Vec<String> {
     let raw = CODES.replace_all(t, " ");
+    // A positive cap in Korean is often unsigned. Only neutralize the cap's
+    // explicit positive sign, never the sign on a power or damage change.
+    let raw = raw
+        .replace("最多+", "最多")
+        .replace("最大+", "最大")
+        .replace("최대 +", "최대 ")
+        .replace("max +", "max ");
     let mut v = NUM
         .find_iter(&raw)
         .map(|m| m.as_str().to_string())
@@ -231,21 +246,43 @@ fn codes(s: &str) -> Vec<&str> {
 }
 pub fn rule(u: &Unit) -> Option<String> {
     let src = u.source();
+    if u.kind == "剧情" && matches!(src, "???" | "……" | "…") {
+        return Some(if src == "???" { "？？？" } else { "……" }.to_string());
+    }
     if !src.is_empty() && CODES.replace_all(src, "").trim().is_empty() {
         return Some(src.into());
     }
+    if let Some(n) = mechanics::known_name(u) {
+        return Some(n.to_owned());
+    }
+    if matches!(u.kind.as_str(), "技能" | "状态") && !src.contains('\n') {
+        if let Some(cn) = mechanics::line(u) {
+            return Some(cn);
+        }
+    }
     if u.en.contains('\n') {
         let mut parts = vec![];
-        for line in u.en.split('\n') {
+        let primary = src.split('\n').collect::<Vec<_>>();
+        if primary.len() != u.en.split('\n').count() {
+            return None;
+        }
+        for (i, line) in u.en.split('\n').enumerate() {
             if line.trim().is_empty() {
                 parts.push(line.to_owned());
                 continue;
             }
-            parts.push(single(&Unit {
-                en: line.to_owned(),
+            let clause = Unit {
+                kr: if u.kr.is_empty() {
+                    String::new()
+                } else {
+                    primary[i].into()
+                },
+                en: line.into(),
                 kind: u.kind.clone(),
+                label: u.label.clone(),
                 ..Default::default()
-            })?);
+            };
+            parts.push(rule(&clause)?);
         }
         return Some(parts.join("\n"));
     }
@@ -357,7 +394,15 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
             v.sort()
         }
     }
-    if d != expected {
+    if cn.contains("⟦T") || cn.contains('⟧') {
+        errors.push("保护标记损坏".into())
+    }
+    if let Some(n) = mechanics::known_name(u) {
+        if cn.trim() != n.trim() {
+            errors.push(format!("名称应统一为 {n}"))
+        }
+    }
+    if d != expected && !mechanics::numeric_source(u, cn) {
         errors.push("数值、符号或百分比变化".into())
     }
     let mut params = vec![];
@@ -368,7 +413,7 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         (src, &mut params, &mut original),
         (cn, &mut target_params, &mut tags),
     ] {
-        for t in codes(text) {
+        for t in protection::signature(text).0 {
             if t.starts_with('{')
                 || t.chars().nth(1).is_some_and(|c| c.is_ascii_digit()) && t.starts_with('<')
             {
@@ -379,12 +424,24 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         }
         pp.sort()
     }
+    if protection::signature(src).1 != protection::signature(cn).1 {
+        errors.push("高亮数字与原文不一致".into())
+    }
+    if u.kind == "剧情"
+        && src.chars().count() >= 24
+        && cn.chars().count() > src.chars().count() * 3 / 2 + 8
+    {
+        errors.push("译文异常偏长，检查是否混入相邻台词".into())
+    }
     if params != target_params {
         errors.push("占位符不匹配".into())
     }
     // New keywords must be justified by a known deterministic rule or glossary.
     let generated = rule(u);
-    let allowed = generated.as_deref().map(codes).unwrap_or_default();
+    let allowed = generated
+        .as_deref()
+        .map(|s| protection::signature(s).0)
+        .unwrap_or_default();
     let mut cursor = 0;
     let mut extras = allowed.clone();
     for t in &original {
@@ -419,42 +476,21 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         errors.push("引擎标签缺失或顺序变化".into())
     }
     if matches!(u.kind.as_str(), "技能" | "状态") {
+        mechanics::check(u, cn, &mut errors);
         let en = u.en.to_lowercase();
         for (key, word) in [
             ("clash power", "拼点威力"),
             ("coin power", "硬币威力"),
             ("final power", "最终威力"),
-            ("next turn", "下回合"),
             (" count", "层"),
             (" potency", "强度"),
-            ("at least", "不低于"),
-            ("at most", "不高于"),
-            ("less than", "低于"),
-            ("more than", "高于"),
         ] {
-            if en.contains(key)
-                && (!cn.contains(word)
-                    || word == "低于" && cn.contains("不低于")
-                    || word == "高于" && cn.contains("不高于"))
-            {
+            if en.contains(key) && !cn.contains(word) {
                 errors.push(format!("请核对 {word}"))
             }
         }
-        for (kr, cnword) in [
-            ("이상", "不低于"),
-            ("이하", "不高于"),
-            ("미만", "低于"),
-            ("초과", "高于"),
-            ("다음 턴", "下回合"),
-            ("횟수", "层"),
-        ] {
-            if u.kr.contains(kr)
-                && (!cn.contains(cnword)
-                    || (kr == "미만" && cn.contains("不低于"))
-                    || (kr == "초과" && cn.contains("不高于")))
-            {
-                errors.push(format!("条件或单位不一致 {kr}"))
-            }
+        if u.kr.contains("횟수") && !cn.contains("层") && !cn.contains("次数") {
+            errors.push("核对层数".into())
         }
         for name in dict.values() {
             if cn.contains(&format!("[{name}]")) {
@@ -462,14 +498,19 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
             }
             if cn.lines().any(|line| line.ends_with(name))
                 && !name.is_empty()
-                && !u.path.ends_with("/name")
+                && !mechanics::is_name(u)
             {
                 errors.push(format!("关键词 {name} 末尾缺少空格"))
             }
         }
         let comparable = |s: &str| {
-            let mut values = nums(s);
-            if s.contains(" Count") || s.contains("횟수") {
+            let normalized = s
+                .replace("once per turn", "1 per turn")
+                .replace("once per encounter", "1 per encounter")
+                .replace("once per battle", "1 per battle")
+                .replace("for every [", "for every 1 [");
+            let mut values = nums(&normalized);
+            if s.contains(" Count") || s.contains("횟수") || u.kr.contains("증가") {
                 for n in &mut values {
                     *n = n.trim_start_matches('+').to_owned()
                 }
@@ -477,7 +518,12 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
             }
             values
         };
-        if !u.en.is_empty() && !u.kr.is_empty() && comparable(&u.kr) != comparable(&u.en) {
+        if !u.en.is_empty()
+            && !u.kr.is_empty()
+            && !mechanics::is_name(u)
+            && comparable(&u.kr) != comparable(&u.en)
+            && !mechanics::numeric_source(u, &u.en)
+        {
             errors.push("韩英数值不同，请复核".into())
         }
     }
@@ -571,7 +617,8 @@ pub fn voice(name: &str) -> Option<&'static str> {
 pub fn instruction(kind: &str) -> &'static str {
     match kind{
  "技能"|"状态"=>"遵照边狱公司技能文本格式。触发标签和效果 ID 原样保留。强度用增加N级，层数用N层，正面效果获得、负面效果施加。中文效果名末尾留半角空格。区分自身、目标、主目标、本硬币、上回合、下回合。区分拼点/最终/硬币威力，明确包含边界或严格边界。保留最大值、消耗、额外、次数。简练，半角括号。",
- "剧情"=>"根据说话人、对象和上下文保持角色口吻与人称。李箱偏文雅白话，浮士德常以姓名自称且语气理性，堂吉诃德按场合用汝。保留典故和情绪，不添加设定。全角中文标点及六点省略号。",
+ "术语"=>"翻译角色、组织、状态或技能专名，仅输出一个简短的简体中文名。韩文附带的汉字是命名依据，不要输出重复汉字或译注。优先采用命中的规范名称。",
+ "剧情"=>"尊重韩文原文的省略和刻意重复的自我指涉，不借英语补出性别、主语、强调格式或隐含动机。根据说话人、对象和上下文保持角色口吻与人称。李箱偏文雅白话，浮士德常以姓名自称且语气理性，堂吉诃德按场合用汝。保留典故和情绪，不添加设定。全角中文标点及六点省略号。",
  _=>"界面文字简短自然，保留变量含义、顺序关系和必要空格。"
  }
 }

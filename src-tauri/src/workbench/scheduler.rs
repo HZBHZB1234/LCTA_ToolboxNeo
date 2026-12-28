@@ -135,7 +135,12 @@ fn seed(
                 u.method = "记忆".into()
             } else if let Some(cn) = rule(u) {
                 u.cn = cn;
-                u.method = "句型".into()
+                u.method = if mechanics::known_name(u).is_some() {
+                    "统一译名"
+                } else {
+                    "句型"
+                }
+                .into()
             }
         }
         u.issues = validate(u, &u.cn, &p.dict);
@@ -267,6 +272,8 @@ async fn pump(
     if q.is_empty() && feed.is_none() {
         return Ok(());
     }
+    #[cfg(test)]
+    let trace = root.join("trace").is_dir();
     let (url, secret) = endpoint(root, c)?;
     let secret = Arc::new(secret);
     let limit = c.concurrency.clamp(1, 128);
@@ -397,6 +404,13 @@ async fn pump(
         j.check()?;
         let decoded = match result {
             Ok(reply) => {
+                #[cfg(test)]
+                if trace {
+                    println!(
+                        "METER {}",
+                        json!({"file":states[&batch.file].p.relative,"audit":batch.review,"model":reply["model"],"rows":batch.ids.len(),"in":reply["usage"]["prompt_tokens"],"out":reply["usage"]["completion_tokens"],"reasoning":reply["usage"]["completion_tokens_details"]["reasoning_tokens"],"duration":sent.elapsed().as_secs_f64()})
+                    );
+                }
                 limits.account(sent, reply["usage"]["total_tokens"].as_u64());
                 tx.send(Save::Usage(reply["usage"].clone()))
                     .map_err(|_| anyhow!("用量记录失败"))?;
@@ -451,20 +465,37 @@ async fn pump(
         let mut rows = vec![];
         for &i in &batch.ids {
             let u = &mut s.p.rows[i];
-            let text = if c.short {
-                normalize(&u.kind, &out[&i])
+            let restored = Protected::new(u.source()).restore(&out[&i]);
+            let mut text = if c.short {
+                normalize(&u.kind, &restored)
             } else {
-                out[&i].clone()
+                restored
             };
+            if u.kind == "术语" || mechanics::is_name(u) {
+                text = mechanics::simplify_name(&text)
+            }
             let issues = validate(u, &text, &s.p.dict);
-            if !batch.review || issues.len() <= u.issues.len() {
+            let rank = |issues: &[String]| {
+                (
+                    issues
+                        .iter()
+                        .filter(|v| {
+                            v.contains("标签")
+                                || v.contains("保护标记")
+                                || v.contains("占位符")
+                                || v.contains("缺少译文")
+                        })
+                        .count(),
+                    issues.len(),
+                )
+            };
+            if !batch.review || rank(&issues) <= rank(&u.issues) {
                 u.cn = text;
                 u.issues = issues;
                 u.method = if batch.review { "审校" } else { "模型" }.into()
             }
-            if !batch.review
-                && (c.mode == "quality" || c.mode == "standard" && !u.issues.is_empty())
-            {
+            let actionable = u.issues.iter().any(|x| x != "韩英数值不同，请复核");
+            if !batch.review && (c.mode == "quality" || c.mode == "standard" && actionable) {
                 review.push(i);
                 continue;
             }
@@ -474,13 +505,13 @@ async fn pump(
             if u.issues.is_empty() {
                 keys.push(key.clone());
                 rows.push(u.clone());
-                let cn = u.cn.clone();
-                for &target in s.copies[key].iter().skip(1) {
-                    let copy = &mut s.p.rows[target];
-                    copy.cn = cn.clone();
-                    copy.method = "同组复用".into();
-                    copy.issues.clear()
-                }
+            }
+            let cn = u.cn.clone();
+            for &target in s.copies[key].iter().skip(1) {
+                let copy = &mut s.p.rows[target];
+                copy.cn = cn.clone();
+                copy.method = "同组复用".into();
+                copy.issues = validate(copy, &cn, &s.p.dict);
             }
         }
         if !rows.is_empty() {
@@ -548,7 +579,9 @@ pub(super) fn process(
                         }
                     }
                 }
-                save(&project_path(root), &s.p)?;
+                if s.p.file != "@names" {
+                    save(&project_path(root), &s.p)?;
+                }
             }
             return Err(e);
         }
@@ -569,6 +602,16 @@ impl Pool {
             .enable_all()
             .build()?;
         let mut builder = reqwest::Client::builder();
+        if go(c) {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                "x-opencode-session",
+                format!("neo-{}-{}", std::process::id(), stamp()).parse()?,
+            );
+            builder = builder
+                .default_headers(headers)
+                .user_agent(concat!("LCTA-ToolboxNeo/", env!("CARGO_PKG_VERSION")));
+        }
         if c.endpoint.starts_with("http://") {
             builder = builder.no_proxy().tls_built_in_root_certs(false);
         }
@@ -596,6 +639,7 @@ impl Feed {
     }
 }
 /// Preparation, network, SQLite and export operate independently, with bounded backpressure.
+#[cfg(test)]
 pub(crate) fn stream<F, G, T>(
     root: &Path,
     c: &Config,
@@ -609,7 +653,22 @@ where
     G: FnOnce(std::sync::mpsc::Receiver<(usize, Project)>) -> Result<T> + Send,
     T: Send,
 {
-    let mut pool = Pool::new(c)?;
+    stream_with_pool(&mut Pool::new(c)?, root, c, j, count, prepare, finish)
+}
+pub(crate) fn stream_with_pool<F, G, T>(
+    pool: &mut Pool,
+    root: &Path,
+    c: &Config,
+    j: &Job,
+    count: usize,
+    prepare: F,
+    finish: G,
+) -> Result<T>
+where
+    F: Fn(usize) -> Result<Option<Project>> + Send,
+    G: FnOnce(std::sync::mpsc::Receiver<(usize, Project)>) -> Result<T> + Send,
+    T: Send,
+{
     // Establish WAL and the schema once before the reader and writer race to open a new file.
     let mut conn = db(root)?;
     std::thread::scope(|scope| {

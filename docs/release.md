@@ -1,9 +1,9 @@
 # Neo 发布和更新
 <!-- Last updated: 2026-12-28 -->
 
-## 构建 0.3.0
+## 构建 0.4.0
 
-项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。0.3.0 保留现有编译参数。字体解析、目录联接、翻译调度和移动包转换均编译进可执行文件。执行以下命令。
+项目使用 rust-toolchain.toml 指定 Rust 1.100.1。新版 Unity 写入库需要 Rust 1.98 或更高。请使用 Windows x64 MSVC、Visual Studio C++ Build Tools、WebView2、PowerShell 7 与 Node.js 24。构建过程无需 Python。0.4.0 保留现有编译参数。字体解析、目录联接、翻译调度和移动包转换均编译进可执行文件。执行以下命令。
 
 ```powershell
 npm ci

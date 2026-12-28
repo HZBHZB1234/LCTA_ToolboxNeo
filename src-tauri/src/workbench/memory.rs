@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-const KEY_VERSION: &str = "v3";
+const KEY_VERSION: &str = "v4";
 const STORY_RADIUS: usize = 2;
 
 /// Derive term IDs from the source languages only. A previous draft, a warning or
@@ -145,6 +145,8 @@ fn key(p: &Project, c: &Config, u: &Unit) -> Result<String> {
         KEY_VERSION,
         &p.relative,
         &context.digest,
+        &p.chapter,
+        &u.hints,
         &c.model,
         &c.mode,
         &c.endpoint,
