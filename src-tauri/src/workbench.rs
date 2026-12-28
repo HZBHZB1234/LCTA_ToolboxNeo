@@ -1,3 +1,4 @@
+mod memory;
 use super::*;
 use neo_translation::{align, instruction, normalize, rule, terms, validate, Glossary, Unit};
 use sha2::{Digest, Sha256};
@@ -10,15 +11,22 @@ pub struct Project {
     pub doc: Value,
     pub rows: Vec<Unit>,
     pub dict: Glossary,
+    // Kept only to identify exact matches from existing Neo v2 caches.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    #[serde(default)]
+    contexts: HashMap<String, memory::SourceContext>,
 }
 fn project_path(root: &Path) -> PathBuf {
     root.join("translations/current.json")
 }
 pub fn load(root: &Path) -> Result<Project> {
-    Ok(serde_json::from_slice(
-        &fs::read(project_path(root)).context("请先打开原文")?,
-    )?)
+    let mut project: Project =
+        serde_json::from_slice(&fs::read(project_path(root)).context("请先打开原文")?)?;
+    if project.contexts.is_empty() {
+        project.contexts = memory::contexts(&project.rows, &project.dict);
+    }
+    Ok(project)
 }
 fn file_key(filename: &str) -> &str {
     for x in ["KR_", "JP_", "EN_", "CN_"] {
@@ -47,12 +55,6 @@ fn glossary(c: &Config) -> Glossary {
         }
     }
     g
-}
-fn scope(p: &Project, c: &Config) -> String {
-    format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}",
-        p.relative, p.version, c.model, c.mode, c.endpoint, c.spacing, c.short, "2"
-    )
 }
 pub fn from_path(root: &Path, path: &Path, c: &Config) -> Result<Project> {
     ensure!(
@@ -119,10 +121,15 @@ pub fn from_path(root: &Path, path: &Path, c: &Config) -> Result<Project> {
     }
     ensure!(!rows.is_empty(), "没有识别到可翻译的字段");
     let dict = glossary(c);
-    let version = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(&primary, &others, &dict))?)
-    );
+    let contexts = memory::contexts(&rows, &dict);
+    let version = if memory::has_legacy(root)? {
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&primary, &others, &dict))?)
+        )
+    } else {
+        String::new()
+    };
     let p = Project {
         file,
         relative: rel.display().to_string(),
@@ -130,6 +137,7 @@ pub fn from_path(root: &Path, path: &Path, c: &Config) -> Result<Project> {
         rows,
         dict,
         version,
+        contexts,
     };
     let previous = project_path(root);
     if previous.is_file() {
@@ -171,22 +179,19 @@ pub fn present(p: &Project) -> Value {
 }
 pub fn review(root: &Path, c: &Config, i: usize, cn: &str) -> Result<Value> {
     let mut p = load(root)?;
-    let scope = scope(&p, c);
     let row = p.rows.get_mut(i).context("记录失效")?;
     row.cn = cn.into();
     row.issues = validate(row, cn, &p.dict);
     row.method = "人工".into();
     if row.issues.is_empty() {
-        db(root)?.execute(
-            "INSERT OR REPLACE INTO memory(k,cn,manual) VALUES(?1,?2,1)",
-            rusqlite::params![row.memory_key(&scope), row.cn],
-        )?;
+        memory::review(&db(root)?, &p, c, i)?;
     }
     save(&project_path(root), &p)?;
     Ok(present(&p))
 }
 fn request(
     http: &reqwest::blocking::Client,
+    conn: &rusqlite::Connection,
     root: &Path,
     c: &Config,
     p: &Project,
@@ -207,25 +212,18 @@ fn request(
     );
     let mut selected = vec![];
     let mut context = vec![];
+    let related = memory::neighbors(p, ids);
     let first = ids[0];
     for i in ids {
         let u = &p.rows[*i];
         selected.push(json!({"id":i,"position":u.label,"speaker":u.speaker,"voice":neo_translation::voice(&u.speaker),"KR":u.kr,"JP":u.jp,"EN":u.en,"draft":u.cn,"warnings":u.issues}));
     }
-    for (i, u) in p.rows.iter().enumerate() {
-        if !ids.contains(&i)
-            && (u.group == p.rows[first].group || i.abs_diff(first) <= 2)
-            && context.len() < 24
-        {
-            context.push(json!({"at":u.label,"speaker":u.speaker,"original":u.source(),"cn":u.cn}))
-        }
+    for u in &related {
+        context.push(json!({"at":u.label,"speaker":u.speaker,"original":u.source(),"cn":u.cn}))
     }
-    let body = serde_json::to_string(&selected)?;
-    let glossary = p
-        .dict
-        .iter()
-        .filter(|(id, _)| body.contains(&format!("[{id}]")))
-        .collect::<Vec<_>>();
+    let glossary: Vec<_> = memory::terms(ids.iter().map(|&i| &p.rows[i]).chain(related), &p.dict)
+        .into_iter()
+        .collect();
     let role = if review {
         "你是中文审校。核对译稿并纠正遗漏和机制错误。"
     } else {
@@ -245,10 +243,10 @@ fn request(
         .zip(output)
         .filter(|_| c.input_rate > 0.0 && c.output_rate > 0.0)
         .map(|(a, b)| (a as f64 * c.input_rate + b as f64 * c.output_rate) / 1e6);
-    db(root)?.execute(
+    conn.prepare_cached(
         "INSERT INTO usage_log(model,prompt,completion,estimate) VALUES(?1,?2,?3,?4)",
-        rusqlite::params![c.model, prompt, output, estimate],
-    )?;
+    )?
+    .execute(rusqlite::params![c.model, prompt, output, estimate])?;
     let s = reply["choices"][0]["message"]["content"]
         .as_str()
         .context("模型未返回文本")?
@@ -280,8 +278,8 @@ pub fn translate(
     only: Option<usize>,
 ) -> Result<Value> {
     let mut p = load(root)?;
-    let db = db(root)?;
-    let scope = scope(&p, c);
+    let mut db = db(root)?;
+    let keys = memory::keys(&mut db, &p, c, j)?;
     let mut todo = vec![];
     let mut similar: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, u) in p.rows.iter_mut().enumerate() {
@@ -293,13 +291,9 @@ pub fn translate(
         } else if !u.cn.is_empty() && u.issues.is_empty() {
             continue;
         }
-        let k = u.memory_key(&scope);
+        let k = &keys[i];
         if only.is_none() {
-            let saved = db
-                .query_row("SELECT cn FROM memory WHERE k=?1", [&k], |r| {
-                    r.get::<_, String>(0)
-                })
-                .ok();
+            let saved = memory::lookup(&db, k)?;
             if let Some(s) = saved {
                 u.cn = s;
                 u.method = "记忆".into()
@@ -310,10 +304,11 @@ pub fn translate(
         }
         u.issues = validate(u, &u.cn, &p.dict);
         if only.is_some() || !u.issues.is_empty() {
-            if similar.entry(k.clone()).or_default().is_empty() {
+            let slots = similar.entry(k.clone()).or_default();
+            if slots.is_empty() {
                 todo.push(i)
             }
-            similar.get_mut(&k).unwrap().push(i)
+            slots.push(i);
         }
     }
     save(&project_path(root), &p)?;
@@ -330,12 +325,13 @@ pub fn translate(
             while end < todo.len()
                 && end - start < 12
                 && (p.rows[todo[end]].group == p.rows[todo[start]].group
-                    || p.rows[todo[end]].kind == "剧情")
+                    || (p.rows[todo[end]].kind == "剧情"
+                        && memory::nearby(&p, todo[end - 1], todo[end])))
             {
                 end += 1
             }
             let indices = &todo[start..end];
-            let batch = request(&http, root, c, &p, indices, false)?;
+            let batch = request(&http, &db, root, c, &p, indices, false)?;
             j.check()?;
             let mut pending = vec![];
             for &i in indices {
@@ -354,7 +350,7 @@ pub fn translate(
             save(&project_path(root), &p)?;
             if !pending.is_empty() {
                 j.check()?;
-                let edits = request(&http, root, c, &p, &pending, true)?;
+                let edits = request(&http, &db, root, c, &p, &pending, true)?;
                 j.check()?;
                 for i in pending {
                     let u = &mut p.rows[i];
@@ -371,20 +367,12 @@ pub fn translate(
                     }
                 }
             }
-            for &i in indices {
-                let u = &p.rows[i];
-                if u.issues.is_empty() {
-                    db.execute(
-                        "INSERT INTO memory(k,cn) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET cn=excluded.cn WHERE memory.manual=0",
-                        rusqlite::params![u.memory_key(&scope), u.cn],
-                    )?;
-                }
-            }
+            memory::commit_batch(&mut db, &keys, &p.rows, indices, j)?;
             for &i in indices {
                 let u = p.rows[i].clone();
-                let k = u.memory_key(&scope);
+                let k = &keys[i];
                 if u.issues.is_empty() {
-                    for &target in similar[&k].iter().skip(1) {
+                    for &target in similar[k].iter().skip(1) {
                         p.rows[target].cn = u.cn.clone();
                         p.rows[target].method = "同组复用".into();
                         p.rows[target].issues.clear()

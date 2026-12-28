@@ -1,0 +1,265 @@
+//! Stable source context and short-lived translation-memory transactions.
+use super::{Config, Project};
+use crate::{storage, Job};
+use anyhow::Result;
+use neo_translation::{Glossary, Unit};
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
+
+const KEY_VERSION: &str = "v3";
+const STORY_RADIUS: usize = 2;
+
+/// Derive term IDs from the source languages only. A previous draft, a warning or
+/// an unrelated dictionary entry must not change the identity of a translation.
+pub(super) fn terms<'a>(
+    rows: impl IntoIterator<Item = &'a Unit>,
+    dict: &'a Glossary,
+) -> BTreeMap<&'a str, &'a str> {
+    let mut hits = BTreeMap::new();
+    for row in rows {
+        for source in [&row.kr, &row.jp, &row.en] {
+            for part in source.split('[').skip(1) {
+                if let Some((id, _)) = part.split_once(']') {
+                    if let Some(name) = dict.get(id) {
+                        hits.insert(id, name.as_str());
+                    }
+                }
+            }
+        }
+    }
+    hits
+}
+
+fn grouped(u: &Unit) -> bool {
+    matches!(u.kind.as_str(), "技能" | "状态") && !u.group.is_empty()
+}
+
+fn context_id(u: &Unit) -> &str {
+    if grouped(u) {
+        &u.group
+    } else {
+        &u.label
+    }
+}
+
+/// Store the position separately: insertion elsewhere in the file must never
+/// affect the digest. Incremental translation can remove rows after alignment.
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+pub(super) struct SourceContext {
+    digest: String,
+    position: usize,
+}
+
+pub(super) fn nearby(p: &Project, a: usize, b: usize) -> bool {
+    let pos = |i: usize| p.contexts.get(context_id(&p.rows[i])).map(|c| c.position);
+    pos(a)
+        .zip(pos(b))
+        .is_some_and(|(x, y)| x.abs_diff(y) <= STORY_RADIUS)
+}
+
+pub(super) fn neighbors<'a>(p: &'a Project, selected: &[usize]) -> Vec<&'a Unit> {
+    let first = selected[0];
+    let u = &p.rows[first];
+    // IDs in both the initial and review batches are ordered by source row.
+    let (start, end) = if u.kind == "剧情" {
+        (
+            first.saturating_sub(STORY_RADIUS),
+            (selected[selected.len() - 1] + STORY_RADIUS + 1).min(p.rows.len()),
+        )
+    } else if grouped(u) {
+        let mut lo = first;
+        while lo > 0 && p.rows[lo - 1].group == u.group {
+            lo -= 1;
+        }
+        let mut hi = first + 1;
+        while hi < p.rows.len() && p.rows[hi].group == u.group {
+            hi += 1;
+        }
+        (lo, hi)
+    } else {
+        return Vec::new();
+    };
+    (start..end)
+        .filter(|i| {
+            !selected.contains(i)
+                && (u.kind != "剧情" || selected.iter().any(|&ix| nearby(p, ix, *i)))
+        })
+        .take(24)
+        .map(|i| &p.rows[i])
+        .collect()
+}
+
+fn fingerprint(rows: &[Unit], dict: &Glossary) -> String {
+    let context: Vec<_> = rows
+        .iter()
+        .map(|u| (&u.label, &u.speaker, &u.kr, &u.jp, &u.en))
+        .collect();
+    let bytes = serde_json::to_vec(&(context, terms(rows, dict))).expect("string-only context");
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Build once, before the incremental-translation path removes known fields.
+/// align() walks each top-level record contiguously. Never key on physical
+/// array offsets when the input supplies a stable record ID.
+pub(super) fn contexts(rows: &[Unit], dict: &Glossary) -> HashMap<String, SourceContext> {
+    let mut out = HashMap::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let u = &rows[i];
+        let mut end = i + 1;
+        let range = if grouped(u) {
+            while end < rows.len() && rows[end].group == u.group {
+                end += 1;
+            }
+            i..end
+        } else if u.kind == "剧情" {
+            i.saturating_sub(STORY_RADIUS)..(end + STORY_RADIUS).min(rows.len())
+        } else {
+            i..end
+        };
+        out.insert(
+            context_id(u).to_owned(),
+            SourceContext {
+                digest: fingerprint(&rows[range], dict),
+                position: i,
+            },
+        );
+        i = end;
+    }
+    out
+}
+
+fn key(p: &Project, c: &Config, u: &Unit) -> Result<String> {
+    let context = p
+        .contexts
+        .get(context_id(u))
+        .ok_or_else(|| anyhow::anyhow!("原文上下文缺失，请重新打开文件"))?;
+    let scope = serde_json::to_string(&(
+        KEY_VERSION,
+        &p.relative,
+        &context.digest,
+        &c.model,
+        &c.mode,
+        &c.endpoint,
+        c.spacing,
+        c.short,
+    ))?;
+    Ok(format!("{KEY_VERSION}:{}", u.memory_key(&scope)))
+}
+
+/// Old keys are 64 lowercase hexadecimal characters. Use the existing PK
+/// range to avoid computing the former whole-file digest on fresh installs.
+pub(super) fn has_legacy(root: &Path) -> Result<bool> {
+    if !root.join("database/neo.db").is_file() {
+        return Ok(false);
+    }
+    Ok(storage::db(root)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory WHERE k >= '0' AND k < 'g' AND length(k)=64)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+pub(super) fn review(db: &Connection, p: &Project, c: &Config, i: usize) -> Result<()> {
+    let row = &p.rows[i];
+    db.execute(
+        "INSERT OR REPLACE INTO memory(k,cn,manual) VALUES(?1,?2,1)",
+        params![key(p, c, row)?, row.cn],
+    )?;
+    Ok(())
+}
+
+pub(super) fn keys(db: &mut Connection, p: &Project, c: &Config, j: &Job) -> Result<Vec<String>> {
+    let mut keys = Vec::with_capacity(p.rows.len());
+    let mut moves = vec![];
+    let old_scope = (!p.version.is_empty()).then(|| {
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|2",
+            p.relative, p.version, c.model, c.mode, c.endpoint, c.spacing, c.short
+        )
+    });
+    {
+        let mut exists = db.prepare_cached("SELECT 1 FROM memory WHERE k=?1")?;
+        for u in &p.rows {
+            j.check()?;
+            let new = key(p, c, u)?;
+            if let Some(scope) = &old_scope {
+                let old = u.memory_key(scope);
+                if exists.exists([&old])? {
+                    moves.push((old, new.clone()));
+                }
+            }
+            keys.push(new);
+        }
+    }
+    if !moves.is_empty() {
+        let tx = db.transaction()?;
+        {
+            // An exact old human edit takes precedence over an automatic hit
+            // imported from a newer file. A new human edit always wins.
+            let mut promote = tx.prepare_cached(
+                "INSERT INTO memory(k,cn,manual)
+                 SELECT ?1,cn,manual FROM memory WHERE k=?2
+                 ON CONFLICT(k) DO UPDATE SET cn=excluded.cn,manual=1
+                 WHERE excluded.manual=1 AND memory.manual=0",
+            )?;
+            let mut retire = tx.prepare_cached("DELETE FROM memory WHERE k=?1")?;
+            for (old, new) in moves {
+                j.check()?;
+                promote.execute(params![new, old])?;
+                retire.execute([old])?;
+            }
+            j.check()?;
+        }
+        tx.commit()?;
+    }
+    Ok(keys)
+}
+
+pub(super) fn lookup(db: &Connection, k: &str) -> Result<Option<String>> {
+    Ok(db
+        .prepare_cached("SELECT cn FROM memory WHERE k=?1")?
+        .query_row([k], |r| r.get(0))
+        .optional()?)
+}
+
+/// No network requests, validation, draft serialization or UI callbacks while
+/// SQLite holds the write lock. Dropping the transaction rolls back the batch.
+pub(super) fn commit_batch(
+    db: &mut Connection,
+    keys: &[String],
+    rows: &[Unit],
+    ids: &[usize],
+    j: &Job,
+) -> Result<()> {
+    j.check()?;
+    let mut valid = ids
+        .iter()
+        .copied()
+        .filter(|&i| rows[i].issues.is_empty() && !rows[i].cn.trim().is_empty())
+        .peekable();
+    if valid.peek().is_none() {
+        return Ok(());
+    }
+    let tx = db.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO memory(k,cn) VALUES(?1,?2)
+             ON CONFLICT(k) DO UPDATE SET cn=excluded.cn WHERE memory.manual=0",
+        )?;
+        for i in valid {
+            j.check()?;
+            stmt.execute(params![keys[i], rows[i].cn])?;
+        }
+    }
+    j.check()?;
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
