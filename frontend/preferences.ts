@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { appWindow } from "./window";
 import {
   defaultStyle,
   request,
@@ -159,8 +159,8 @@ export function usePreferences(
 
   let unlisten: (() => void) | undefined;
   onMounted(async () => {
-    if (!(window as any).__TAURI_INTERNALS__?.metadata?.currentWindow) return;
-    const win = getCurrentWindow();
+    const win = appWindow;
+    if (!win) return;
     unlisten = await win.onCloseRequested(async (event) => {
       event.preventDefault();
       if (!(await flush())) return;

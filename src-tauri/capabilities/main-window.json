@@ -1,0 +1,9 @@
+{
+  "identifier": "main-window",
+  "description": "Show and toggle maximized state on the resizable main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-is-maximized",
+    "core:window:allow-toggle-maximize"
+  ]
+}
