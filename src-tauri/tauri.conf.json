@@ -8,30 +8,7 @@
   "app": {
     "windows": [],
     "security": {
-      "capabilities": [
-        {
-          "identifier": "desktop",
-          "windows": ["main"],
-          "permissions": [
-            "core:event:allow-listen",
-            "core:event:allow-unlisten",
-            "core:window:allow-destroy",
-            "core:window:allow-minimize",
-            "core:window:allow-toggle-maximize",
-            "core:window:allow-is-maximized",
-            "core:window:allow-start-dragging",
-            "core:window:allow-start-resize-dragging"
-          ]
-        },
-        {
-          "identifier": "launcher-window",
-          "windows": ["launcher"],
-          "permissions": [
-            "core:window:allow-start-dragging",
-            "core:window:allow-minimize"
-          ]
-        }
-      ],
+      "capabilities": ["main-window", "preferences", "titlebar"],
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost 'self'"
     }
   },

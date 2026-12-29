@@ -74,6 +74,25 @@ export function createSession() {
   const rows = computed(() => project.value?.rows ?? []);
   let searchIndex: string[] = [];
 
+  function reset() {
+    project.value = undefined;
+    activity.value = undefined;
+    totals.value = emptyTotals();
+    drafts.clear();
+    searchIndex = [];
+    Object.assign(state, {
+      view: "network",
+      index: 0,
+      query: "",
+      filter: "all",
+      scope: "",
+      focus: false,
+      pending: 0,
+      issues: 0,
+    });
+    state.revision++;
+  }
+
   function open(p: Project, keepPosition = false) {
     if (!keepPosition || project.value?.file !== p.file) {
       state.index = 0;
@@ -152,6 +171,7 @@ export function createSession() {
     state,
     activity,
     totals,
+    reset,
     open,
     set,
     apply,

@@ -1,304 +1,324 @@
-//! Curated, data-only releases. No external executables or user scripts.
+//! All inputs are local. Only write the staged language directory.
 use super::*;
 use regex::Regex;
-const LIST: &str =
-    "https://lz.qaiu.top/v2/getFileList?url=https%3A%2F%2Fwwyi.lanzoub.com%2Fb014wpn02j&pwd=fib6";
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
+mod events;
+mod style;
 pub fn validate(c: &Config) -> Result<()> {
+    let a = &c.style;
     ensure!(
-        c.presets.iter().all(|v| matches!(v, 0 | 3 | 4 | 5 | 7 | 8))
-            && c.presets
-                .iter()
-                .filter(|&&v| matches!(v, 3 | 4 | 8))
-                .count()
-                <= 1,
-        "请只选一种气泡样式"
+        matches!(
+            a.bubble.as_str(),
+            "original" | "plain" | "color" | "gradient"
+        ) && (1..=10).contains(&a.skill_rate)
+            && (1..=10).contains(&a.bubble_rate),
+        "请检查气泡样式和渐变强度"
     );
     Ok(())
 }
-fn extract(root: &Path, archive: &Path, n: u8, dest: &Path, j: &Job) -> Result<()> {
-    let tmp = tempfile::tempdir_in(root.join("temp"))?;
-    packages::unpack(archive, tmp.path(), j)?;
-    let mut count = 0;
-    for e in packages::files(tmp.path()) {
-        j.check()?;
-        let path = e.path();
-        let rel = path.strip_prefix(tmp.path())?;
-        if !path
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("json"))
-        {
-            continue;
-        }
-        let rel = if n == 0 {
-            if rel != Path::new("替换配置文件.json") {
-                continue;
-            }
-            rel
-        } else {
-            let Ok(r) = rel.strip_prefix("文件") else {
+#[derive(Default)]
+struct Index {
+    events: HashMap<i64, Value>,
+    conflicts: HashSet<i64>,
+    skills: HashMap<i64, BTreeMap<i64, String>>,
+    people: HashMap<i64, usize>,
+    names: HashMap<i64, String>,
+    gift_keys: HashMap<i64, (i64, String)>,
+    gifts: HashMap<i64, String>,
+    voices: BTreeMap<String, String>,
+    ambiguous: HashSet<String>,
+    bubbles: HashSet<String>,
+}
+fn rows(v: &Value) -> &[Value] {
+    v["dataList"].as_array().map_or(&[], Vec::as_slice)
+}
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+fn table(n: &str) -> bool {
+    n.contains("choice-event")
+        || n.starts_with("personality-skill-")
+        || n.starts_with("personality-")
+        || n.starts_with("ego-gift")
+        || n.starts_with("ego-skill")
+        || n.starts_with("skill-ego")
+}
+impl Index {
+    fn ingest(&mut self, n: &str, v: Value) {
+        for row in v["list"].as_array().into_iter().flatten() {
+            let Some(id) = row["id"].as_i64() else {
                 continue;
             };
-            r
-        };
-        let doc = read(path)?;
-        if n == 0 {
-            compile(&doc)?;
-        } else if !doc["dataList"].is_array() {
-            continue;
+            if n.contains("choice-event") {
+                if row.get("eventType").is_none() {
+                    continue;
+                }
+                if self
+                    .events
+                    .insert(id, row.clone())
+                    .is_some_and(|r| r != *row)
+                {
+                    self.conflicts.insert(id);
+                }
+            } else if let Some(levels) = row["skillData"].as_array() {
+                for level in levels {
+                    if let Some(a) = level["attributeType"].as_str() {
+                        self.skills
+                            .entry(id)
+                            .or_default()
+                            .insert(level["gaksungLevel"].as_i64().unwrap_or(1), a.to_owned());
+                    }
+                }
+            } else if let Some(ch) = row["characterId"].as_u64() {
+                self.people.insert(id, ch as usize);
+            } else if n.starts_with("ego-gift") {
+                let local = row["upgradeDataList"]
+                    .as_array()
+                    .and_then(|ls| ls.iter().find(|x| x["upgradeLevel"] == 0))
+                    .and_then(|x| x["localizeID"].as_i64())
+                    .unwrap_or(id);
+                if n.contains("mirror") || !self.gift_keys.contains_key(&id) {
+                    self.gift_keys
+                        .insert(id, (local, text(row, "attributeType").to_owned()));
+                }
+            }
         }
-        save(&dest.join(rel), &doc)?;
-        count += 1;
     }
-    ensure!(count > 0, "调爪 {n} 号包内没有适用的 JSON 数据");
-    Ok(())
-}
-pub fn sync(root: &Path, c: &Config, j: &Job) -> Result<bool> {
-    validate(c)?;
-    if c.presets.is_empty() {
-        return Ok(false);
-    }
-    let http = network::client(150)?;
-    let list: Value = http.get(LIST).send()?.error_for_status()?.json()?;
-    let dir = root.join("cache/presets");
-    fs::create_dir_all(&dir)?;
-    let manifest = dir.join("index.json");
-    let mut versions = read(&manifest).unwrap_or(json!({}));
-    let mut changed = false;
-    for &n in &c.presets {
-        j.check()?;
-        let row = list["data"]
-            .as_array()
-            .and_then(|v| {
-                v.iter().find(|x| {
-                    x["fileName"]
-                        .as_str()
-                        .is_some_and(|s| s.starts_with(&format!("{n}.")))
-                })
-            })
-            .context("调爪资源清单不可用")?;
-        let id = row["fileId"].as_str().context("未找到资源地址")?;
-        let key = name(id.split('?').next().unwrap_or(""))?;
+    fn static_data(&mut self, root: &Path, c: &Config, j: &Job) -> Result<String> {
+        j.set("读取游戏静态表", 64);
+        if let Ok(bundle) = bundles::static_bundle(root, c) {
+            let files = unity::read(&bundle)?;
+            ensure!(
+                files.iter().any(|(n, _)| n == "static-data-info"),
+                "无法验证游戏静态表"
+            );
+            for (n, bytes) in files {
+                j.check()?;
+                if table(&n) {
+                    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                    self.ingest(&n, serde_json::from_slice(bytes)?);
+                }
+            }
+            return Ok("Unity 缓存".into());
+        }
+        let dir = lang(c)?
+            .parent()
+            .unwrap()
+            .join("Assets/Resources_moved/StaticData");
+        plain(&dir)?;
+        ensure!(dir.is_dir(), "未找到游戏静态表");
+        for e in packages::files(&dir) {
+            j.check()?;
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "json") {
+                if let Some(n) = p.file_stem().and_then(|x| x.to_str()).filter(|n| table(n)) {
+                    self.ingest(n, read(p)?)
+                }
+            }
+        }
         ensure!(
-            key.bytes().all(|b| b.is_ascii_alphanumeric()),
-            "资源编号异常"
+            !self.skills.is_empty() || !self.events.is_empty(),
+            "未找到可用静态表"
         );
-        let key = format!("{n}-{key}");
-        let dest = dir.join(&key);
-        if !dest.exists() {
-            let tmp = tempfile::tempdir_in(&dir)?;
-            let archive = tmp
-                .path()
-                .join(if n == 0 { "release.7z" } else { "release.zip" });
-            let url = format!("https://lz.qaiu.top/parser?url=https://wwyi.lanzoub.com/{id}");
-            network::download(root, &http, &url, &archive, j)?;
-            let data = tmp.path().join("data");
-            extract(root, &archive, n, &data, j)?;
-            fs::rename(data, &dest)?;
-        }
-        if versions[n.to_string()] != key {
-            versions[n.to_string()] = json!(key);
-            changed = true
-        }
+        Ok("本地解包目录".into())
     }
-    save(&manifest, &versions)?;
-    Ok(changed)
-}
-struct Rule {
-    file: Regex,
-    aim: Vec<Vec<String>>,
-    edits: Vec<(String, String, Option<Regex>, bool)>,
-}
-fn compile(doc: &Value) -> Result<Vec<Rule>> {
-    let mut rules = vec![];
-    for v in doc["rules"].as_array().context("缺少规则")? {
-        let file = Regex::new(v["aimFile"].as_str().unwrap_or(""))?;
-        let aim = v["aim"]
-            .as_str()
-            .unwrap_or("")
-            .split(',')
-            .map(|a| {
-                a.trim()
-                    .split('.')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .collect();
-        let mut edits = vec![];
-        for a in v["action"].as_array().into_iter().flatten() {
-            let Some(from) = a["from"].as_str().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let mut to = a["to"].as_str().unwrap_or("").to_owned();
-            let re = if a["mode"] == "regex" {
-                for n in 1..10 {
-                    to = to.replace(&format!(r"\{n}"), &format!("${{{n}}}"));
-                }
-                let pattern = from.replace(r"(?<!\w)", r"\b").replace(r"(?!\w)", r"\b");
-                Some(Regex::new(&pattern)?)
-            } else {
-                None
-            };
-            edits.push((from.to_owned(), to, re, a["mode"] == "end"));
-        }
-        rules.push(Rule { file, aim, edits })
-    }
-    rules.sort_by_key(|r| {
-        std::cmp::Reverse((
-            !r.file.as_str().is_empty(),
-            r.aim.first().map_or(0, Vec::len),
-        ))
-    });
-    Ok(rules)
-}
-fn edit(v: &mut Value, path: &[String], rule: &Rule) -> Result<()> {
-    if let Some((head, tail)) = path.split_first() {
-        if head == "*" {
-            if let Some(a) = v.as_array_mut() {
-                for child in a {
-                    edit(child, tail, rule)?
-                }
-            } else if let Some(m) = v.as_object_mut() {
-                for (k, child) in m {
-                    if k != "id" && k != "key" {
-                        edit(child, tail, rule)?
-                    }
-                }
-            }
-        } else if let Some((key, x)) = head.strip_suffix(']').and_then(|h| h.split_once('[')) {
-            if key != "id" && x.parse::<usize>().is_ok() {
-                let arr = if key.is_empty() {
-                    Some(v)
-                } else {
-                    v.get_mut(key)
-                };
-                if let Some(child) = arr.and_then(|a| a.get_mut(x.parse::<usize>().unwrap())) {
-                    edit(child, tail, rule)?
-                }
-            } else if let Some(a) = v.as_array_mut() {
-                for r in a {
-                    if r[key] == x || r[key].as_i64().is_some_and(|n| n.to_string() == x) {
-                        edit(r, tail, rule)?
-                    }
-                }
-            }
-        } else if let Some(a) = v.as_array_mut() {
-            for child in a {
-                edit(child, path, rule)?
-            }
-        } else if head != "id" && head != "key" {
-            if let Some(child) = v.get_mut(head) {
-                edit(child, tail, rule)?
-            }
-        }
-    } else if let Value::String(s) = v {
-        for (from, to, re, end) in &rule.edits {
-            if let Some(r) = re {
-                *s = r.replace_all(s, to.as_str()).into_owned()
-            } else if *end {
-                if s.ends_with(from.as_str()) {
-                    s.truncate(s.len() - from.len());
-                    s.push_str(to)
-                }
-            } else if s.contains(from.as_str()) {
-                *s = s.replace(from, to)
-            }
-            ensure!(s.len() <= 1 << 20, "增强规则输出超限")
-        }
-    } else if v.is_array() || v.is_object() {
-        edit(v, &["*".into()], rule)?
-    }
-    Ok(())
-}
-pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<()> {
-    validate(c)?;
-    if c.presets.is_empty() {
-        return Ok(());
-    }
-    let cache = root.join("cache/presets");
-    let versions = read(&cache.join("index.json")).context("请先在文本增强同步所选资源")?;
-    for &n in &c.presets {
-        let src = cache.join(name(
-            versions[n.to_string()]
-                .as_str()
-                .context("请先同步所选文本资源")?,
-        )?);
-        if n != 0 {
-            packages::copy_tree(&src, dir, j)?;
-            continue;
-        }
-        let doc = read(&src.join("替换配置文件.json"))?;
-        let rules = compile(&doc)?;
+    fn language(&mut self, dir: &Path, j: &Job) -> Result<()> {
         for e in packages::files(dir) {
             j.check()?;
-            let file = e.file_name().to_string_lossy();
-            if !file.ends_with(".json") {
-                continue;
-            }
-            if doc["blacklist"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .any(|b| e.path().strip_prefix(dir).is_ok_and(|p| p.starts_with(b)))
+            let p = e.path();
+            let n = e.file_name().to_string_lossy();
+            let voice = p
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|s| s.eq_ignore_ascii_case("PersonalityVoiceDlg"));
+            if !n.ends_with(".json")
+                || !(voice
+                    || n.starts_with("BattleSpeechBubbleDlg")
+                    || n.starts_with("Personalities")
+                    || n.to_lowercase().starts_with("egogift"))
             {
                 continue;
             }
-            let mut v = read(e.path())?;
-            if !v["dataList"].is_array() {
-                continue;
-            }
-            let before = v.clone();
-            for rule in &rules {
-                if rule.file.is_match(&file) {
-                    for aim in &rule.aim {
-                        edit(&mut v, aim, rule)?
+            for r in rows(&read(p)?) {
+                if let Some(id) = r["id"].as_i64() {
+                    if n.starts_with("Personalities") {
+                        self.names.insert(
+                            id,
+                            format!("{} {}", text(r, "title"), text(r, "name"))
+                                .trim()
+                                .to_string(),
+                        );
+                    } else if !text(r, "name").is_empty() {
+                        self.gifts.insert(id, text(r, "name").to_string());
+                    }
+                } else if let Some(id) = r["id"].as_str() {
+                    if voice {
+                        let dlg = text(r, "dlg");
+                        if !dlg.trim().is_empty()
+                            && (id.starts_with("battle_") || id.starts_with("choice_"))
+                            && self
+                                .voices
+                                .insert(id.to_owned(), dlg.to_owned())
+                                .is_some_and(|old| old != dlg)
+                        {
+                            self.ambiguous.insert(id.to_owned());
+                        }
+                    } else {
+                        self.bubbles.insert(id.to_owned());
                     }
                 }
             }
-            if v != before {
-                save(e.path(), &v)?
+        }
+        Ok(())
+    }
+}
+pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
+    validate(c)?;
+    let a = &c.style;
+    let mut idx = Index::default();
+    let mut warnings = vec![];
+    let mut source = String::new();
+    if a.skills || a.events || matches!(a.bubble.as_str(), "color" | "gradient") {
+        match idx.static_data(root, c, j) {
+            Ok(v) => source = v,
+            Err(e) => {
+                j.check()?;
+                idx = Index::default();
+                warnings.push(format!("{e}，已保留缺少依据的文本"))
             }
         }
     }
-    Ok(())
-}
-#[test]
-fn scoped() -> Result<()> {
-    let r = compile(
-        &json!({"rules":[{"aim":"dataList.id[2].levelList[0].desc","action":[{"from":"a","to":"b"}]}]}),
-    )?;
-    let mut v = json!({"dataList":[{"id":1,"desc":"a"},{"id":2,"levelList":[{"desc":"a"}]}]});
-    edit(&mut v, &r[0].aim[0], &r[0])?;
-    assert_eq!(v["dataList"][0]["desc"], "a");
-    assert_eq!(v["dataList"][1]["levelList"][0]["desc"], "b");
-    assert!(validate(&Config {
-        presets: vec![3, 8],
-        ..Default::default()
-    })
-    .is_err());
-    Ok(())
-}
+    if a.events || a.voices {
+        idx.language(dir, j)?;
+    }
+    let mut count = 0usize;
+    let mut added = 0;
+    let mut skipped = 0;
+    let mut checks = 0;
+    let mut missing = HashSet::new();
 
-#[test]
-#[ignore = "live preset data only"]
-fn live_presets() -> Result<()> {
-    let t = tempfile::tempdir()?;
-    let root = t.path();
-    fs::create_dir(root.join("temp"))?;
-    let c = Config {
-        presets: vec![0, 3, 5, 7],
-        ..Default::default()
-    };
-    let j = Job::default();
-    sync(root, &c, &j)?;
-    let out = root.join("lang");
-    save(
-        &out.join("Test.json"),
-        &json!({"dataList":[{"id":1,"name":"本国"}]}),
-    )?;
-    apply(root, &out, &c, &j)?;
-    println!("presets: {} files", packages::files(&out).count());
-    assert_eq!(read(&out.join("Test.json"))?["dataList"][0]["name"], "故土");
-    Ok(())
+    let mut main_bubbles = false;
+    let mut plan = Vec::new();
+    if !(a.events
+        || a.voices
+        || a.tips
+        || a.bubble != "original"
+        || a.details
+        || a.skills
+        || a.gifts
+        || a.buffs
+        || a.ego
+        || a.replacements)
+    {
+        return Ok(json!({"changed":0}));
+    }
+    for e in packages::files(dir) {
+        let n = e.file_name().to_string_lossy().to_string();
+        if !n.ends_with(".json") {
+            continue;
+        }
+        let lower = n.to_ascii_lowercase();
+        if (a.events && n.starts_with("ActionEvents"))
+            || ((a.voices || a.bubble != "original") && n.starts_with("BattleSpeechBubbleDlg"))
+            || (a.tips && matches!(n.as_str(), "BattleHint.json" | "LoginUIText.json"))
+            || ((a.skills || a.details || a.ego || a.gifts || a.buffs || a.replacements)
+                && [
+                    "skills",
+                    "passive",
+                    "egogift",
+                    "bufs",
+                    "battlekeywords",
+                    "egos",
+                    "ego-",
+                    "ego.",
+                    "ego_",
+                ]
+                .iter()
+                .any(|k| lower.starts_with(k)))
+        {
+            plan.push((n, e.into_path()))
+        }
+    }
+    let total = plan.len().max(1);
+    for (i, (n, path)) in plan.into_iter().enumerate() {
+        j.check()?;
+        j.set(
+            &format!("应用本地增强 · {}/{total}", i + 1),
+            70 + (i * 24 / total) as u32,
+        );
+        let mut v = read(&path)?;
+        let Some(items) = v["dataList"].as_array_mut() else {
+            continue;
+        };
+        let before = count;
+        if n.starts_with("BattleSpeechBubbleDlg") {
+            if n == "BattleSpeechBubbleDlg.json" {
+                main_bubbles = true;
+                if a.voices {
+                    for (id, dlg) in &idx.voices {
+                        if !idx.bubbles.contains(id) && !idx.ambiguous.contains(id) {
+                            items.push(json!({"id":id,"dlg":dlg}));
+                            count += 1;
+                            added += 1;
+                        }
+                    }
+                }
+            }
+            for r in items {
+                count += style::bubble(r, a, &idx);
+            }
+        } else if n.starts_with("ActionEvents") {
+            for r in items {
+                let (done, pass) = events::annotate(r, &idx);
+                count += done;
+                checks += done;
+                skipped += pass;
+            }
+        } else if n == "BattleHint.json" {
+            count += style::tips(items)?;
+        } else if n == "LoginUIText.json" {
+            for r in items {
+                if r["id"] == "loginui_loading_battlehint" {
+                    r["content"] = json!("你知道吗？");
+                    count += 1;
+                }
+            }
+        } else {
+            for r in items {
+                count += style::decorate(&n, r, a, &idx, &mut missing);
+            }
+        }
+        if count != before {
+            save(&path, &v)?;
+        }
+    }
+    if a.voices && !main_bubbles && !idx.voices.is_empty() {
+        let mut items = vec![];
+        for (id, dlg) in &idx.voices {
+            if !idx.bubbles.contains(id) && !idx.ambiguous.contains(id) {
+                let mut row = json!({"id":id,"dlg":dlg});
+                style::bubble(&mut row, a, &idx);
+                items.push(row);
+                added += 1;
+                count += 1;
+            }
+        }
+        if !items.is_empty() {
+            save(
+                &dir.join("BattleSpeechBubbleDlg.json"),
+                &json!({"dataList":items}),
+            )?;
+        }
+    }
+    if skipped > 0 {
+        warnings.push(format!("{skipped} 个选项保留原说明"))
+    }
+    if !missing.is_empty() {
+        warnings.push(format!("{} 个技能缺少属性", missing.len()))
+    }
+    let report = json!({"changed":count,"source":source,"options":checks,"skipped":skipped,"voices":added,"missingSkills":missing.len(),"warning":warnings.join(" · ")});
+    Ok(report)
 }
+#[cfg(test)]
+mod tests;

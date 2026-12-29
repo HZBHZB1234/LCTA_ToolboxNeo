@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ref,
+  defineAsyncComponent,
   computed,
   watch,
   onMounted,
@@ -40,7 +41,8 @@ import {
 import type { Action, Status, RouteChange } from "./bridge";
 import Overlay from "./Overlay.vue";
 import Providers from "./Providers.vue";
-import Network from "./studio/Network.vue";
+import SimpleDesk from "./studio/SimpleDesk.vue";
+const Network = defineAsyncComponent(() => import("./studio/Network.vue"));
 import RouteDialog from "./studio/RouteDialog.vue";
 import Welcome from "./studio/Welcome.vue";
 import VirtualList from "./studio/VirtualList.vue";
@@ -59,6 +61,9 @@ import { location, useQueue } from "./studio/queue";
 
 const props = defineProps<{
   studio: Studio;
+  canvas: boolean;
+  scanning: boolean;
+  translationMode: string;
   status: Status;
   cancelling: boolean;
   refresh: () => Promise<void>;
@@ -68,6 +73,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   act: [action: Action, args?: Record<string, unknown>];
   settings: [];
+  packages: [];
+  game: [];
   notify: [msg: string, bad?: boolean];
   panel: [open: boolean];
   lock: [value: boolean];
@@ -281,13 +288,37 @@ onBeforeUnmount(() => {
     class="studio"
     :class="{
       loaded: editing,
-      network: !editing,
+      network: !editing && canvas,
+      simple: !editing && !canvas,
       concentrate: state.focus,
       collapsed: hideRail,
     }"
   >
+    <SimpleDesk
+      v-if="!editing && !canvas"
+      :scanning="scanning"
+      @game="emit('game')"
+      :studio="studio"
+      :status="status"
+      :busy="busy"
+      :cancelling="cancelling"
+      :completed="completed"
+      :translation-mode="translationMode"
+      @act="send"
+      @files="panel = 'files'"
+      @batch="batch()"
+      @edit="edit"
+      @routes="routes"
+      @packages="emit('packages')"
+      @mode="emit('mode', $event)"
+      @cancel="emit('cancel')"
+      @panel="networkPanel = $event"
+    />
     <Network
-      v-if="!editing"
+      v-if="!editing && canvas"
+      :scanning="scanning"
+      :translation-mode="translationMode"
+      @packages="emit('packages')"
       :commit="commit"
       @wiring="wiring = $event"
       :status="status"
@@ -313,11 +344,13 @@ onBeforeUnmount(() => {
       <header class="filebar">
         <button
           class="text back-network"
-          aria-label="返回翻译网络"
-          title="返回翻译网络"
+          :aria-label="canvas ? '返回翻译网络' : '返回翻译工作台'"
+          :title="canvas ? '返回翻译网络' : '返回翻译工作台'"
           @click="network"
         >
-          <Workflow /><span>翻译网络</span></button
+          <Workflow /><span>{{
+            canvas ? "翻译网络" : "翻译工作台"
+          }}</span></button
         ><span class="divider" />
         <button
           class="text file-menu"
@@ -629,7 +662,7 @@ onBeforeUnmount(() => {
       <small v-if="project" class="export-tip trim" :title="exportMessage">{{
         project.sample ? "示例仅供预览" : project.terms + " 个术语"
       }}</small>
-      <small v-else class="engine-summary"
+      <small v-else-if="canvas" class="engine-summary"
         >并发 {{ status.config.concurrency }} · 自动复用已校验的译文</small
       >
       <button

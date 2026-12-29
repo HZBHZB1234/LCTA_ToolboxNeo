@@ -1,0 +1,389 @@
+/* Shared desktop rhythm for the package, enhancement and launcher workflows. */
+.flow-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-content: start;
+}
+.flow-page :is(h1, h2, h3, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.flow-page .page-head {
+  padding: 23px 0 18px;
+  margin-bottom: 0;
+}
+.flow-page .page-head p {
+  margin-top: 5px;
+}
+.flow-page h2 {
+  justify-content: flex-start;
+  gap: 9px;
+  font-size: 16px;
+}
+.flow-page h2 svg,
+.flow-page .flow-icon {
+  color: var(--accent);
+}
+.flow-page h2 small {
+  margin-left: auto;
+}
+.flow-page h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 18px;
+  gap: 8px;
+  margin-top: 4px;
+}
+.flow-page .card {
+  margin: 0;
+  border-radius: 6px;
+  padding: 18px 20px;
+}
+.flow-row,
+.flow-note,
+.style-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.flow-row > .grow {
+  flex: 1 1 150px;
+}
+.flow-page .flow-block {
+  display: grid;
+  gap: 15px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+}
+.flow-page p {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.flow-page b + p {
+  margin-top: 3px;
+}
+.flow-page .flow-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: var(--selected);
+  border-radius: 5px;
+}
+.flow-icon svg.lucide {
+  width: 22px;
+  height: 22px;
+}
+.package-flow .flow-block {
+  padding: 0;
+  background: transparent;
+  gap: 8px;
+}
+.package-flow .flow-block h2:first-of-type {
+  margin: 0;
+}
+.package-flow .sourceAction {
+  padding: 9px 0 4px;
+}
+.package-flow .sourceAction .grow {
+  animation: ink 0.2s var(--ease);
+}
+.installed-list {
+  margin-top: 14px;
+  max-height: min(34vh, 320px);
+  overflow: auto;
+  scrollbar-width: thin;
+  animation: section-in 0.18s var(--ease);
+}
+.installed-list .flow-row {
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.pick-pack {
+  border: 0;
+  background: transparent;
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  gap: 14px;
+}
+.pick-pack:disabled {
+  opacity: 1;
+  background: var(--selected);
+  color: var(--accent);
+}
+.pick-pack small {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.pick-pack > span:last-child {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex: none;
+}
+.flow-page :is(.wizard, .flow-note, .style-preview) {
+  border-radius: 5px;
+  background: var(--side);
+  padding: 15px 16px;
+}
+.flow-note {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.enhance-flow {
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  column-gap: clamp(22px, 3vw, 56px);
+  row-gap: 14px;
+}
+.enhance-flow :is(.page-head, [role="status"], .flow-note) {
+  grid-column: 1/-1;
+}
+.enhance-flow .flow-block,
+.launch-flow .flow-block {
+  padding: 0;
+  background: transparent;
+  gap: 0;
+}
+.enhance-flow .flow-block h2,
+.launch-flow .flow-block h2 {
+  min-height: 38px;
+}
+.enhance-flow .battle-options {
+  grid-column: 1;
+  grid-row: span 2;
+}
+.enhance-flow .flow-block > h2,
+.bubble-options > .flow-row:first-child,
+.more-launch h2,
+.steam-options > .flow-row:first-child {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.enhance-flow .flow-grid label,
+.enhance-flow label.flow-row,
+.more-launch label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--quiet);
+  font-size: 14px;
+}
+.enhance-flow .flow-grid label:hover,
+.enhance-flow label.flow-row:hover,
+.more-launch label:hover {
+  background: var(--side);
+}
+.flow-grid label .switch {
+  order: 1;
+}
+.flow-page input[type="range"] {
+  height: 20px;
+  width: min(40%, 180px);
+  margin: 0 0 0 auto;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.flow-page select {
+  width: auto;
+  max-width: 100%;
+}
+.style-preview {
+  font-size: 14px;
+  gap: 10px;
+  margin-top: 18px;
+}
+.style-preview small {
+  flex-basis: 100%;
+}
+.style-preview .marked {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tinted {
+  background: linear-gradient(to right, var(--fg), #668ff4) 0 0 / var(--rate)
+    100%;
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+}
+.style-preview .bold {
+  font-weight: 800;
+}
+.enhance-flow .bubble-options,
+.enhance-flow .event-options {
+  grid-column: 2;
+}
+.enhance-flow .bubble-options :is(h2, select) {
+  min-height: 30px;
+}
+.enhance-flow .bubble-options select {
+  max-width: 50%;
+  padding-block: 5px;
+  font-size: 13px;
+}
+.flow-page output {
+  font: 13px var(--code);
+  color: var(--accent);
+}
+.launch-flow {
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  gap: 20px 42px;
+  align-items: start;
+}
+.launch-flow > .page-head,
+.launch-flow > .preflight,
+.launch-flow > .flow-row {
+  grid-column: 1/-1;
+}
+.launch-flow .preflight {
+  padding: 18px 23px 21px;
+  isolation: isolate;
+  overflow: hidden;
+  position: relative;
+  background: var(--side);
+  color: var(--fg);
+  border-radius: 6px;
+}
+.preflight .layers {
+  height: 100%;
+  width: 28%;
+  position: absolute;
+  right: 2%;
+  top: 0;
+  z-index: -1;
+  color: var(--accent);
+}
+.preflight .layers path[fill] {
+  fill: var(--side);
+}
+.preflight small {
+  font-size: 12px;
+  color: var(--accent);
+}
+.flow-page .preflight h2 {
+  font-size: 21px;
+  margin: 4px 0;
+}
+.preflight p {
+  max-width: 74%;
+}
+.preflight .flow-row {
+  margin-top: 14px;
+  gap: 8px;
+}
+.preflight button:not(.ghost) {
+  background: var(--button);
+  color: white;
+  border-color: transparent;
+  font-weight: 600;
+}
+.preflight button:not(.ghost):hover {
+  background: var(--button-hover);
+}
+.launch-flow .more-launch {
+  grid-column: 2;
+}
+.launch-flow .steam-options {
+  grid-column: 1;
+  gap: 12px;
+}
+.wizard {
+  animation: section-in 0.2s var(--ease);
+}
+.wizard p {
+  margin-top: 6px;
+}
+.wizard ol {
+  padding-left: 21px;
+  line-height: 1.9;
+  margin: 10px 0;
+}
+.wizard button,
+.wizard .flow-row {
+  margin-top: 10px;
+}
+.wizard .flow-row button {
+  margin: 0;
+}
+.wizard .flow-row input {
+  font-size: 12px;
+}
+.dialog-top {
+  margin-bottom: 14px;
+}
+.modal.wide {
+  width: min(640px, 90vw);
+}
+@media (max-width: 1050px) {
+  .flow-page {
+    gap: 14px 20px;
+  }
+  .flow-page .page-head {
+    padding: 16px 0;
+  }
+  .flow-page .card:not(.flow-block) {
+    padding: 14px;
+  }
+  .flow-page .flow-row {
+    gap: 9px;
+  }
+  .flow-page .preflight {
+    padding: 15px 20px;
+  }
+  .flow-page h3 {
+    font-size: 16px;
+  }
+  .enhance-flow .bubble-options .flow-row h2 {
+    flex-basis: 110px;
+  }
+  .enhance-flow .flow-grid label {
+    padding: 10px 0;
+  }
+}
+@media (max-width: 767px) {
+  .launch-flow,
+  .enhance-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .launch-flow .steam-options,
+  .launch-flow .more-launch,
+  .enhance-flow .event-options,
+  .enhance-flow .bubble-options {
+    grid-column: 1;
+  }
+  .flow-page .page-head {
+    flex-wrap: wrap;
+  }
+  .flow-page .flow-row > .grow {
+    flex-basis: 120px;
+  }
+  .preflight .layers {
+    width: 22%;
+  }
+  .flow-page h2 {
+    flex-wrap: wrap;
+  }
+  .flow-page .sources button {
+    padding: 8px 11px;
+  }
+  .flow-page .sources .source-id {
+    margin-bottom: 2px;
+  }
+  .flow-page .sources small {
+    display: none;
+  }
+}

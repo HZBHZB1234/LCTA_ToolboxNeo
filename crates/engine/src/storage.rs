@@ -24,6 +24,41 @@ pub fn read(path: &Path) -> Result<Value> {
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
+pub struct LocalStyle {
+    pub details: bool,
+    pub gifts: bool,
+    pub buffs: bool,
+    pub ego: bool,
+    pub skills: bool,
+    pub skill_rate: u8,
+    pub bubble: String,
+    pub bubble_rate: u8,
+    pub voices: bool,
+    pub events: bool,
+    pub tips: bool,
+    pub replacements: bool,
+}
+impl Default for LocalStyle {
+    fn default() -> Self {
+        Self {
+            details: false,
+            gifts: false,
+            buffs: false,
+            ego: false,
+            skills: false,
+            skill_rate: 4,
+            bubble: "original".into(),
+            bubble_rate: 4,
+            voices: false,
+            events: false,
+            tips: false,
+            replacements: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
 pub struct Config {
     #[serde(skip)]
     pub credential: Option<fn(&Path, &Config) -> Result<String>>,
@@ -41,6 +76,8 @@ pub struct Config {
     pub cooked: Option<PathBuf>,
     pub game: String,
     pub theme: String,
+    pub translation_canvas: bool,
+    pub command_palette: bool,
     #[serde(skip)]
     pub provider_id: String,
     #[serde(skip)]
@@ -61,16 +98,13 @@ pub struct Config {
     pub concurrency: usize,
     pub rpm: u64,
     pub tpm: u64,
-    pub presets: Vec<u8>,
-    pub sync_presets: bool,
+    pub style: LocalStyle,
     pub optimize_cdn: bool,
     pub configured: bool,
     pub preload: bool,
     pub bundles: bool,
     pub progress_window: bool,
     pub crash_logs: bool,
-    pub update_feed: String,
-    pub auto_check: bool,
     pub notice: bool,
     pub timeout: u64,
     pub input_rate: f64,
@@ -92,6 +126,8 @@ impl Default for Config {
             cooked: None,
             game: String::new(),
             theme: "dark".into(),
+            translation_canvas: false,
+            command_palette: false,
             provider_id: String::new(),
             provider_kind: String::new(),
             protocol: "openai".into(),
@@ -106,18 +142,13 @@ impl Default for Config {
             concurrency: 6,
             rpm: 0,
             tpm: 0,
-            presets: vec![],
-            sync_presets: false,
+            style: LocalStyle::default(),
             optimize_cdn: true,
             configured: false,
             preload: false,
             bundles: false,
             progress_window: true,
             crash_logs: true,
-            update_feed:
-                "https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest/download/latest.json"
-                    .into(),
-            auto_check: false,
             notice: false,
             timeout: 90,
             input_rate: 0.0,

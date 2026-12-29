@@ -25,8 +25,11 @@ mod packages;
 mod presets;
 mod providers;
 mod repack;
+mod settings;
 mod steam;
 mod storage;
+#[cfg(windows)]
+mod titlebar;
 mod transfer;
 mod unity;
 mod update;
@@ -66,25 +69,29 @@ fn snapshot(root: &Path, include_fonts: bool) -> Result<Value> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let mut packages = list(&root.join("packages"));
-    packages.reverse();
-    let gaps = read(&root.join("translations/gaps.json")).ok();
+    let languages = installed
+        .iter()
+        .map(|id| packages::describe(root, c, id))
+        .collect::<Vec<_>>();
+    let gaps = gaps::current_report(root, c);
     let bundles = read(&root.join("logs/bundles.json")).ok();
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
+    let draft_valid = gaps::check_draft(root, c).is_ok();
     let mut data = json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "pendingVersion": update::pending(root),
+        "stylePending":settings::pending(root,c),
+        "steamState":steam::status(root), "generated":gaps::generated(root,c).ok(),
         "config": c, "root": root, "valid": language.is_some(),
-        "installed": installed, "active": active, "packages": packages,
+        "installed": installed, "active": active, "languages": languages,
         "font": fonts::selected(root), "moved": root.join("database/cache-location.json").exists(),
         "location": migration::cache(root).ok(),
         "canUndo": read(&root.join("database/setup.json")).is_ok_and(|v| v["installed"] == active),
         "memory": mem, "network": net, "cache": current,
-        "resumable": root.join("translations/queue.json").is_file(),
-        "project": root.join("translations/current.json").exists(),
-        "previous": root.join("translations/previous.json").exists(),
-        "canApply": root.join("translations/selection.json").is_file(),
+        "resumable": gaps::resumable(root,c),
+        "project": draft_valid && root.join("translations/current.json").exists(),
+        "previous": draft_valid && root.join("translations/previous.json").exists(),
+        "canApply": gaps::can_apply(root,c),
         "steam": steam_arg()?
     });
     // Move the existing JSON trees instead of serializing entire catalogs twice.
@@ -134,20 +141,13 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
             let _ = write(&root.join("logs/preload.log"), e.to_string().as_bytes());
         }
     }
-    let changed = if c.sync_presets && !c.presets.is_empty() {
-        match enhancements::sync(root, c, j) {
-            Ok(v) => v,
-            Err(e) => {
-                j.check()?;
-                write(&root.join("logs/presets.log"), e.to_string().as_bytes())?;
-                false
-            }
-        }
-    } else {
-        false
-    };
-    let mut installed = false;
-    if c.auto_update && c.source != "local" {
+    let live = packages::active(c);
+    let origin = packages::record(root, c, &live);
+    let follows = origin
+        .as_ref()
+        .and_then(|r| r["channel"].as_str())
+        .is_some_and(|k| k == c.source);
+    if c.auto_update && c.source != "local" && (live.is_empty() || follows) {
         if let Err(e) = (|| -> Result<()> {
             let r = network::fetch(root, c, j)?;
             let id = r["id"].as_str().context("缺少版本号")?;
@@ -158,7 +158,6 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
             {
                 network::ensure_font(root, c, id, j)?;
                 packages::install(root, c, id, j)?;
-                installed = true;
             }
             Ok(())
         })() {
@@ -166,8 +165,8 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
             write(&root.join("logs/update.log"), e.to_string().as_bytes())?;
         }
     }
-    if changed && !installed && !packages::active(c).is_empty() {
-        packages::install(root, c, "@enhance", j)?;
+    if settings::pending(root, c) {
+        settings::apply(root, c, j)?;
     }
     j.check()
 }
@@ -208,6 +207,27 @@ fn choose(kind: &str, c: &Config, root: &Path) -> Result<PathBuf> {
     };
     choice.context("已取消选择")
 }
+fn complete_import(root: &Path, c: &Config, r: Value, j: &Job) -> Result<Value> {
+    let mut next = c.clone();
+    next.source = "local".into();
+    next.auto_update = false;
+    next.configured = true;
+    let ok = packages::install(root, &next, r["id"].as_str().context("缺少导入编号")?, j)?;
+    save(&root.join("config.json"), &next)?;
+    Ok(ok)
+}
+fn select_installed(root: &Path, mut c: Config, r: Value) -> Result<Value> {
+    let active = packages::active(&c);
+    let record = packages::record(root, &c, &active);
+    c.source = record
+        .as_ref()
+        .and_then(|r| r["channel"].as_str())
+        .unwrap_or("local")
+        .to_owned();
+    c.auto_update = false;
+    save(&root.join("config.json"), &c)?;
+    Ok(r)
+}
 fn run(
     root: &Path,
     action: &str,
@@ -222,11 +242,8 @@ fn run(
     ) {
         revisions.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
-    match action {
-        "ready" => return Ok(Value::Null),
-        "snapshot" => return snapshot(root, a["fonts"] != false),
-        "project" => return Ok(workbench::present(&workbench::load(root)?)),
-        _ => {}
+    if action == "snapshot" {
+        return snapshot(root, a["fonts"] != false);
     }
     let c = config(root)?;
     let _guard = if matches!(
@@ -235,14 +252,16 @@ fn run(
             | "bundle_scan"
             | "install"
             | "clear_cache"
+            | "prepare_now"
             | "preload"
             | "fetch"
             | "mobile"
             | "font"
             | "setup"
             | "undo_setup"
-            | "enhance"
-            | "sync_presets"
+            | "generate"
+            | "batch"
+            | "scan"
             | "migrate"
             | "return_cache"
             | "drop"
@@ -258,6 +277,9 @@ fn run(
     } else {
         None
     };
+    if matches!(action, "review" | "rules" | "translate") {
+        gaps::check_draft(root, &c)?;
+    }
     let id = a["id"].as_str().unwrap_or_default();
     let ok = |s: &str| Ok(json!({"message":s}));
     match action {
@@ -273,60 +295,29 @@ fn run(
                 }
                 "替换当前和后续汉化的字体" => fonts::choose(root, &c, "", Some(&path)),
                 "打开翻译原文" => {
-                    Ok(workbench::present(&workbench::from_path(root, &path, &c)?))
+                    let draft = workbench::from_path(root, &path, &c)?;
+                    gaps::remember_draft(root, &c)?;
+                    Ok(workbench::present(&draft))
                 }
-                "导入汉化" => packages::import(root, &path, "packages", None, j),
-                "转换手机端汉化" => ourplay::convert(root, &c, &path, "OurPlay-local", j),
+                "导入汉化" => complete_import(
+                    root,
+                    &c,
+                    packages::import(root, &path, "packages", None, j)?,
+                    j,
+                ),
+                "转换手机端汉化" => complete_import(
+                    root,
+                    &c,
+                    ourplay::convert(root, &c, &path, "OurPlay-local", j)?,
+                    j,
+                ),
                 _ => bail!("不支持的文件类型"),
             }
         }
         "provider" => providers::execute(root, &c, &a),
-        "check_update" | "local_update" => update::fetch(root, &c, j, action == "local_update"),
-        "apply_update" => update::schedule(root),
-        "save" => {
-            let mut v: Config = serde_json::from_value(a["config"].clone())?;
-            ensure!(
-                matches!(
-                    v.source.as_str(),
-                    "au" | "llc" | "ourplay" | "fun" | "local"
-                ),
-                "不支持的汉化源"
-            );
-            if v.source == "local" {
-                v.auto_update = false
-            }
-            ensure!(
-                (1..=4096).contains(&v.concurrency)
-                    && v.rpm <= 1000000
-                    && v.tpm <= 10000000000
-                    && (10..=600).contains(&v.timeout),
-                "并发需在 1 到 4096 之间，请检查速率和超时设置"
-            );
-            v.presets.sort_unstable();
-            v.presets.dedup();
-            enhancements::validate(&v)?;
-            ensure!(
-                (0.0..1_000_000.0).contains(&v.input_rate)
-                    && (0.0..1_000_000.0).contains(&v.output_rate),
-                "请检查每百万 Token 的单价"
-            );
-            ensure!(
-                matches!(v.lang.as_str(), "kr" | "en" | "jp"),
-                "默认语言无效"
-            );
-            // The general form may predate a workbench switch. Model settings
-            // belong exclusively to the registry; ignore a stale form snapshot.
-            v.endpoint = c.endpoint;
-            v.model = c.model;
-            v.timeout = c.timeout;
-            v.concurrency = c.concurrency;
-            v.rpm = c.rpm;
-            v.tpm = c.tpm;
-            v.input_rate = c.input_rate;
-            v.output_rate = c.output_rate;
-            save(&root.join("config.json"), &v)?;
-            ok("设置已保存")
-        }
+        "skip_update" => update::skip(root, id),
+        "apply_update" => update::schedule(root, id),
+        "save" => settings::patch(root, &c, &a["config"]),
         "choose" => Ok(json!({"path":choose("game",&c,root)?})),
         "clear_cache" => {
             let mut bytes = 0;
@@ -353,10 +344,16 @@ fn run(
         "folder" => {
             let dir = match id {
                 "output" => "translations/output",
+                "packages" => "packages",
+                "generated" => {
+                    let folder = gaps::generated(root, &c)?;
+                    let dir = root.join("translations/bases").join(folder);
+                    Command::new("explorer.exe").arg(dir).spawn()?;
+                    return ok("已打开完整汉化包目录");
+                }
                 "notices" => "translations/notices",
                 "extract" => "cache/extracted",
                 "repacked" => "repacked",
-                "packages" => "packages",
                 "logs" => "logs",
                 _ => "",
             };
@@ -365,17 +362,27 @@ fn run(
             Command::new("explorer.exe").arg(p).spawn()?;
             ok("已打开目录")
         }
-        "demo" => Ok(workbench::present(&workbench::demo(root)?)),
+        "demo" => {
+            let sample = workbench::demo(root)?;
+            gaps::remember_draft(root, &c)?;
+            Ok(workbench::present(&sample))
+        }
         "previous" => {
+            gaps::check_draft(root, &c)?;
             let path = root.join("translations/current.json");
             let prev = root.join("translations/previous.json");
             let p: workbench::Project =
                 serde_json::from_slice(&fs::read(&prev).context("没有上一份草稿")?)?;
+            gaps::swap_draft(root, &c)?;
             if path.is_file() {
                 write(&prev, &fs::read(&path)?)?
             }
             save(&path, &p)?;
             Ok(workbench::present(&p))
+        }
+        "project" => {
+            gaps::check_draft(root, &c)?;
+            Ok(workbench::present(&workbench::load(root)?))
         }
         "open" => {
             let p = choose(
@@ -387,7 +394,9 @@ fn run(
                 &c,
                 root,
             )?;
-            Ok(workbench::present(&workbench::from_path(root, &p, &c)?))
+            let draft = workbench::from_path(root, &p, &c)?;
+            gaps::remember_draft(root, &c)?;
+            Ok(workbench::present(&draft))
         }
         "translate" | "rules" => workbench::translate(
             root,
@@ -412,7 +421,14 @@ fn run(
             a["index"].as_u64().context("无序号")? as usize,
             a["text"].as_str().context("无文本")?,
         ),
-        "export" => workbench::export(root),
+        "export" => {
+            gaps::check_draft(root, &c)?;
+            let v = workbench::export(root)?;
+            if !workbench::load(root)?.file.starts_with("noticeDetail_") {
+                gaps::bind_export(root, &c)?;
+            }
+            Ok(v)
+        }
         "import" => {
             let input = choose(
                 if id == "directory" {
@@ -423,12 +439,28 @@ fn run(
                 &c,
                 root,
             )?;
-            packages::import(root, &input, "packages", None, j)
+            complete_import(
+                root,
+                &c,
+                packages::import(root, &input, "packages", None, j)?,
+                j,
+            )
         }
         "font" => fonts::choose(root, &c, id, None),
-        "mobile" => ourplay::convert(root, &c, &choose("mobile", &c, root)?, "OurPlay-local", j),
+        "mobile" => complete_import(
+            root,
+            &c,
+            ourplay::convert(root, &c, &choose("mobile", &c, root)?, "OurPlay-local", j)?,
+            j,
+        ),
         "fetch" | "setup" => {
+            packages::available()?;
+            lang(&c)?;
             let mut chosen = c.clone();
+            if let Some(src) = a["source"].as_str() {
+                chosen.source = src.to_owned();
+            }
+            chosen.configured = true;
             if action == "setup" {
                 chosen.source = "au".into();
                 chosen.configured = true;
@@ -437,7 +469,9 @@ fn run(
             let pack = result["id"].as_str().context("缺少版本号")?;
             network::ensure_font(root, &chosen, pack, j)?;
             if action == "fetch" {
-                return Ok(result);
+                let installed = packages::install(root, &chosen, pack, j)?;
+                save(&root.join("config.json"), &chosen)?;
+                return Ok(installed);
             }
             save(
                 &root.join("database/setup.json"),
@@ -465,34 +499,34 @@ fn run(
             fs::remove_file(p)?;
             ok("已撤销推荐配置")
         }
-        "enhance" | "sync_presets" => {
-            let options: Config = serde_json::from_value(a["config"].clone())?;
-            let mut c = c;
-            c.presets = options.presets;
-            c.spacing = options.spacing;
-            c.highlight = options.highlight;
-            c.presets.sort_unstable();
-            c.presets.dedup();
-            enhancements::validate(&c)?;
-            save(&root.join("config.json"), &c)?;
-            if !c.presets.is_empty() {
-                enhancements::sync(root, &c, j)?;
+        "enhance" => {
+            if !settings::pending(root, &c) {
+                return Ok(json!({}));
             }
-            if action == "enhance" {
-                packages::install(root, &c, "@enhance", j)
-            } else {
-                ok("文本资源已同步")
+            let Ok(_guard) = lock_game(root) else {
+                return Ok(json!({"deferred":true}));
+            };
+            if packages::game_running()? {
+                return Ok(json!({"deferred":true}));
             }
+            settings::apply(root, &c, j)
         }
         "migrate" | "return_cache" => migration::run(root, action == "return_cache", j),
+        "generate" => gaps::generate(root, &c, j),
         "install" => {
-            if !id.starts_with('@') && c.source != "local" {
-                network::ensure_font(root, &c, id, j)?;
-            }
-            packages::install(root, &c, id, j)
+            ensure!(id == "@generated", "请在翻译工作台先生成完整汉化包");
+            let r = packages::install(root, &c, id, j)?;
+            select_installed(root, c, r)
         }
-        "change" | "remove" => packages::change(root, &c, id, action == "remove"),
-        "restore" => packages::restore(root, &c),
+        "change" => {
+            let r = packages::change(root, &c, id, false)?;
+            select_installed(root, c, r)
+        }
+        "remove" => packages::change(root, &c, id, true),
+        "restore" => {
+            let r = packages::restore(root, &c)?;
+            select_installed(root, c, r)
+        }
         "steam" | "steam_restore" => steam::edit(root, action == "steam_restore"),
         "notice_sync" => notices::sync(root, j, false),
         "notice_restore" => notices::restore(root),
@@ -500,6 +534,20 @@ fn run(
         "scan" => gaps::scan(root, &c, j),
         "batch" => gaps::batch(root, &c, &a, j),
         "bundles" | "bundle_scan" => bundles::run(root, &c, j, action == "bundles"),
+        "prepare_now" => {
+            let game = bundles::run(root, &c, j, true);
+            j.check()?;
+            let originals = network::preload(root, &c, j);
+            j.check()?;
+            let msg = |r: Result<Value>| match r {
+                Ok(v) => v["message"].as_str().unwrap_or("已完成").to_string(),
+                Err(e) => format!("未完成 · {e}"),
+            };
+            let (a, b) = (game.is_ok(), originals.is_ok());
+            let line = format!("游戏资源 · {}　原文 · {}", msg(game), msg(originals));
+            ensure!(a && b, "{line}");
+            ok(&line)
+        }
         "preload" => network::preload(root, &c, j),
         "network" => network::check(root, j),
         "extract" | "repack" => {
@@ -614,21 +662,29 @@ async fn execute(
 ) -> std::result::Result<Value, String> {
     let j = Arc::new(Job::default());
     let root = state.root.clone();
+    // The release check has its own staging area and never occupies the foreground job slot.
+    if action == "ready" {
+        if std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--ui-smoke")
+        {
+            save(&root.join("logs/ui-ready.json"), &json!({"ready":true}))
+                .map_err(|e| e.to_string())?;
+            app.exit(0);
+            return Ok(Value::Null);
+        }
+        return tauri::async_runtime::spawn_blocking(
+            move || json!({"updateVersion": update::check(&root)}),
+        )
+        .await
+        .map_err(|e| e.to_string());
+    }
     {
         let mut running = state.running.lock().unwrap_or_else(|p| p.into_inner());
         if running.is_some() {
             return Err("另一个任务正在运行".into());
         }
         *running = Some(j.clone());
-    }
-    let test_ready = action == "ready"
-        && std::env::args_os()
-            .nth(1)
-            .is_some_and(|s| s == "--ui-smoke");
-    if test_ready {
-        save(&root.join("logs/ui-ready.json"), &json!({"ready":true}))
-            .map_err(|e| e.to_string())?;
-        app.exit(0);
     }
     let path = if action == "drop" {
         let mut pending = state.dropped.lock().unwrap();
@@ -655,7 +711,15 @@ async fn execute(
         }
         if !matches!(
             action.as_str(),
-            "snapshot" | "ready" | "provider" | "save" | "folder" | "choose" | "project" | "review"
+            "snapshot"
+                | "skip_update"
+                | "provider"
+                | "save"
+                | "enhance"
+                | "folder"
+                | "choose"
+                | "project"
+                | "review"
         ) {
             let msg = match &result {
                 Ok(v) => v["message"].as_str().unwrap_or("完成"),
@@ -733,7 +797,7 @@ fn start() -> Result<()> {
             dropped: Mutex::new(None),
         })
         .setup(move |app| {
-            tauri::WebviewWindowBuilder::new(
+            let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
@@ -749,6 +813,8 @@ fn start() -> Result<()> {
             .min_inner_size(880., 610.)
             .center()
             .build()?;
+            #[cfg(windows)]
+            titlebar::install(&window);
             Ok(())
         })
         .on_window_event(|w, e| {
@@ -763,7 +829,12 @@ fn start() -> Result<()> {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![execute, task, dropped])
+        .invoke_handler(tauri::generate_handler![
+            execute,
+            task,
+            dropped,
+            fonts::font_faces
+        ])
         .run(tauri::generate_context!())?;
     Ok(())
 }

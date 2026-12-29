@@ -91,7 +91,28 @@ pub fn config(root: &Path) -> Result<Config> {
 pub fn saved_config(root: &Path) -> Result<Config> {
     let p = root.join("config.json");
     let mut c = if p.exists() {
-        serde_json::from_value(read(&p)?)?
+        let old = read(&p)?;
+        let mut cfg: Config = serde_json::from_value(old.clone())?;
+        if old.get("style").is_none() {
+            for n in old["presets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64)
+            {
+                match n {
+                    0 => cfg.style.replacements = true,
+                    3 | 4 | 8 => {
+                        cfg.style.voices = true;
+                        cfg.style.bubble = if n == 4 { "plain" } else { "color" }.into()
+                    }
+                    5 => cfg.style.tips = true,
+                    7 => cfg.style.events = true,
+                    _ => {}
+                }
+            }
+        }
+        cfg
     } else {
         Config {
             game: find_game(),

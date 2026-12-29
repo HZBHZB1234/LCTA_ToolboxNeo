@@ -1,0 +1,11 @@
+{
+  "identifier": "titlebar",
+  "description": "Move, minimize and request a normal close on the two desktop windows",
+  "windows": ["main", "launcher"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-close"
+  ]
+}

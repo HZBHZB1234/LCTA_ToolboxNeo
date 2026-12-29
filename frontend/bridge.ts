@@ -1,12 +1,60 @@
 import { invoke } from "@tauri-apps/api/core";
+export interface LocalStyle {
+  details: boolean;
+  gifts: boolean;
+  buffs: boolean;
+  ego: boolean;
+  skills: boolean;
+  skill_rate: number;
+  bubble: "original" | "plain" | "color" | "gradient";
+  bubble_rate: number;
+  voices: boolean;
+  events: boolean;
+  tips: boolean;
+  replacements: boolean;
+}
+export const defaultStyle = (): LocalStyle => ({
+  details: false,
+  gifts: false,
+  buffs: false,
+  ego: false,
+  skills: false,
+  skill_rate: 4,
+  bubble: "original",
+  bubble_rate: 4,
+  voices: false,
+  events: false,
+  tips: false,
+  replacements: false,
+});
+export type Language = {
+  id: string;
+  label: string;
+  channel?: string;
+  enhanced?: boolean;
+  managed?: boolean;
+  report?: {
+    changed: number;
+    source: string;
+    warning: string;
+    voices: number;
+    options: number;
+    skipped: number;
+    missingSkills: number;
+  };
+};
+export const current = (s: Status) =>
+  s.languages?.find((x) => x.id === s.active)?.label ||
+  s.active ||
+  "尚未启用汉化";
 export type Config = {
   progress_window: boolean;
   crash_logs: boolean;
   bundles: boolean;
-  auto_check: boolean;
-  update_feed: string;
   game: string;
   theme: string;
+  translation_canvas: boolean;
+  command_palette: boolean;
   endpoint: string;
   model: string;
   mode: string;
@@ -17,8 +65,7 @@ export type Config = {
   auto_update: boolean;
   source: string;
   configured: boolean;
-  presets: number[];
-  sync_presets: boolean;
+  style: LocalStyle;
   optimize_cdn: boolean;
   concurrency: number;
   rpm: number;
@@ -96,6 +143,7 @@ export type Traffic = {
 };
 export type Project = {
   traffic?: Traffic;
+  batchResult?: { generated: boolean; finished: number; issues: number };
   glossary?: Record<string, string>;
   file: string;
   rows: Row[];
@@ -168,7 +216,6 @@ export type Status = {
   };
   byAccount?: Totals[];
   version: string;
-  pendingVersion?: string;
   usage?: Totals;
   bundles?: {
     time: number;
@@ -190,9 +237,17 @@ export type Status = {
     skipped: number;
   };
   config: Config;
+  stylePending?: boolean;
   root: string;
   installed: string[];
-  packages: string[];
+  languages?: Language[];
+  generated?: string;
+  steamState?: {
+    state: "available" | "unknown" | "conflict" | "moved" | "ready";
+    account?: string;
+    existing?: boolean;
+    backup?: boolean;
+  };
   font?: { name: string };
   fonts: string[];
   canUndo: boolean;
@@ -219,9 +274,8 @@ export type Action =
   | "provider"
   | "bundle_scan"
   | "bundles"
-  | "check_update"
   | "apply_update"
-  | "local_update"
+  | "skip_update"
   | "crash_export"
   | "repack"
   | "clear_cache"
@@ -247,7 +301,7 @@ export type Action =
   | "import"
   | "font"
   | "enhance"
-  | "sync_presets"
+  | "generate"
   | "mobile"
   | "migrate"
   | "return_cache"
@@ -259,15 +313,25 @@ export type Action =
   | "remove"
   | "restore"
   | "fetch"
+  | "prepare_now"
   | "preload"
   | "network"
   | "extract"
   | "launch"
   | "diagnose";
-export const request = <T>(
-  action: Action,
-  args: Record<string, unknown> = {},
-) => invoke<T>("execute", { action, args });
+// The desktop backend has one foreground job slot. A preference write must
+// finish before the next command (including one from the provider editor).
+let foreground = Promise.resolve();
+export function request<T>(action: Action, args: Record<string, unknown> = {}) {
+  const execute = () => invoke<T>("execute", { action, args });
+  if (action === "ready") return execute();
+  const result = foreground.then(execute);
+  foreground = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
 export type Stats = {
   completed: number;
   total: number;
@@ -292,8 +356,7 @@ export const titles: Record<Action, string> = {
   provider: "模型服务",
   bundles: "下载游戏资源",
   bundle_scan: "扫描资源",
-  check_update: "检查更新",
-  local_update: "导入更新",
+  skip_update: "忽略此版本",
   apply_update: "重启并安装",
   crash_export: "打包游戏日志",
   repack: "重打包 Unity 资源",
@@ -320,7 +383,7 @@ export const titles: Record<Action, string> = {
   import: "导入汉化",
   font: "应用字体",
   enhance: "应用文本增强",
-  sync_presets: "同步文本资源",
+  generate: "生成完整汉化包",
   mobile: "转换手机端汉化",
   migrate: "迁移游戏缓存",
   return_cache: "还原游戏缓存",
@@ -331,10 +394,19 @@ export const titles: Record<Action, string> = {
   change: "切换语言包",
   remove: "卸载语言包",
   restore: "恢复配置",
-  fetch: "获取汉化",
+  fetch: "下载并启用",
+  prepare_now: "增量预下载",
   preload: "预下载原文",
   network: "网络诊断",
   extract: "提取 TextAsset",
   launch: "启动游戏",
   diagnose: "环境诊断",
 };
+export type FontFaceInfo = {
+  id: string;
+  full?: string;
+  postscript?: string;
+  chinese: boolean;
+};
+export const fontFaces = (ids: string[]) =>
+  invoke<FontFaceInfo[]>("font_faces", { ids });

@@ -16,6 +16,42 @@ pub fn system() -> Vec<String> {
     fonts.dedup();
     fonts
 }
+// WebView2's local() takes a PostScript name or full face name, not a filename.
+// Resolve only visible choices. Never transfer font files to JavaScript.
+#[tauri::command]
+pub async fn font_faces(ids: Vec<String>) -> std::result::Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ids.iter()
+            .take(32)
+            .filter_map(|id| {
+                let filename = name(id).ok()?;
+                let path = folders()
+                    .into_iter()
+                    .map(|d| d.join(filename))
+                    .find(|p| p.is_file() && valid_ext(p))?;
+                plain(&path).ok()?;
+                if path.metadata().ok()?.len() > 128 << 20 {
+                    return None;
+                }
+                let raw = fs::read(path).ok()?;
+                let face = ttf_parser::Face::parse(&raw, 0).ok()?;
+                let lookup = |key| {
+                    face.names()
+                        .into_iter()
+                        .filter(|n| n.name_id == key)
+                        .find_map(|n| n.to_string().filter(|s| !s.is_empty()))
+                };
+                let full = lookup(ttf_parser::name_id::FULL_NAME);
+                let ps = lookup(ttf_parser::name_id::POST_SCRIPT_NAME);
+                let chinese = face.glyph_index('中').is_some() && face.glyph_index('文').is_some();
+                Some(json!({"id":id,"full":full,"postscript":ps,"chinese":chinese}))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn folders() -> Vec<PathBuf> {
     [
         ("WINDIR", "Fonts"),

@@ -148,6 +148,50 @@ fn put(cache: &Path, src: &Path, e: &Entry) -> Result<()> {
     fs::rename(stage.path(), dest)?;
     Ok(())
 }
+/// Prefer the catalog's exact cache key. Offline clients may only have one
+/// validated revision under the game's stable static-data cache directory.
+pub fn static_bundle(root: &Path, c: &Config) -> Result<PathBuf> {
+    let dir = migration::cache(root)?;
+    let aa = lang(c)?.parent().unwrap().join("StreamingAssets/aa");
+    let cached = remote(&aa)
+        .ok()
+        .map(|(v, _)| root.join(format!("cache/{v}.bin")));
+    let mut key = "64bd0105e9544bef32ddae650b8bcb26".to_owned();
+    for file in cached.into_iter().chain([aa.join("catalog.bin")]) {
+        if let Ok(p) = fs::read(file)
+            .map_err(anyhow::Error::from)
+            .and_then(|b| catalog(&b))
+        {
+            if let Some(e) = p
+                .entries
+                .iter()
+                .find(|e| e.file.starts_with("static_s1_0_assets_all_"))
+            {
+                key = e.outer.clone();
+                let path = dir.join(&key).join(&e.inner).join("__data");
+                if path.is_file() {
+                    plain(&path)?;
+                    return Ok(path);
+                }
+            }
+        }
+    }
+    let base = dir.join(name(&key)?);
+    plain(&base)?;
+    let mut candidates = list(&base)
+        .into_iter()
+        .map(|n| base.join(n).join("__data"))
+        .filter(|p| p.is_file());
+    let path = candidates
+        .next()
+        .context("未找到静态数据，请先预下载游戏资源")?;
+    ensure!(
+        candidates.next().is_none(),
+        "存在多个静态数据版本，请先更新资源清单"
+    );
+    plain(&path)?;
+    Ok(path)
+}
 pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
     let aa = lang(c)?.parent().unwrap().join("StreamingAssets/aa");
     let (ver, url) = remote(&aa)?;

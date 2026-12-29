@@ -35,6 +35,7 @@ import type { Action, Status, Profile, RouteChange } from "../bridge";
 import type { Studio, Scope, Filter } from "./session";
 import ProviderLogo from "../ProviderLogo.vue";
 import ActivityLine from "./ActivityLine.vue";
+import Incremental from "./Incremental.vue";
 import Connections from "./Connections.vue";
 import Monitor from "./Monitor.vue";
 import { usePlayback, recordedRoutes, recordedTotal } from "./playback";
@@ -44,8 +45,10 @@ import "./network.css";
 import "./board.css";
 const props = defineProps<{
   studio: Studio;
+  translationMode: string;
   status: Status;
   busy: boolean;
+  scanning: boolean;
   commit: (change: RouteChange) => Promise<boolean>;
   completed: number;
   exportMessage: string;
@@ -64,6 +67,7 @@ const emit = defineEmits<{
   create: [];
   cancel: [];
   settings: [];
+  packages: [];
   usage: [];
 }>();
 const { project, totals, activity, rows, state, drafts } = props.studio;
@@ -143,11 +147,11 @@ const fallback = computed(
 const selected = computed(() => {
   const operation = job.value;
   if (operation?.running && operation.account)
-    return props.status.config.mode || "standard";
+    return props.translationMode || "standard";
   if (operation?.running && operation.action === "rules") return "offline";
   return !primary.value || state.offline
     ? "offline"
-    : props.status.config.mode || "standard";
+    : props.translationMode || "standard";
 });
 const choice = computed(() =>
   Math.max(
@@ -662,6 +666,17 @@ function model() {
         </template>
       </template>
     </div>
+    <Incremental
+      v-if="!transient && !busyLink && status.valid && status.active"
+      compact
+      :scanning="scanning"
+      :project="project"
+      :status="status"
+      :busy="busy"
+      @act="(a, args) => emit('act', a, args)"
+      @batch="emit('batch')"
+      @packages="emit('packages')"
+    />
     <div v-if="wiring" class="network-toolbar patch-tools">
       <b><Cable />连接模型</b>
       <small class="grow">拖线到翻译核心，或点击模型切换连接</small>
@@ -992,6 +1007,7 @@ function model() {
       @monitor="monitor = true"
     />
     <Monitor
+      can-preview
       :replay="replaying"
       @preview="preview"
       :open="monitor"

@@ -24,7 +24,6 @@ fs.writeFileSync(
     lang: "kr",
     game: "",
     mode: "standard",
-    auto_check: false,
     configured: true,
   }),
 );
@@ -81,6 +80,13 @@ const rows = Array.from({ length: size }, (_, i) => ({
 fs.mkdirSync(path.join(root, "translations"), { recursive: true });
 const name = "UI_Local_Concurrency.json";
 const draft = path.join(root, "translations", "current.json");
+fs.writeFileSync(
+  path.join(root, "translations", "draft-scope.json"),
+  JSON.stringify({
+    scope: { game: "", active: "", build: null },
+    previous: null,
+  }),
+);
 fs.writeFileSync(
   draft,
   JSON.stringify({
@@ -174,12 +180,157 @@ await once(free, "listening");
 const port = free.address().port;
 free.close();
 
+// Verify real scope binding, manual export and parallel batch translation
+// against a disposable game tree. Never point the fixture at a real game.
+async function verifyIncremental(page, button) {
+  const game = path.join(profile, "sample-game");
+  const data = path.join(game, "LimbusCompany_Data");
+  const lang = path.join(data, "lang");
+  const source = path.join(data, "Assets/Resources_moved/Localize/kr");
+  const write = (file, value) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+  };
+  const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+  const config = () => read(path.join(root, "config.json"));
+  const activePack = () => read(path.join(lang, "config.json")).lang;
+  const navigate = (title) =>
+    page.locator("nav").getByText(title, { exact: true }).click();
+  const confirm = () =>
+    page.getByRole("dialog").getByText("继续", { exact: true }).click();
+  const saved = {
+    dataList: [{ id: 1, text: "已有的翻译", extra: "保留字段" }],
+  };
+  write(path.join(lang, "config.json"), { lang: "Original", fontSize: 24 });
+  write(path.join(lang, "Original", "UI_Manual.json"), saved);
+  write(path.join(lang, "Original", "Keep.json"), {
+    dataList: [{ id: 4, text: "其他文件" }],
+  });
+  write(path.join(source, "KR_UI_Manual.json"), {
+    dataList: [
+      { id: 1, text: "반갑습니다." },
+      { id: 2, text: "잊어버리지 마세요." },
+    ],
+  });
+  fs.writeFileSync(path.join(game, "LimbusCompany.exe"), "");
+  const before = records.length;
+  await navigate("设置");
+  const canvas = page.getByRole("checkbox", { name: "翻译工作台画布" });
+  await canvas.uncheck();
+  await page.locator("#game").fill(game);
+  await page.locator("#game").press("Enter");
+  await page.locator("footer").getByText("Original", { exact: true }).waitFor();
+  assert.equal(config().game, game);
+  assert.equal(config().translation_canvas, false);
+  await navigate("翻译工作台");
+  await button("扫描差异").click();
+  await button("选择范围 · 1 份").click();
+  await page.getByRole("checkbox", { name: /KR_UI_Manual/ }).check();
+  await button("打开缺失条目").click();
+  await confirm();
+  await page.getByLabel("中文译稿").fill("请别忘记。");
+  await button("保存并检查").click();
+  await button("导出").click();
+  await page.getByRole("status").filter({ hasText: /导出/ }).first().waitFor();
+  await button("返回翻译工作台").click();
+  await button("合并并生成完整包").click();
+  await button("启用补译包").waitFor();
+  const generated = read(path.join(root, "translations/generated.json"));
+  const pack = path.join(root, "translations/bases", generated.id);
+  const manual = read(path.join(pack, "UI_Manual.json"));
+  assert.deepEqual(manual.dataList[0], saved.dataList[0]);
+  assert.equal(manual.dataList[1].text, "请别忘记。");
+  assert.equal(read(path.join(pack, "Keep.json")).dataList[0].text, "其他文件");
+  assert.equal(activePack(), "Original");
+  await button("启用补译包").click();
+  await button("取消").click();
+  assert.equal(activePack(), "Original");
+  await button("启用补译包").click();
+  await confirm();
+  await button("扫描差异").waitFor();
+  const first = activePack();
+  assert.match(first, /^Neo_/);
+  assert.deepEqual(read(path.join(lang, first, "UI_Manual.json")), manual);
+  assert.deepEqual(read(path.join(lang, "Original", "UI_Manual.json")), saved);
+  assert.equal(records.length, before);
+
+  // Each file forms a separate batch. The three loopback accounts share
+  // this job while the previous installation stays active until approval.
+  const phrases = [
+    "지도를 펼쳐 주세요.",
+    "길을 알려 주세요.",
+    "대답해 주세요.",
+    "창문을 닫으세요.",
+    "산책하러 갑시다.",
+    "이제 쉬세요.",
+  ];
+  phrases.forEach((text, i) =>
+    write(path.join(source, "KR_UI_Part" + i + ".json"), {
+      dataList: [{ id: 100 + i, text }],
+    }),
+  );
+  await navigate("设置");
+  await canvas.check();
+  await navigate("翻译工作台");
+  await page
+    .locator(".routing-workspace .incremental")
+    .getByText("扫描差异")
+    .click();
+  await page.locator(".incremental").getByText("发现 6 处待补译").waitFor();
+  await button("补译并生成汉化包").click();
+  await page
+    .getByRole("dialog")
+    .getByText(/并行分流/)
+    .waitFor();
+  assert.equal(records.length, before);
+  await confirm();
+  await button("启用补译包").waitFor({ timeout: 30000 });
+  assert.equal(activePack(), first);
+  const sent = records.slice(before);
+  assert.deepEqual(
+    new Set(sent.map((r) => r.model)),
+    new Set(accounts.map((a) => a.profile.model)),
+  );
+  assert.equal(
+    sent.reduce((n, r) => n + r.total, 0),
+    phrases.length,
+  );
+  const next = read(path.join(root, "translations/generated.json"));
+  assert.equal(next.scope.active, first);
+  assert.notEqual(next.id, generated.id);
+  const nextPath = path.join(root, "translations/bases", next.id);
+  assert.deepEqual(read(path.join(nextPath, "UI_Manual.json")), manual);
+  for (let i = 0; i < phrases.length; i++) {
+    const result = read(path.join(nextPath, "UI_Part" + i + ".json"));
+    assert.deepEqual(result.dataList[0], { id: 100 + i, text: "翻译" });
+  }
+  await navigate("设置");
+  await canvas.uncheck();
+  await navigate("翻译工作台");
+  await button("启用补译包").click();
+  await confirm();
+  await button("扫描差异").click();
+  await page.getByText("未发现待补译内容", { exact: true }).waitFor();
+  assert.notEqual(activePack(), first);
+  assert.equal(config().auto_update, false);
+  assert.equal(read(path.join(lang, "config.json")).fontSize, 24);
+  assert.deepEqual(read(path.join(lang, "Original", "UI_Manual.json")), saved);
+  console.log("incremental verified", {
+    manual: 1,
+    parallel: sent.length,
+    models: new Set(sent.map((r) => r.model)).size,
+    remaining: 0,
+  });
+}
+
 const child = spawn(exe, [], {
   cwd: dir,
   windowsHide: true,
   env: {
     ...process.env,
     APPDATA: profile,
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    NO_PROXY: "localhost,127.0.0.1",
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
       "--remote-debugging-address=127.0.0.1 --remote-debugging-port=" + port,
   },
@@ -226,12 +377,26 @@ try {
   await page.locator(".dashboard").waitFor();
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.locator("nav").getByText("翻译工作台").click();
+  await page.locator(".simple-desk").waitFor();
+  assert.equal(await page.locator(".network-field").count(), 0);
+  await capture("simple");
+  await page.locator("nav").getByText("设置", { exact: true }).click();
+  const canvas = page.getByRole("checkbox", { name: "翻译工作台画布" });
+  assert.equal(await canvas.isChecked(), false);
+  await canvas.check();
+  await page.locator("nav").getByText("翻译工作台").click();
+  await page.locator(".network-field").waitFor();
   assert.equal(await page.locator("nav button svg:visible").count(), 7);
   await button("切换为竖向导航").click();
   await page.locator(".shell.vertical").waitFor();
   await button("并发回放").click();
   await page.locator(".packet-preview").nth(2).waitFor();
   await capture("playback");
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(root, "config.json"), "utf8"))
+      .translation_canvas,
+    true,
+  );
   await button("退出回放").click();
   assert.equal(records.length, 0);
   assert.equal(
@@ -376,6 +541,8 @@ try {
     batches: completedRequests,
     cancelled: 1,
   });
+  await verifyIncremental(page, button);
+  assert.deepEqual(errors, []);
   await button("关闭窗口").click();
   await Promise.race([gone, delay(4800)]);
   assert.equal(child.exitCode, 0);

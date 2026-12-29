@@ -15,7 +15,7 @@ import {
   RotateCcw,
   FolderCheck,
 } from "lucide-vue-next";
-import { titles, type Action, type Status } from "./bridge";
+import { current, titles, type Action, type Status } from "./bridge";
 import DotMark from "./DotMark.vue";
 import PixelIcon from "./PixelIcon.vue";
 const props = defineProps<{
@@ -46,7 +46,12 @@ const checks = computed(
         props.s.valid ? "已识别" : "需要配置",
         () => emit("game"),
       ],
-      [Languages, "当前语言", props.s.active || "未启用", () => emit("go", 1)],
+      [
+        Languages,
+        "当前语言",
+        props.s.active ? current(props.s) : "未启用",
+        () => emit("go", 1),
+      ],
       [Cpu, "模型服务", props.s.config.model || "未配置", () => emit("models")],
     ] as const,
 );
@@ -63,7 +68,7 @@ const checks = computed(
         </div>
         <h1>Limbus Company</h1>
         <p v-if="s.valid" class="bar" :title="s.active">
-          <span class="trim">{{ s.active || "尚未选择汉化" }}</span
+          <span class="trim">{{ current(s) }}</span
           ><span class="slash">/</span>{{ source }}
         </p>
         <p v-else>选择游戏安装目录，开始配置汉化。</p>

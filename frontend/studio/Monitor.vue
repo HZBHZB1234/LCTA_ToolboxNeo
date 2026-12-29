@@ -21,6 +21,7 @@ const props = defineProps<{
   job?: NetworkJob;
   lineup: RouteProfile[];
   replay: boolean;
+  canPreview?: boolean;
   parallel: boolean;
   fallback: boolean;
   cancelling: boolean;
@@ -221,7 +222,7 @@ function sum(key: "requests" | "replies" | "tokens") {
       </div>
       <button
         class="text"
-        v-if="!replay && !job?.running"
+        v-if="canPreview && !replay && !job?.running"
         @click="$emit('preview')"
       >
         <Activity />播放离线并发演示

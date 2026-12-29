@@ -244,3 +244,25 @@
 .status button {
   pointer-events: auto;
 }
+
+/* The modal only covers the workspace. Title controls remain accessible. */
+dialog.scrim {
+  top: var(--title-height);
+  height: calc(100dvh - var(--title-height));
+  padding: 14px;
+  z-index: 60;
+}
+dialog.scrim > section {
+  max-height: calc(100dvh - var(--title-height) - 28px);
+}
+dialog.scrim > .modal h2 {
+  margin: 0;
+}
+@media (max-width: 767px) {
+  dialog.scrim {
+    padding: 8px;
+  }
+  dialog.scrim > section {
+    max-height: calc(100dvh - var(--title-height) - 16px);
+  }
+}

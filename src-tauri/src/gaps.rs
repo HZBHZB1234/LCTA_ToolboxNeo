@@ -4,10 +4,102 @@ use super::*;
 use neo_translation::align;
 use std::collections::HashMap;
 
-fn sources(c: &Config) -> Result<(PathBuf, PathBuf)> {
+fn scope(c: &Config) -> Value {
+    let active = packages::active(c);
+    let build = lang(c)
+        .ok()
+        .and_then(|dir| {
+            dir.parent()
+                .map(|p| p.join("StreamingAssets/aa/catalog.hash"))
+        })
+        .and_then(|p| fs::read_to_string(p).ok());
+    json!({"game":c.game,"active":active,"build":build})
+}
+fn scoped(root: &Path, c: &Config, file: &str) -> Option<Value> {
+    let v = read(&root.join("translations").join(file)).ok()?;
+    (v["scope"] == scope(c)).then_some(v)
+}
+pub fn current_report(root: &Path, c: &Config) -> Option<Value> {
+    scoped(root, c, "gaps.json")
+}
+pub fn resumable(root: &Path, c: &Config) -> bool {
+    scoped(root, c, "queue.json").is_some()
+}
+pub fn remember_draft(root: &Path, c: &Config) -> Result<()> {
+    let file = root.join("translations/draft-scope.json");
+    let prev = read(&file).unwrap_or_default();
+    save(&file, &json!({"scope":scope(c),"previous":prev["scope"]}))
+}
+pub fn swap_draft(root: &Path, c: &Config) -> Result<()> {
+    let file = root.join("translations/draft-scope.json");
+    let old = read(&file)?;
+    ensure!(
+        old["previous"] == scope(c),
+        "上一份草稿属于其他游戏或汉化包"
+    );
+    save(
+        &file,
+        &json!({"scope":old["previous"],"previous":old["scope"]}),
+    )
+}
+pub fn bind_export(root: &Path, c: &Config) -> Result<()> {
+    let manifest = root.join("translations/selection.json");
+    ensure!(manifest.is_file(), "没有可合并的译文");
+    save(
+        &root.join("translations/export-scope.json"),
+        &json!({"scope":scope(c),"selection":read(&manifest)?}),
+    )
+}
+pub fn can_apply(root: &Path, c: &Config) -> bool {
+    scoped(root, c, "export-scope.json").is_some_and(|v| {
+        read(&root.join("translations/selection.json")).is_ok_and(|a| a == v["selection"])
+    })
+}
+pub fn generated(root: &Path, c: &Config) -> Result<String> {
+    let meta = scoped(root, c, "generated.json").context("语言包或游戏版本已改变，请重新补译")?;
+    ensure!(
+        scoped(root, c, "export-scope.json").is_some_and(|v| v["selection"] == meta["selection"]),
+        "导出的译文已更新，请重新生成"
+    );
+    let id = name(meta["id"].as_str().context("缺少生成记录")?)?;
+    ensure!(
+        root.join("translations/bases").join(id).is_dir(),
+        "未找到生成的语言包"
+    );
+    Ok(id.to_owned())
+}
+pub fn generate(root: &Path, c: &Config, j: &Job) -> Result<Value> {
+    ensure!(can_apply(root, c), "当前导出与活跃汉化不匹配，请重新补译");
+    let before = scope(c);
+    let src = packages::original(root, c)?;
+    let bases = root.join("translations/bases");
+    fs::create_dir_all(&bases)?;
+    let temp = tempfile::tempdir_in(&bases)?;
+    j.set("合并到当前汉化副本", 94);
+    packages::copy_tree(&src, temp.path(), j)?;
+    let count = workbench::deploy_output(root, temp.path(), j)?;
+    j.check()?;
+    ensure!(before == scope(c), "当前汉化已改变，请重新补译");
+    let id = format!("Patch_{}", stamp());
+    fs::rename(temp.path(), bases.join(&id))?;
+    save(
+        &root.join("translations/generated.json"),
+        &json!({"scope":before,"id":id,"selection":read(&root.join("translations/selection.json"))?}),
+    )?;
+    Ok(json!({"message":format!("已合并 {count} 份译文并生成完整汉化包，可直接启用")}))
+}
+pub fn check_draft(root: &Path, c: &Config) -> Result<()> {
+    ensure!(
+        scoped(root, c, "draft-scope.json").is_some(),
+        "草稿与当前汉化不匹配，请重新打开原文"
+    );
+    Ok(())
+}
+fn sources(root: &Path, c: &Config) -> Result<(PathBuf, PathBuf)> {
     let l = lang(c)?;
     let active = packages::active(c);
-    let local = l.join(name(&active)?);
+    ensure!(!active.is_empty(), "请先启用汉化包");
+    let local = packages::original(root, c)?;
     ensure!(local.is_dir(), "先在汉化管理选择已安装的中文语言包");
     let originals = l
         .parent()
@@ -34,7 +126,7 @@ fn reference(relative: &Path, local: &Path) -> Result<HashMap<String, String>> {
     Ok(units.into_iter().map(|u| (u.label, u.kr)).collect())
 }
 pub fn scan(root: &Path, c: &Config, j: &Job) -> Result<Value> {
-    let (originals, local) = sources(c)?;
+    let (originals, local) = sources(root, c)?;
     let mut paths = packages::files(&originals)
         .filter(|f| {
             f.file_name().to_string_lossy().starts_with("KR_")
@@ -51,7 +143,14 @@ pub fn scan(root: &Path, c: &Config, j: &Job) -> Result<Value> {
             p.to_owned(),
         )
     });
-    let baseline = root.join("translations/baseline.json");
+    use sha2::{Digest, Sha256};
+    let start = scope(c);
+    let baseline = root.join("translations/baselines").join(format!(
+        "{:x}.json",
+        Sha256::digest(format!("{}\n{}", c.game, packages::active(c)).as_bytes())
+    ));
+    fs::create_dir_all(baseline.parent().unwrap())?;
+    ensure!(!paths.is_empty(), "未找到可用的游戏原文");
     let previous: HashMap<String, (String, String)> = if baseline.exists() {
         serde_json::from_slice(&fs::read(&baseline)?)?
     } else {
@@ -88,7 +187,11 @@ pub fn scan(root: &Path, c: &Config, j: &Job) -> Result<Value> {
             let hash = |s: &str| format!("{:x}", Sha256::digest(s.as_bytes()));
             let key = hash(&format!("{}\n{}\n{}", c.game, rel.display(), u.label));
             let source = hash(&u.kr);
-            let target = cn.get(&u.label).map(|s| hash(s)).unwrap_or_default();
+            let target = cn
+                .get(&u.label)
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| hash(s))
+                .unwrap_or_default();
             let old = previous.get(&key);
             let stale =
                 !target.is_empty() && old.is_some_and(|(a, b)| a != &source && b == &target);
@@ -109,30 +212,94 @@ pub fn scan(root: &Path, c: &Config, j: &Job) -> Result<Value> {
         }
         if !labels.is_empty() {
             total += labels.len();
-            files.push(json!({"name":src,"count":labels.len(),"labels":labels}))
+            files.push(json!({"name":src,"count":labels.len(),"labels":labels,"stamp":file_stamp(path,&local.join(&rel))?}))
         }
     }
+    ensure!(start == scope(c), "汉化包已切换，请重新扫描");
     write(&baseline, &serde_json::to_vec(&next)?)?;
-    let mut out = json!({"files":files,"count":total,"changed":changed,"skipped":skipped,"active":packages::active(c),"message":format!("发现 {total} 项待处理，其中原文更新 {changed} 项，跳过 {skipped} 份异常文件")});
+    let mut out = json!({"scope":start,"files":files,"count":total,"changed":changed,"skipped":skipped,"active":packages::active(c),"message":format!("发现 {total} 项待处理，其中原文更新 {changed} 项，跳过 {skipped} 份异常文件")});
     save(&root.join("translations/details.json"), &out)?;
     for file in out["files"].as_array_mut().unwrap() {
+        file.as_object_mut().unwrap().remove("stamp");
         file.as_object_mut().unwrap().remove("labels");
     }
     save(&root.join("translations/gaps.json"), &out)?;
     Ok(out)
 }
+// Start with the new game's shape. Preserve pack-only fields and rows (for
+// instance extra speech IDs), without changing any JSON pointer used by the
+// translator. Only pair records with unique IDs, never zip by row number.
+fn keep_extras(fresh: &mut Value, local: &Value) {
+    match (fresh, local) {
+        (Value::Object(to), Value::Object(from)) => {
+            for (key, value) in from {
+                if let Some(child) = to.get_mut(key) {
+                    keep_extras(child, value);
+                } else {
+                    to.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        (Value::Array(to), Value::Array(from)) => {
+            let Some(key) = ["id", "level"].into_iter().find(|k| {
+                from.iter()
+                    .chain(to.iter())
+                    .all(|v| v[*k].is_string() || v[*k].is_number())
+            }) else {
+                return;
+            };
+            let mut index: HashMap<String, Option<usize>> = HashMap::new();
+            for (i, row) in to.iter().enumerate() {
+                index
+                    .entry(row[key].to_string())
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(i));
+            }
+            let mut counts = HashMap::new();
+            for row in from {
+                *counts.entry(row[key].to_string()).or_insert(0usize) += 1;
+            }
+            for row in from {
+                let id = row[key].to_string();
+                match index.get(&id) {
+                    Some(Some(i)) if counts[&id] == 1 => keep_extras(&mut to[*i], row),
+                    None => to.push(row.clone()),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
 fn prepare_with(
+    root: &Path,
     c: &Config,
     id: &str,
     dict: &workbench::Dictionary,
     legacy: bool,
     labels: &[String],
 ) -> Result<workbench::Project> {
-    let (originals, local) = sources(c)?;
+    let (originals, local) = sources(root, c)?;
     ensure!(id.split(['\\', '/']).all(|s| name(s).is_ok()), "路径无效");
     let path = originals.join(id);
     plain(&path)?;
-    let known = reference(&identify(Path::new(id))?, &local)?;
+    let relative = identify(Path::new(id))?;
+    let existing = local.join(&relative);
+    let original_doc = if existing.is_file() {
+        plain(&existing)?;
+        Some(read(&existing)?)
+    } else {
+        None
+    };
+    let known = original_doc
+        .as_ref()
+        .map(|doc| {
+            align(&relative.to_string_lossy(), doc, "kr", &[])
+                .into_iter()
+                .map(|u| (u.label, u.kr))
+                .collect::<HashMap<_, _>>()
+        })
+        .unwrap_or_default();
     let mut p = workbench::parse_with(&path, c, dict, legacy)?;
     let labels = labels.iter().collect::<std::collections::HashSet<_>>();
     p.rows.retain(|u| {
@@ -145,16 +312,32 @@ fn prepare_with(
         false
     });
     ensure!(!p.rows.is_empty(), "该文件已经补齐，请重新扫描");
+    if let Some(old) = original_doc {
+        keep_extras(&mut p.doc, &old);
+    }
     Ok(p)
+}
+fn file_stamp(src: &Path, local: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(Sha256::digest(fs::read(src)?));
+    if local.exists() {
+        plain(local)?;
+        hash.update(Sha256::digest(fs::read(local)?));
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 #[derive(Serialize, Deserialize)]
 struct Item {
+    #[serde(default)]
+    stamp: String,
     name: String,
     #[serde(default)]
     labels: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Plan {
+    scope: Value,
     base: PathBuf,
     active: String,
     game: String,
@@ -167,7 +350,7 @@ fn plan(root: &Path, c: &Config, a: &Value) -> Result<Plan> {
     if a["id"] == "resume" {
         let queue: Plan = serde_json::from_slice(&fs::read(root.join("translations/queue.json"))?)?;
         ensure!(
-            queue.game == game && queue.active == active,
+            queue.game == game && queue.active == active && queue.scope == scope(c),
             "游戏或汉化已改变，请重新选择翻译范围"
         );
         return Ok(queue);
@@ -206,12 +389,14 @@ fn plan(root: &Path, c: &Config, a: &Value) -> Result<Plan> {
                 "输出路径重复，请只选择一个原文语种目录"
             );
             items.push(Item {
+                stamp: String::new(),
                 name: rel.display().to_string(),
                 labels: vec![],
             })
         }
         items.sort_by(|a, b| a.name.cmp(&b.name));
         return Ok(Plan {
+            scope: scope(c),
             base,
             game,
             active,
@@ -220,7 +405,10 @@ fn plan(root: &Path, c: &Config, a: &Value) -> Result<Plan> {
         });
     }
     let report = read(&root.join("translations/details.json"))?;
-    ensure!(report["active"] == active, "当前汉化已改变，请重新扫描");
+    ensure!(
+        report["scope"] == scope(c) && report["active"] == active,
+        "当前汉化已改变，请重新扫描"
+    );
     let ids = a["files"]
         .as_array()
         .context("请选择待翻译文件")?
@@ -231,7 +419,8 @@ fn plan(root: &Path, c: &Config, a: &Value) -> Result<Plan> {
     items.retain(|e| ids.contains(e.name.as_str()));
     ensure!(items.len() == ids.len(), "请重新扫描");
     Ok(Plan {
-        base: sources(c)?.0,
+        scope: scope(c),
+        base: sources(root, c)?.0,
         game,
         active,
         items,
@@ -240,6 +429,23 @@ fn plan(root: &Path, c: &Config, a: &Value) -> Result<Plan> {
 }
 pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
     let queue = plan(root, c, a)?;
+    if queue.gap {
+        let (source, local) = sources(root, c)?;
+        for item in &queue.items {
+            j.check()?;
+            ensure!(
+                item.name.split(['\\', '/']).all(|s| name(s).is_ok()),
+                "文件路径无效"
+            );
+            let src = source.join(&item.name);
+            plain(&src)?;
+            let original = local.join(identify(Path::new(&item.name))?);
+            ensure!(
+                file_stamp(&src, &original)? == item.stamp,
+                "原文或汉化已更新，请重新扫描"
+            );
+        }
+    }
     ensure!(!queue.items.is_empty(), "未选择可用的原文文件");
     j.set("提取多语术语", 0);
     let dict = workbench::Dictionary::new(c);
@@ -249,6 +455,7 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
         let item = &queue.items[i];
         if queue.gap {
             return Ok(Some(prepare_with(
+                root,
                 c,
                 &item.name,
                 &dict,
@@ -278,6 +485,7 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
     if a["online"] != true {
         let p = prepare(0)?.context("没有可翻译条目")?;
         workbench::remember(root, &p)?;
+        remember_draft(root, c)?;
         return Ok(workbench::present(&p));
     }
     let checkpoint = root.join("translations/queue.json");
@@ -342,16 +550,29 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
     )?;
     j.check()?;
     let finished = outputs.len();
+    ensure!(scope(c) == queue.scope, "游戏或活跃包已改变，未合并译文");
     workbench::publish(root, &outputs)?;
+    if finished > 0 {
+        bind_export(root, c)?;
+    }
+    let auto = queue.gap && issues == 0 && finished == queue.items.len();
+    if auto {
+        generate(root, c, j)?;
+    }
     if issues == 0 {
         fs::remove_file(checkpoint)?
     }
     let (_, p) = project.context("没有识别到可翻译的字段")?;
     workbench::remember(root, &p)?;
+    remember_draft(root, c)?;
     let mut v = workbench::present(&p);
     v["message"] = json!(format!(
         "已导出 {finished} 份，{issues} 份待复核。修订后可继续任务"
     ));
+    if auto {
+        v["message"] = json!("补译完成，已生成完整汉化包，可直接启用");
+    }
+    v["batchResult"] = json!({"finished":finished,"issues":issues,"generated":auto});
     Ok(v)
 }
 #[test]
@@ -390,10 +611,69 @@ fn offline_gap_keeps_existing() -> Result<()> {
         &root.join("LimbusCompany_Data/Assets/Resources_moved/Localize/kr/KR_Skills.json"),
         &json!({"dataList":[{"id":1,"name":"변경","desc":"[SuperCoin]"}]}),
     )?;
+    assert!(batch(
+        root,
+        &c,
+        &json!({"files":["KR_Skills.json"]}),
+        &Job::default()
+    )
+    .is_err());
     for _ in 0..2 {
         let new = scan(root, &c, &Job::default())?;
         assert_eq!(new["changed"], 1);
         assert_eq!(new["count"], 2);
     }
+    Ok(())
+}
+
+#[test]
+fn generated_is_separate_and_bound_to_its_base() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    let root = t.path();
+    let c = Config {
+        game: root.display().to_string(),
+        ..Default::default()
+    };
+    let j = Job::default();
+    fs::write(root.join("LimbusCompany.exe"), [])?;
+    let lang = root.join("LimbusCompany_Data/lang");
+    let base = lang.join("Current");
+    save(
+        &lang.join("config.json"),
+        &json!({"lang":"Current","fontSize":30}),
+    )?;
+    save(
+        &base.join("Other.json"),
+        &json!({"dataList":[{"id":5,"name":"保留"}]}),
+    )?;
+    save(
+        &base.join("Skills.json"),
+        &json!({"dataList":[{"id":1,"name":"旧译"}]}),
+    )?;
+    save(
+        &root.join("translations/output/Skills.json"),
+        &json!({"dataList":[{"id":1,"name":"新译"}]}),
+    )?;
+    workbench::publish(root, &["Skills.json".to_owned()])?;
+    bind_export(root, &c)?;
+    generate(root, &c, &j)?;
+    let dir = root.join("translations/bases").join(generated(root, &c)?);
+    assert_eq!(
+        read(&dir.join("Skills.json"))?["dataList"][0]["name"],
+        "新译"
+    );
+    assert_eq!(
+        read(&dir.join("Other.json"))?["dataList"][0]["name"],
+        "保留"
+    );
+    assert_eq!(
+        read(&base.join("Skills.json"))?["dataList"][0]["name"],
+        "旧译"
+    );
+    assert_eq!(packages::active(&c), "Current");
+    save(&lang.join("config.json"), &json!({"lang":"Changed"}))?;
+    assert!(!can_apply(root, &c));
+    assert!(generated(root, &c).is_err());
+    assert!(generate(root, &c, &j).is_err());
     Ok(())
 }

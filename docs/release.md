@@ -38,10 +38,16 @@ $env:NEO_SIGNED = $stage
 cargo test -p lcta-neo --release --locked release_signature -- --ignored
 ```
 
-将 EXE 放至签名清单中指定的不可变 HTTPS 地址，校验线上文件摘要后，再更新清单。可以使用静态文件托管。清单的 payload 是 Base64 编码的完整 JSON 字节，signature 是对这些字节的 Ed25519 签名。签名覆盖产品、目标平台、版本、地址、字节数及 SHA-256。默认更新地址为 https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest/download/latest.json 。旧版已保存的自定义地址继续沿用。无公网服务时，用户可以在同一文件夹保存 latest.json 和 LCTA_ToolboxNeo.exe 并导入清单。
+将 EXE 放至签名清单中指定的不可变 HTTPS 地址，校验线上文件摘要后，再更新清单。清单的 payload 是 Base64 编码的完整 JSON 字节，signature 是对这些字节的 Ed25519 签名。签名覆盖产品、目标平台、版本、地址、字节数及 SHA-256。每次发布均需把签名后的 latest.json 和对应的 LCTA_ToolboxNeo.exe 上传至同一个正式 GitHub Release。清单中填写带版本标签的 EXE 下载地址。
 
 ## 客户端
 
-在设置的“软件更新”填入清单 HTTPS 地址并保存，可打开启动时检查。检查过程自动下载通过认证的新版本，安装需要确认。只接受高于当前版本的目标，拒绝同版本和降级。请使用原始 EXE 文件名，且所在目录需要可写。运行中的游戏启动器持有互斥锁，请退出游戏后再更新。
+主窗口启动后在后台读取[本项目最新正式版清单](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest/download/latest.json)。客户端忽略旧版的自定义地址和检查开关。只有高于当前版本且未被屏蔽的版本才会下载。校验签名、平台、文件长度和摘要后显示更新弹窗。
+
+- 选择「安装」会备份旧版，安装指定版本并重启。请先保存译稿。
+- 选择「忽略」会关闭本次提示，下次启动仍会提示。
+- 选择「不再提示该版本」会在本机记录该版本，后续新版仍会提示。
+
+检查失败不影响使用。离线时仍可安装已下载且通过校验的版本。请使用原始 EXE 文件名，且所在目录需要可写。运行中的游戏启动器持有互斥锁，请退出游戏后再更新。
 
 更新暂存和旧版本在应用数据 updates 目录。临时安装进程再次检查清单、EXE 和原程序身份，等待主进程退出，使用同目录临时文件替换目标。新版必须在隔离数据目录中启动 WebView 并收到 Vue 就绪回调。启动检查失败将尝试还原 previous.exe。异常断电后若未能自动恢复，可在关闭应用后用 previous.exe 替换旧位置的 EXE。程序更新不删除用户数据。

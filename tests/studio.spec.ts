@@ -4,6 +4,7 @@ import catalog from "../crates/engine/src/providers/catalog.json" with { type: "
 type Options = {
   count?: number;
   loggedIn?: boolean;
+  simple?: boolean;
   dark?: boolean;
   long?: boolean;
   many?: boolean;
@@ -54,7 +55,8 @@ async function start(page: Page, options: Options = {}) {
           model: options.loggedIn ? accounts[0].model : "",
           mode: "standard",
           concurrency: 6,
-          presets: [],
+          command_palette: !options.simple,
+          translation_canvas: !options.simple,
           configured: true,
           progress_window: true,
           crash_logs: true,
@@ -101,6 +103,7 @@ async function start(page: Page, options: Options = {}) {
           changed: 14,
         },
         project: false,
+        stylePending: false,
       };
       const demo = () => {
         const rows = Array.from({ length: options.count ?? 152 }, (_, i) => ({
@@ -215,7 +218,10 @@ async function start(page: Page, options: Options = {}) {
         value: {
           invoke: async (cmd: string, params: any) => {
             if (cmd === "task") {
-              if (params.cancel) resolveJob?.({ ...project, traffic });
+              if (params.cancel) {
+                recorder.push(["cancel"]);
+                resolveJob?.({ ...project, traffic });
+              }
               if (options.burst) return burst();
               return {
                 traffic,
@@ -238,7 +244,20 @@ async function start(page: Page, options: Options = {}) {
             recorder.push([a, structuredClone(b)]);
             if (a === "snapshot") return structuredClone(state);
             if (a === "save") {
-              state.config = structuredClone(b.config);
+              Object.assign(state.config, structuredClone(b.config));
+              if ("highlight" in b.config) state.stylePending = true;
+              return structuredClone({
+                config: state.config,
+                stylePending: state.stylePending,
+              });
+            }
+            if (a === "enhance") {
+              if ((window as any).holdEnhance)
+                await new Promise(
+                  (resolve) => ((window as any).releaseEnhance = resolve),
+                );
+              state.active = "Neo_enhanced";
+              state.project = state.stylePending = false;
               return {};
             }
             if (a === "provider") {
@@ -615,7 +634,9 @@ test("custom cards move with their links, persist and reset", async ({
   await dialog.getByText("完成", { exact: true }).click();
   await expect(page.locator('[data-node="jp"]')).toBeVisible();
   await expect(card).toContainText("韩文");
-  expect((await card.boundingBox())!.x).toBeCloseTo(before!.x, 0);
+  await expect
+    .poll(async () => (await card.boundingBox())!.x)
+    .toBeCloseTo(before!.x, 0);
   await button(page, "锁定布局").click();
   await card.press("Alt+ArrowRight");
   expect((await card.boundingBox())!.x).toBeCloseTo(before!.x, 0);
@@ -979,4 +1000,166 @@ test("cancel a drag then undo and redo snapped positions across reload", async (
   await goto(page, "翻译工作台");
   await expect.poll(() => card.boundingBox()).toEqual(end);
   await expect(page.locator(".network-field")).toHaveClass(/snapping/);
+});
+
+async function simpleProject(page: Page) {
+  await start(page, { simple: true, loggedIn: true, pending: true });
+  await expect(page.locator(".simple-desk")).toBeVisible();
+  await button(page, "高级设置 · 自定义翻译源").click();
+  await button(page, "试用技能示例").click();
+  await expect(text(page)).toBeVisible();
+}
+async function setCanvas(page: Page, canvas: boolean) {
+  await goto(page, "设置");
+  await page
+    .getByRole("checkbox", { name: "翻译工作台画布" })
+    .setChecked(canvas);
+  await goto(page, "翻译工作台");
+  await expect(
+    page.locator(canvas ? ".network-field" : ".simple-desk"),
+  ).toBeVisible();
+}
+test("简约与画布来回切换保留校对位置、所有未保存译稿和草稿保护", async ({
+  page,
+}) => {
+  await simpleProject(page);
+  await text(page).fill("第一条未保存");
+  await page.keyboard.press("Alt+ArrowDown");
+  await text(page).fill("第二条未保存");
+  await button(page, "返回翻译工作台").click();
+  await setCanvas(page, true);
+  await editor(page);
+  await expect(text(page)).toHaveValue("第二条未保存");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(text(page)).toHaveValue("第一条未保存");
+  await button(page, "返回翻译网络").click();
+  await setCanvas(page, false);
+  await button(page, "打开原文").click();
+  await expect(page.getByRole("dialog")).toContainText("2 条译稿尚未保存");
+  await button(page, "取消").click();
+  await editor(page);
+  await expect(text(page)).toHaveValue("第一条未保存");
+  await page.keyboard.press("Control+Shift+s");
+  await expect(page.locator("footer")).not.toContainText("未保存");
+  const calls = await page.evaluate(() =>
+    (window as any).log.filter(([action]: string[]) => action === "review"),
+  );
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1].edits.map((r: { text: string }) => r.text)).toEqual([
+    "第一条未保存",
+    "第二条未保存",
+  ]);
+});
+test("运行中切换画布可查看并发并返回简约版取消，不重复发送", async ({
+  page,
+}) => {
+  await simpleProject(page);
+  await button(page, "返回翻译工作台").click();
+  await button(page, "模型翻译").click();
+  await button(page, "继续").click();
+  await expect(page.locator(".run-strip")).toContainText("2 并发");
+  await expect(page.locator(".run-strip")).toContainText("22.2 条/秒");
+  await expect(
+    page.getByRole("progressbar", { name: "任务进度" }),
+  ).toHaveAttribute("value", "50");
+  await setCanvas(page, true);
+  await expect(page.locator(".feed-title .changing")).toContainText("429");
+  await setCanvas(page, false);
+  await expect(page.locator(".run-strip")).toContainText("4 次响应");
+  await button(page, "并发监视器").click();
+  await expect(page.getByRole("dialog")).toContainText("DeepSeek");
+  await expect(button(page, "播放离线并发演示")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await button(page, "取消").click();
+  await expect(page.locator(".run-strip")).toHaveCount(0);
+  const jobs = await page.evaluate(() =>
+    (window as any).log
+      .map((row: any[]) => row[0])
+      .filter((a: string) => ["cancel", "translate"].includes(a)),
+  );
+  expect(jobs).toEqual(["translate", "cancel"]);
+});
+test("简约版小窗口与长文件名不挤出主要操作", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await start(page, {
+    simple: true,
+    loggedIn: true,
+    long: true,
+    pending: true,
+  });
+  await button(page, "打开原文").click();
+  await button(page, "返回翻译工作台").click();
+  for (const [width, height] of [
+    [1160, 770],
+    [880, 610],
+    [768, 650],
+    [390, 844],
+    [320, 644],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => document.fonts.ready);
+    const clipped = await page
+      .locator(
+        "main,.simple-desk,.simple-head,.simple-section,.file-detail,.incremental,.gap-overview,.simple-files,.simple-translation,.engine-row",
+      )
+      .evaluateAll((nodes) =>
+        nodes
+          .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+          .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
+      );
+    expect.soft(clipped, "width " + width).toEqual([]);
+    if (width >= 880)
+      await expect(button(page, "模型翻译")).toBeInViewport({ ratio: 0.99 });
+  }
+});
+test("没有模型时简约版切换在线翻译只打开配置，不会发出请求", async ({
+  page,
+}) => {
+  await start(page, { simple: true });
+  const choice = page.getByLabel("当前翻译模式");
+  await expect(choice).toHaveValue("offline");
+  await choice.selectOption("quality");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(choice).toHaveValue("offline");
+  expect(
+    await page.evaluate(() => (window as any).log.map((r: any[]) => r[0])),
+  ).toEqual(["snapshot", "ready"]);
+});
+
+test("未保存校对阻止更换目录并暂缓增强，保存后只应用一次", async ({ page }) => {
+  await simpleProject(page);
+  await text(page).fill("保留我的输入");
+  await goto(page, "设置");
+  const dir = page.locator("#game");
+  const game = await dir.inputValue();
+  await dir.fill("another-game");
+  await dir.press("Enter");
+  await expect(
+    page.getByText("请先保存未完成的译稿，再更换游戏目录", { exact: false }),
+  ).toBeVisible();
+  await expect(dir).toHaveValue(game);
+  await goto(page, "文本增强");
+  await page.getByLabel("强调数值").check();
+  await expect(
+    page.getByRole("status", { name: "增强应用状态" }),
+  ).toContainText("有未保存的译稿");
+  await page.evaluate(() => ((window as any).holdEnhance = true));
+  await goto(page, "翻译工作台");
+  await expect(text(page)).toHaveValue("保留我的输入");
+  await button(page, "保存并检查").click();
+  await page.waitForFunction(
+    () => typeof (window as any).releaseEnhance === "function",
+  );
+  await expect(text(page)).toHaveAttribute("readonly", "");
+  await page.evaluate(() => (window as any).releaseEnhance({}));
+  await expect(page.locator("footer")).toContainText("Neo_enhanced");
+  await expect(page.locator(".simple-desk")).toBeVisible();
+  const actions = await page.evaluate(() =>
+    (window as any).log.filter(([a]: string[]) =>
+      ["enhance", "review"].includes(a),
+    ),
+  );
+  expect(actions.map((r: any[]) => r[0])).toEqual(["review", "enhance"]);
+  expect(actions[0][1].edits[0].text).toBe("保留我的输入");
 });

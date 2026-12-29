@@ -17,7 +17,6 @@ import {
   HardDrive,
   ArrowDownLeft,
   Info,
-  CaseSensitive,
   Settings2,
   Package,
   Languages,
@@ -28,7 +27,6 @@ import {
   ArrowUpRight,
   ArrowRight,
   Settings,
-  Plus,
   History,
   FolderOpen,
   Check,
@@ -37,18 +35,18 @@ import {
   Moon,
   RefreshCcw,
   RotateCcw,
-  Trash2,
   X,
   LoaderCircle,
   Activity,
   Download,
   Box,
   BookOpen,
-  Copy,
   ShieldCheck,
 } from "lucide-vue-next";
 import {
   request,
+  current,
+  defaultStyle,
   dropped,
   type Stats,
   type Traffic,
@@ -62,14 +60,20 @@ import {
 import Dashboard from "./Dashboard.vue";
 import Tasks from "./Tasks.vue";
 import Brand from "./Brand.vue";
-import WindowControls from "./WindowControls.vue";
-import { dragTitle, maximize, useNavLayout } from "./window";
+import TitleBar from "./TitleBar.vue";
+import Modal from "./Modal.vue";
+import Packages from "./Packages.vue";
+import Enhance from "./Enhance.vue";
+import LaunchSettings from "./LaunchSettings.vue";
+import { usePreferences } from "./preferences";
+import { appWindow, useNavLayout } from "./window";
+import { modalOpen } from "./layers";
+import loadingLicense from "../src-tauri/resources/llc/LICENSE?raw";
 import "./window.css";
 import { PanelLeft, PanelTop } from "lucide-vue-next";
 import Overlay from "./Overlay.vue";
 import { createSession, type Patch } from "./studio/session";
 import { useDesktop, useIndicator, depart, reduced } from "./motion";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import Workbench from "./Workbench.vue";
 import Providers from "./Providers.vue";
 import logosLicense from "./assets/providers/LobeHub-LICENSE.txt?raw";
@@ -79,7 +83,6 @@ const settingsAreas = [
   ["services", "模型服务", Cpu],
   ["translation", "翻译偏好", Languages],
   ["storage", "存储管理", HardDrive],
-  ["updates", "软件更新", Download],
   ["about", "关于", Info],
 ] as const;
 const nav = [
@@ -107,18 +110,7 @@ const busy = ref<Action>(),
   error = ref(false),
   dark = ref(false),
   pending = ref<() => void>();
-const stats = ref<Stats>(),
-  font = ref(""),
-  bubble = computed({
-    get: () => form.value?.presets?.find((n) => [3, 4, 8].includes(n)) ?? -1,
-    set: (n: number) => {
-      if (form.value)
-        form.value.presets = [
-          ...form.value.presets.filter((k) => ![3, 4, 8].includes(k)),
-          ...(n === -1 ? [] : [n]),
-        ];
-    },
-  });
+const stats = ref<Stats>();
 const sources = [
   ["au", "LCTAAU", "推荐 · 完整预翻译包"],
   ["llc", "零协会", "官方发布的中文文本"],
@@ -129,63 +121,6 @@ const sources = [
 const sourceName = computed(
   () => sources.find((v) => v[0] === s.value?.config.source)?.[1] ?? "LCTAAU",
 );
-function selectSource(source: string) {
-  if (
-    !form.value ||
-    !s.value ||
-    busy.value ||
-    refreshing.value ||
-    source === s.value.config.source
-  )
-    return;
-  form.value.source = source;
-  if (source === "local") form.value.auto_update = false;
-  act("save", {
-    config: {
-      ...s.value.config,
-      source,
-      auto_update: source === "local" ? false : s.value.config.auto_update,
-    },
-  });
-}
-const presets = [
-  [0, "调爪文本替换"],
-  [5, "随机加载文本"],
-  [7, "事件美化"],
-] as const;
-const toggles = [
-  [
-    "progress_window",
-    "独立启动窗口",
-    "显示准备进度和游戏运行时间。启动游戏后可以隐藏窗口。",
-  ],
-  [
-    "crash_logs",
-    "异常退出时打包日志",
-    "仅保存到本机 logs 目录，请检查内容后再分享。",
-  ],
-  [
-    "bundles",
-    "启动前预下载全部游戏资源",
-    "使用官方清单更新 Unity 缓存，首次运行可能需要数十 GB。",
-  ],
-  [
-    "notice",
-    "启动前同步已缓存的公告",
-    "从 notice.lcta.top 获取译文，保留原公告备份。",
-  ],
-  [
-    "auto_update",
-    "启动前更新汉化",
-    "按汉化管理中的来源更新。本地来源不会联网。",
-  ],
-  ["preload", "启动前预下载原文", "缓存游戏版本对应的 KR、EN 和 JP 文件。"],
-  [
-    "sync_presets",
-    "启动前同步文本增强",
-    "更新选中的调爪资源，有变化时应用到汉化副本。",
-  ],
-] as const;
 const tools = [
   [
     "crash_export",
@@ -255,8 +190,7 @@ const found = computed(() =>
 const confirm: Partial<Record<Action, string>> = {
   bundles:
     "将按当前官方清单补齐所有缺失 Bundle，写入游戏的 Unity 缓存。可能消耗大量流量和磁盘空间。请先退出游戏。",
-  apply_update:
-    "将退出程序，安装已验证的更新并重启。旧版会保存在应用数据的 updates 目录中。请先保存正在编辑的译稿。",
+  prepare_now: "按当前游戏版本补齐资源和三语原文，可能消耗大量流量和磁盘空间。",
   repack: "请只选择来自可信游戏资源、包含 neo-assets.json 的提取文件夹。",
   clear_cache:
     "将移除下载缓存、未完成的断点、三语预下载和已提取的 Unity 文件（包括编辑过的副本）。汉化库、译稿和备份都会保留。",
@@ -269,20 +203,19 @@ const confirm: Partial<Record<Action, string>> = {
   notice_restore: "将还原由 Neo 写入的本地公告。",
   demo: "打开示例将替换当前工作台的草稿。已导出文件和已保存的翻译记忆不受影响。",
   install:
-    "将生成新的 Neo 语言目录并切换游戏语言。原配置会先备份。合并译文时只使用最近一次导出的文件或批次。",
-  change: "切换当前游戏语言并备份原配置。",
+    "将启用已生成的补译包并暂停自动更新汉化。原语言包会保留，可以随时切回。",
+  change: "将备份原配置并切换语言包，同时暂停自动更新汉化。",
   remove: "备份后卸载所选 Neo 语言包。",
   restore: "将游戏语言设置恢复至上一次操作前。",
   translate:
     "会向设置中的模型服务发送选中文本、相关上下文及命中术语，可能产生费用。",
   launch: "将按启动器配置准备资源并运行游戏。",
-  fetch:
-    "将从当前来源下载到本地库，保留当前游戏语言。缺少字体时会下载默认中文字体。",
+  fetch: "下载后自动校验、安装并启用。原语言包和配置备份会保留。",
+  import: "导入本地语言包并启用，暂停自动更新汉化。",
+  mobile: "选择手机端 ZIP，转换后启用并暂停自动更新汉化。",
   setup:
     "将下载并启用 LCTAAU 完整预翻译包，沿用已选字体。不会修改 Steam 启动项，可以在首页撤销。",
   undo_setup: "将恢复之前的游戏语言和汉化来源，保留下载的包。",
-  enhance:
-    "保存增强偏好并应用到新的汉化副本，原语言包保留。已选调爪资源将从蓝奏云同步。",
   migrate:
     "选择目标目录后会复制并校验游戏 Unity 缓存。验证通过后通过目录联接切换位置并释放原盘空间，请先退出游戏。",
   return_cache:
@@ -302,11 +235,20 @@ const bootError = ref(""),
 const statusVisible = ref(false),
   cancelling = ref(false);
 const mode = matchMedia("(prefers-color-scheme: dark)");
-const networkVisible = computed(
+const overviewVisible = computed(
   () => page.value === 2 && studio.state.view === "network",
 );
+const inlineProgress = computed(() => {
+  const job = studio.activity.value;
+  return (
+    overviewVisible.value &&
+    job?.running &&
+    (form.value?.translation_canvas ||
+      ["translate", "batch", "rules"].includes(job.action))
+  );
+});
 const studioOpen = computed(
-  () => page.value === 2 && !!project.value && !networkVisible.value,
+  () => page.value === 2 && !!project.value && !overviewVisible.value,
 );
 const routed = new Set<Action>([
   "translate",
@@ -363,40 +305,26 @@ function endActivity(action: Action, traffic?: Traffic, failure?: string) {
   };
 }
 function chooseMode(mode: string) {
-  if (busy.value || refreshing.value || !s.value || !form.value) return;
+  if (locked.value || !s.value || !form.value) return;
   studio.state.offline = mode === "offline";
-  if (mode === "offline" || mode === s.value.config.mode) return;
-  form.value.mode = mode;
-  act("save", { config: { ...s.value.config, mode } });
+  if (mode !== "offline" && form.value.mode !== mode) {
+    form.value.mode = mode;
+    void flush();
+  }
 }
-const saved = computed(() => s.value?.config);
-const dirtyConfig = computed(() => {
-  if (!saved.value || !form.value) return false;
-  return (
-    [
-      "game",
-      "theme",
-      "mode",
-      "lang",
-      "short",
-      "auto_check",
-      "update_feed",
-      "optimize_cdn",
-      "spacing",
-      "highlight",
-      "presets",
-      ...toggles.map(([key]) => key),
-    ] as const
-  ).some((k) => {
-    if (k === "presets") {
-      const canonical = (ids: number[]) =>
-        [...new Set(ids)].sort((a, b) => a - b).join(",");
-      return canonical(form.value!.presets) !== canonical(saved.value!.presets);
-    }
-    return form.value![k] !== saved.value![k];
-  });
-});
+const changesInstallation = new Set<Action>([
+  "change",
+  "restore",
+  "install",
+  "setup",
+  "undo_setup",
+  "fetch",
+  "mobile",
+  "import",
+  "remove",
+]);
 const changingDraft = new Set<Action>([
+  ...changesInstallation,
   "batch",
   "previous",
   "project",
@@ -411,13 +339,13 @@ const cancellable = new Set<Action>([
   "bundles",
   "bundle_scan",
   "repack",
-  "check_update",
+  "prepare_now",
   "fetch",
   "setup",
   "migrate",
   "return_cache",
   "enhance",
-  "sync_presets",
+  "generate",
   "mobile",
   "translate",
   "notice_sync",
@@ -513,16 +441,66 @@ async function refresh(fonts = false) {
     fonts: fonts || !s.value,
   });
   result.fonts ??= s.value?.fonts ?? [];
+  result.config = {
+    ...result.config,
+    style: { ...defaultStyle(), ...result.config.style },
+  };
   s.value = result;
   if (!form.value) {
-    form.value = { ...result.config };
+    form.value = { ...result.config, style: { ...result.config.style } };
     syncTheme();
   }
 }
+const { flush, settle, applying, switchingGame, failure, writing, dirty } =
+  usePreferences(
+    form,
+    s,
+    busy,
+    refresh,
+    studio.reset,
+    () => !!drafts.size,
+    toast,
+  );
+const locked = computed(
+  () =>
+    !!busy.value || refreshing.value || applying.value || switchingGame.value,
+);
+const updateVersion = ref("");
+const updateError = ref("");
+const showUpdate = computed(
+  () =>
+    !!updateVersion.value &&
+    !drafts.size &&
+    !managing.value &&
+    !applying.value &&
+    !dialog.value &&
+    !closing.value &&
+    (!busy.value ||
+      busy.value === "apply_update" ||
+      busy.value === "skip_update"),
+);
+async function chooseUpdate(action: "skip_update" | "apply_update") {
+  if (busy.value || !updateVersion.value) return;
+  updateError.value = "";
+  busy.value = action;
+  try {
+    if (action === "apply_update" && !(await settle())) {
+      updateError.value = "请先检查并保存设置，再安装更新。";
+      return;
+    }
+    await request(action, { id: updateVersion.value });
+    updateVersion.value = "";
+  } catch (e) {
+    updateError.value = String(e);
+  } finally {
+    busy.value = undefined;
+  }
+}
 async function reload() {
-  if (busy.value || refreshing.value) return;
+  if (locked.value) return;
   refreshing.value = true;
   try {
+    if (!(await flush())) return;
     await refresh(true);
     toast("已刷新本地状态");
   } catch (e) {
@@ -551,9 +529,10 @@ function nextStep() {
   run?.();
 }
 async function review(index?: number) {
-  if (busy.value || !project.value || refreshing.value) return false;
+  if (locked.value || !project.value) return false;
   busy.value = "review";
   try {
+    if (!(await flush())) return false;
     const result = await request<Patch>("review", studio.edits(index));
     studio.apply(result);
     if (s.value) s.value = { ...s.value, memory: result.memory };
@@ -606,7 +585,7 @@ function trackProgress(action: Action) {
       if (id === job)
         poll = window.setTimeout(
           read,
-          document.hidden ? 1200 : networkVisible.value ? 170 : 350,
+          document.hidden ? 1200 : inlineProgress.value ? 170 : 350,
         );
     }
   }
@@ -634,14 +613,14 @@ async function act(
   yes = false,
   discard = false,
 ) {
-  if (busy.value || refreshing.value) return toast("请等待当前操作结束", true);
+  if (locked.value) return toast("请等待当前操作结束", true);
   const id = String(args.id || "");
   if (
     !yes &&
     !discard &&
     drafts.size &&
     changingDraft.has(action) &&
-    (action !== "drop" || args.original)
+    (action !== "drop" || args.original || args.changesInstallation)
   ) {
     confirmDraft(() => act(action, args, false, true));
     return;
@@ -678,38 +657,34 @@ async function act(
     pending.value = () => act(action, args, true);
     dialogTitle.value = titles[action];
     dialog.value =
-      (action === "batch"
-        ? args.online
-          ? "将翻译" +
-            (args.id === "full"
-              ? "全部游戏原文"
-              : args.id === "directory"
-                ? "所选目录中的游戏文本"
-                : args.id === "resume"
-                  ? "上次未完成的任务"
-                  : "选中的缺失和变更条目") +
-            "。将向 " +
-            target +
-            " 发送原文、相关上下文和术语，可能产生费用。校验通过后导出。"
-          : "打开所选条目并保留上一份草稿。"
-        : action === "translate"
-          ? "将向 " +
-            target +
-            " 发送" +
-            (args.index != null
-              ? "第 " + (Number(args.index) + 1) + " 条原文"
-              : "需要翻译的原文") +
-            "、术语和上下文，可能产生费用。"
-          : action === "fetch"
-            ? sourceName.value + " · " + confirm[action]
-            : confirm[action]) +
-      (args.files
-        ? " 文件数 " + (args.files as string[]).length
-        : ["change", "remove", "install"].includes(action) &&
-            id &&
-            !id.startsWith("@")
-          ? " " + id
-          : "");
+      (action === "change" || action === "remove"
+        ? String(args.label || id) + " · " + confirm[action]
+        : action === "batch"
+          ? args.online
+            ? "将翻译" +
+              (args.id === "full"
+                ? "全部游戏原文"
+                : args.id === "directory"
+                  ? "所选目录中的游戏文本"
+                  : args.id === "resume"
+                    ? "上次未完成的任务"
+                    : "选中的缺失和变更条目") +
+              "。将向 " +
+              target +
+              " 发送原文、相关上下文和术语，可能产生费用。校验通过后导出，增量任务将生成完整汉化包。"
+            : "打开所选条目并保留上一份草稿。"
+          : action === "translate"
+            ? "将向 " +
+              target +
+              " 发送" +
+              (args.index != null
+                ? "第 " + (Number(args.index) + 1) + " 条原文"
+                : "需要翻译的原文") +
+              "、术语和上下文，可能产生费用。"
+            : action === "fetch"
+              ? String(args.label || sourceName.value) + " · " + confirm[action]
+              : confirm[action]) +
+      (args.files ? " 文件数 " + (args.files as string[]).length : "");
     return;
   }
 
@@ -718,9 +693,10 @@ async function act(
   const originalPage = navigation;
   const previous = studio.activity.value;
   if (routed.has(action)) note.value = "";
-  startActivity(action, args);
-  trackProgress(action);
   try {
+    if (action !== "choose" && !(await flush())) return;
+    startActivity(action, args);
+    trackProgress(action);
     const r = await request<{
       path?: string;
       message?: string;
@@ -728,9 +704,24 @@ async function act(
       traffic?: Traffic;
     }>(action, args);
     endActivity(action, r?.traffic);
-    if (r?.path && form.value) form.value.game = r.path;
+    if (action === "choose" && r?.path && form.value) {
+      form.value.game = r.path;
+      await flush();
+      return;
+    }
+    const switched =
+      changesInstallation.has(action) ||
+      (action === "drop" && args.changesInstallation);
+    if (switched) studio.reset();
     if (r?.file && Array.isArray((r as Project).rows)) {
       studio.open(r as Project, action === "rules" || action === "translate");
+      if (
+        !form.value?.translation_canvas &&
+        !(r as Project).batchResult &&
+        (r as Project).rows.length &&
+        !["translate", "rules"].includes(action)
+      )
+        studio.state.view = "editor";
       if (
         navigation === originalPage &&
         page.value !== 2 &&
@@ -751,13 +742,14 @@ async function act(
     if (r?.message) toast(r.message);
     if (!["project", "folder", "choose"].includes(action)) {
       await refresh();
-      if (s.value && form.value) {
-        // Preserve edits on unrelated preference pages.
-        if (action === "setup" || action === "undo_setup") {
-          form.value.source = s.value.config.source;
-          form.value.configured = s.value.config.configured;
-        } else if (action === "drop" && !r?.file)
-          form.value.game = s.value.config.game;
+      if (s.value && form.value && switched) {
+        const now = s.value.config;
+        Object.assign(form.value, {
+          game: now.game,
+          source: now.source,
+          auto_update: now.auto_update,
+          configured: now.configured,
+        });
       }
     }
   } catch (e) {
@@ -774,12 +766,6 @@ async function act(
       } catch {}
     }
     if (!String(e).includes("已取消选择")) toast(String(e), true);
-    if (action === "save" && s.value && form.value) {
-      form.value.source = s.value.config.source;
-      form.value.auto_update = s.value.config.auto_update;
-      form.value.theme = s.value.config.theme;
-      form.value.mode = s.value.config.mode;
-    }
     await refresh().catch(() => {});
   } finally {
     job++;
@@ -789,17 +775,19 @@ async function act(
     busy.value = undefined;
   }
 }
-function save() {
-  if (form.value) act("save", { config: form.value });
-}
 function toggleTheme() {
   if (!s.value || !form.value || busy.value || refreshing.value) return;
   const target = dark.value ? "light" : "dark";
   form.value.theme = target;
-  act("save", { config: { ...s.value.config, theme: target } });
 }
 function command() {
-  if (dialog.value || managing.value) return;
+  if (
+    dialog.value ||
+    managing.value ||
+    !form.value?.command_palette ||
+    showUpdate.value
+  )
+    return;
   navOpen.value = false;
   dialog.value = "search";
   search.value = "";
@@ -831,7 +819,7 @@ function hot(e: KeyboardEvent) {
     document.querySelector("dialog[open]")
   )
     return;
-  if (e.ctrlKey && e.key.toLowerCase() === "k") {
+  if (form.value?.command_palette && e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
     command();
   }
@@ -846,7 +834,7 @@ function hot(e: KeyboardEvent) {
     [7, 4, 3].includes(page.value)
   ) {
     e.preventDefault();
-    save();
+    void flush();
   }
 }
 function copy() {
@@ -858,10 +846,11 @@ function copy() {
 async function receiveDrop() {
   checkDrop = true;
   if (
+    showUpdate.value ||
+    closing.value ||
     managing.value ||
     dialog.value ||
-    busy.value ||
-    refreshing.value ||
+    locked.value ||
     !s.value ||
     document.querySelector("dialog[open]")
   )
@@ -872,8 +861,10 @@ async function receiveDrop() {
     if (!v?.token || lastDrop === v.token) return;
     if (
       managing.value ||
+      showUpdate.value ||
       dialog.value ||
-      busy.value ||
+      locked.value ||
+      closing.value ||
       document.querySelector("dialog[open]")
     ) {
       checkDrop = true;
@@ -883,10 +874,20 @@ async function receiveDrop() {
     if (v.kind === "不支持的格式")
       return toast("支持游戏目录、汉化包、原文 JSON 和字体", true);
     afterSave = undefined;
+    const changesInstallation =
+      v.kind === "游戏目录" || v.kind.includes("汉化");
     pending.value = () =>
-      act("drop", { token: v.token, original: v.kind === "打开翻译原文" });
+      act("drop", {
+        token: v.token,
+        original: v.kind === "打开翻译原文",
+        changesInstallation,
+      });
     dialogTitle.value = v.kind;
-    dialog.value = v.path;
+    dialog.value =
+      v.path +
+      (v.kind.includes("汉化")
+        ? "\n将导入并启用该语言包，暂停自动更新汉化。"
+        : "");
   } catch (e) {
     toast(String(e), true);
   }
@@ -894,9 +895,13 @@ async function receiveDrop() {
 async function leave() {
   if (closing.value) return;
   closing.value = true;
+  if (!(await settle())) {
+    closing.value = false;
+    return;
+  }
   const animation = await depart(document.getElementById("app"));
   try {
-    await getCurrentWindow().destroy();
+    await appWindow?.destroy();
   } catch (e) {
     animation?.cancel();
     closing.value = false;
@@ -907,7 +912,7 @@ function requestClose() {
   if (closing.value) return;
   if (busy.value || refreshing.value)
     return toast("当前操作尚未结束，请等待完成或先取消任务", true);
-  if (document.querySelector("dialog[open]")) {
+  if (!showUpdate.value && document.querySelector("dialog[open]")) {
     if (dialog.value) dialog.value = "";
     else
       document
@@ -920,12 +925,6 @@ function requestClose() {
 }
 function finishClose() {
   afterSave = undefined;
-  if (dirtyConfig.value) {
-    dialogTitle.value = "退出 LCTA Neo";
-    dialog.value = "尚有未保存的设置。继续退出将丢弃这些设置。";
-    pending.value = leave;
-    return;
-  }
   leave();
 }
 useDesktop(receiveDrop, requestClose, toast);
@@ -934,14 +933,9 @@ async function boot() {
   try {
     await refresh(true);
     await nextTick();
-    await request("ready");
-    if (checkDrop) receiveDrop();
-    if (
-      s.value?.config.auto_check &&
-      s.value.config.update_feed &&
-      !s.value.pendingVersion
-    )
-      act("check_update");
+    if (checkDrop) void receiveDrop();
+    const result = await request<{ updateVersion?: string } | null>("ready");
+    updateVersion.value = result?.updateVersion ?? "";
   } catch (e) {
     bootError.value = String(e);
     if (s.value) toast(String(e), true);
@@ -963,7 +957,7 @@ onBeforeUnmount(() => {
 });
 watch(() => form.value?.theme, syncTheme);
 watch(search, () => (searchIndex.value = 0));
-watch([busy, dialog, managing, refreshing], () => {
+watch([locked, dialog, managing, showUpdate, modalOpen], () => {
   if (checkDrop) nextTick(receiveDrop);
 });
 </script>
@@ -976,8 +970,8 @@ watch([busy, dialog, managing, refreshing], () => {
       focused: studioOpen && studio.state.focus,
     }"
   >
-    <header class="top" @mousedown.self="dragTitle" @dblclick.self="maximize">
-      <div class="top-inner" @mousedown="dragTitle" @dblclick="maximize">
+    <TitleBar class="top" @close="requestClose" @error="toast($event, true)">
+      <div class="top-inner" :inert="modalOpen || closing">
         <button
           class="menu-btn text"
           aria-label="页面导航"
@@ -1010,7 +1004,7 @@ watch([busy, dialog, managing, refreshing], () => {
           <span class="indicator" />
         </nav>
         <div class="drag-space"></div>
-        <div class="utilities">
+        <div v-if="s && !showUpdate" class="utilities">
           <button
             class="text orientation"
             :title="
@@ -1027,6 +1021,7 @@ watch([busy, dialog, managing, refreshing], () => {
             />
           </button>
           <button
+            v-if="form?.command_palette"
             class="text search"
             title="搜索页面和操作 (Ctrl K)"
             aria-label="搜索"
@@ -1046,22 +1041,22 @@ watch([busy, dialog, managing, refreshing], () => {
           <button
             class="text"
             :disabled="!!busy || refreshing"
-            title="切换主题并保存"
+            title="切换主题"
             aria-label="切换主题并保存"
             @click="toggleTheme"
           >
             <Sun v-if="dark" class="ink-in" /><Moon v-else class="ink-in" />
           </button>
         </div>
-        <WindowControls @close="requestClose" @error="toast($event, true)" />
       </div>
-    </header>
+    </TitleBar>
     <Transition name="fade"
       ><div class="nav-shade" v-if="navOpen" @click="navOpen = false"
     /></Transition>
     <main
       v-if="s && form"
       ref="viewport"
+      :inert="modalOpen || closing"
       :class="['page-' + page, { wide: studioOpen }]"
     >
       <div :key="page" class="content">
@@ -1070,146 +1065,23 @@ watch([busy, dialog, managing, refreshing], () => {
           :s="s"
           :source="sourceName"
           :time="time"
-          :busy="!!busy"
+          :busy="locked"
           :dark="dark"
           @go="go"
           @act="act"
           @models="serviceSettings"
           @game="gameSettings"
         />
-        <template v-if="page === 1"
-          ><div class="bar page-head">
-            <div class="grow">
-              <h1>汉化管理</h1>
-              <p>拖入汉化包、字体或游戏目录即可预览操作。</p>
-            </div>
-            <button @click="act('import', { id: 'directory' })">文件夹</button>
-            <button @click="act('import')"><Plus />导入包</button>
-          </div>
-          <h2>更新来源 <small>手动获取与启动器共用</small></h2>
-          <div class="sources">
-            <button
-              v-for="[id, title, desc] of sources"
-              :key="id"
-              :disabled="!!busy || refreshing"
-              :aria-pressed="s.config.source === id"
-              @click="selectSource(id)"
-            >
-              <div class="source-id">
-                <span>{{
-                  id === "local"
-                    ? "ZIP"
-                    : id === "ourplay"
-                      ? "OP"
-                      : id === "fun"
-                        ? "OP+"
-                        : id.toUpperCase()
-                }}</span
-                ><Check v-if="s.config.source === id" />
-              </div>
-              <b>{{ title }}</b
-              ><small>{{ desc }}</small>
-            </button>
-          </div>
-          <div class="bar sourceAction">
-            <p class="grow">
-              {{
-                s.config.source === "au"
-                  ? "完整使用维护者发布的预翻译文本，直接部署。"
-                  : s.config.source === "local"
-                    ? "导入后在本地库中部署，启动时不检查新版本。"
-                    : s.config.source === "llc"
-                      ? "使用 Localize Limbus Company 发布的汉化包。"
-                      : "根据游戏的桌面版结构转换，无法确定时保留参考译文或原文。"
-              }}
-            </p>
-            <button
-              v-if="['ourplay', 'fun'].includes(s.config.source)"
-              @click="act('mobile')"
-            >
-              转换手机 ZIP
-            </button>
-            <button
-              v-if="s.config.source !== 'local'"
-              class="primary"
-              :disabled="!!busy"
-              @click="act('fetch')"
-            >
-              <Download />获取汉化
-            </button>
-          </div>
-          <p v-if="s.coverage && ['ourplay', 'fun'].includes(s.config.source)">
-            上次转换 · 手机译文 {{ s.coverage.mobile }} · 参考译文
-            {{ s.coverage.reference }} · 保留原文 {{ s.coverage.original }} ·
-            歧义
-            {{ s.coverage.ambiguous }}
-          </p>
-          <h2>字体</h2>
-          <section class="card bar fontChoice">
-            <span class="font-proof" aria-hidden="true">Aa</span>
-            <div class="grow">
-              <b>{{ s.font?.name || "沿用汉化包字体" }}</b>
-              <p>选择后立即替换当前汉化，之后安装或切换时自动沿用。</p>
-            </div>
-            <select
-              aria-label="选择系统字体"
-              v-model="font"
-              :disabled="!!busy"
-              @change="
-                act('font', { id: font });
-                font = '';
-              "
-            >
-              <option value="" disabled>选择系统字体</option>
-              <option v-for="f in s.fonts" :value="f" :key="f">{{ f }}</option>
-            </select>
-            <button :disabled="!!busy" @click="act('font')">
-              <Plus />导入字体
-            </button>
-          </section>
-          <h2>
-            本地库 <small>{{ s.packages.length }} 个汉化包</small>
-          </h2>
-          <section class="card rows">
-            <div class="line" v-for="id in s.packages" :key="id">
-              <Package /><b class="trim grow">{{ id }}</b
-              ><button @click="act('install', { id })">部署并启用</button>
-            </div>
-            <div v-if="s.canApply" class="line">
-              <Languages /><b class="grow">最近一次导出 + 当前汉化</b
-              ><button @click="act('install', { id: '@translation' })">
-                合并并启用
-              </button>
-            </div>
-            <div v-if="!s.packages.length && !s.canApply" class="blank">
-              <Package />
-              <p>支持 ZIP、7z 和已解压的语言包</p>
-            </div>
-          </section>
-          <h2>
-            游戏中的语言包
-            <button class="text" @click="act('restore')">
-              <RotateCcw />恢复配置
-            </button>
-          </h2>
-          <section class="card rows">
-            <div v-if="!s.installed.length" class="line">
-              尚未检测到游戏语言包
-            </div>
-            <div v-for="id in s.installed" class="line">
-              <span class="grow">{{ id }}</span
-              ><span v-if="s.active === id" class="pill">当前使用</span
-              ><template v-else
-                ><button @click="act('change', { id })">切换</button
-                ><button
-                  v-if="id.startsWith('Neo_')"
-                  title="卸载"
-                  @click="act('remove', { id })"
-                >
-                  <Trash2 /></button
-              ></template>
-            </div></section
-        ></template>
+        <Packages
+          v-if="page === 1"
+          :status="s"
+          :busy="
+            busy ?? (applying ? 'enhance' : switchingGame ? 'save' : undefined)
+          "
+          @settings="gameSettings"
+          @act="act"
+          @modal="managing = $event"
+        />
         <Workbench
           v-if="page === 2"
           :refresh="refresh"
@@ -1218,154 +1090,36 @@ watch([busy, dialog, managing, refreshing], () => {
           @cancel="cancel"
           :cancelling="cancelling"
           :status="s"
-          :busy="!!busy || refreshing"
+          :busy="locked"
+          :scanning="busy === 'scan'"
           :studio="studio"
           :review="review"
           @notify="toast"
           @panel="managing = $event"
           @act="act"
+          :canvas="!!form.translation_canvas"
+          :translation-mode="form.mode"
+          @packages="go(1)"
           @settings="serviceSettings"
+          @game="gameSettings"
         />
-        <template v-if="page === 3">
-          <div class="bar page-head">
-            <h1>文本增强</h1>
-            <button @click="go(4)">启动器设置<ArrowRight /></button>
-          </div>
-          <p>
-            保留原语言包。保存后用于后续部署，也可以直接生成并启用增强副本。
-          </p>
-          <div class="enhancement">
-            <section>
-              <h2>技能排版</h2>
-              <section class="card rows">
-                <label class="line"
-                  ><span class="grow">紧凑技能标点</span
-                  ><input type="checkbox" class="switch" v-model="form.spacing"
-                /></label>
-                <label class="line"
-                  ><span class="grow">技能数字加粗</span
-                  ><input
-                    type="checkbox"
-                    class="switch"
-                    v-model="form.highlight"
-                /></label>
-              </section>
-              <h2>调爪文本资源</h2>
-              <section class="card rows">
-                <label class="line"
-                  ><span class="grow">战斗气泡</span
-                  ><select v-model.number="bubble">
-                    <option :value="-1">跟随汉化包</option>
-                    <option :value="3">彩色</option>
-                    <option :value="4">无色</option>
-                    <option :value="8">旧翻译版</option>
-                  </select></label
-                >
-                <label v-for="[id, label] of presets" :key="id" class="line"
-                  ><span class="grow">{{ label }}</span
-                  ><input
-                    type="checkbox"
-                    class="switch"
-                    v-model="form.presets"
-                    :value="id"
-                /></label>
-              </section>
-            </section>
-            <section class="type-proof">
-              <h2>效果预览 <small>技能排版</small></h2>
-              <div class="proof-sheet">
-                <div class="bar"><CaseSensitive /><span>原始文本</span></div>
-                <p>命中时，施加 3 层震颤（每回合1次）</p>
-                <div class="bar"><Check /><span>应用后</span></div>
-                <p :key="String(form.spacing) + form.highlight" class="ink-in">
-                  命中时，施加 <strong v-if="form.highlight">3</strong
-                  ><template v-else>3</template> 层震颤{{
-                    form.spacing ? "(每回合1次)" : "（每回合1次）"
-                  }}
-                </p>
-              </div>
-              <p>调爪资源将在同步后应用到汉化副本。</p>
-            </section>
-          </div>
-          <div class="bar settings-actions">
-            <button @click="act('sync_presets', { config: form })">
-              保存并同步
-            </button>
-            <button
-              class="primary"
-              :disabled="!s.active"
-              @click="act('enhance', { config: form })"
-            >
-              应用到当前汉化
-            </button>
-            <button @click="act('restore')">恢复上次语言</button>
-          </div>
-        </template>
-        <template v-if="page === 4"
-          ><div class="bar page-head">
-            <div class="grow">
-              <h1>启动器</h1>
-              <p>按保存的配置准备游戏。自动操作会延长启动时间。</p>
-            </div>
-            <button @click="save()">保存启动配置</button>
-            <button class="primary" @click="act('launch')">
-              <Play />启动游戏
-            </button>
-          </div>
-          <div class="launch-split">
-            <section>
-              <h2>
-                工作模式
-                <small
-                  >{{ toggles.filter(([key]) => form?.[key]).length }} /
-                  {{ toggles.length }} 已启用</small
-                >
-              </h2>
-              <section class="card rows">
-                <label v-for="[k, title, desc] of toggles" class="line"
-                  ><div class="grow">
-                    <b>{{ title }}</b>
-                    <p>{{ desc }}</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    class="switch"
-                    :disabled="k === 'auto_update' && form.source === 'local'"
-                    v-model="form[k]"
-                /></label>
-              </section>
-            </section>
-            <section>
-              <h2>Steam 启动选项</h2>
-              <section class="card">
-                <p>
-                  将以下命令粘贴至 Steam 的游戏属性 › 通用 › 启动选项。移动 EXE
-                  后需更新路径。
-                </p>
-                <div class="bar">
-                  <input class="mono grow" readonly :value="s.steam" /><button
-                    @click="copy"
-                  >
-                    <Copy />复制
-                  </button>
-                </div>
-                <div class="bar steamControls">
-                  <button @click="act('steam')">写入并备份</button
-                  ><button @click="act('steam_restore')">还原启动项</button>
-                </div>
-              </section>
-              <div class="steam-note">
-                <Play />
-                <div>
-                  <b>{{ s.valid ? "游戏目录已就绪" : "尚未配置游戏" }}</b>
-                  <p class="wrap">
-                    {{ s.config.game || "请先选择游戏安装目录" }}
-                  </p>
-                </div>
-              </div>
-            </section>
-          </div></template
-        >
+        <Enhance
+          v-if="page === 3"
+          :status="s"
+          :form="form"
+          :applying="applying"
+          :failure="failure"
+          :blocked="!!drafts.size"
+          @packages="go(1)"
+        />
+        <LaunchSettings
+          v-if="page === 4"
+          :status="s"
+          :form="form"
+          :busy="locked"
+          @act="act"
+          @copy="copy"
+        />
         <template v-if="page === 5"
           ><div class="page-head bar">
             <h1>工具</h1>
@@ -1440,14 +1194,19 @@ watch([busy, dialog, managing, refreshing], () => {
           v-if="page === 6"
           :history="s.history"
           :time="time"
-          :busy="!!busy || refreshing"
+          :busy="locked"
           @open="act('folder', { id: 'logs' })"
         />
         <template v-if="page === 7"
           ><div class="bar page-head">
             <h1>设置</h1>
-            <small v-if="dirtyConfig" class="changed">有未保存的修改</small>
-            <button class="primary" @click="save()"><Check />保存设置</button>
+            <small class="autosave" :class="{ changed: dirty }"
+              ><LoaderCircle v-if="writing" class="spin" /><Check
+                v-else-if="!dirty"
+              />{{
+                writing ? "正在保存…" : dirty ? "等待自动保存" : "偏好自动保存"
+              }}</small
+            >
           </div>
           <div class="prefs-grid">
             <div class="prefs-links" aria-label="设置分区">
@@ -1472,8 +1231,12 @@ watch([busy, dialog, managing, refreshing], () => {
                     <input
                       id="game"
                       v-model="form.game"
+                      @keydown.enter.prevent="flush()"
+                      :disabled="locked"
                       placeholder="LimbusCompany.exe 所在目录"
-                    /><button @click="act('choose')"><FolderOpen />选择</button>
+                    /><button :disabled="locked" @click="act('choose')">
+                      <FolderOpen />选择
+                    </button>
                   </div></label
                 >
                 <label
@@ -1483,6 +1246,13 @@ watch([busy, dialog, managing, refreshing], () => {
                     <option value="system">跟随系统</option>
                   </select></label
                 >
+                <label
+                  >命令搜索 · Ctrl+K<input
+                    type="checkbox"
+                    class="switch"
+                    v-model="form.command_palette"
+                    aria-label="启用命令搜索"
+                /></label>
                 <label
                   >应用数据
                   <div class="bar">
@@ -1497,7 +1267,7 @@ watch([busy, dialog, managing, refreshing], () => {
 
               <Providers
                 :status="s"
-                :busy="!!busy || refreshing"
+                :busy="locked"
                 @lock="providerLock"
                 @modal="managing = $event"
                 :refresh="refresh"
@@ -1505,6 +1275,19 @@ watch([busy, dialog, managing, refreshing], () => {
               />
               <h2 id="translation" tabindex="-1">翻译偏好</h2>
               <section class="card settings">
+                <label class="canvas-setting"
+                  ><div>
+                    <b>翻译工作台画布</b>
+                    <p>
+                      默认使用简约版。开启后可拖动卡片、连接模型并查看译文回传。
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="翻译工作台画布"
+                    class="switch"
+                    v-model="form.translation_canvas"
+                /></label>
                 <label
                   >翻译模式<select v-model="form.mode">
                     <option value="quick">快速 · 单轮翻译</option>
@@ -1526,7 +1309,7 @@ watch([busy, dialog, managing, refreshing], () => {
                     v-model="form.short"
                 /></label>
               </section>
-              <p>当前翻译记忆 {{ s.memory }} 条。翻译偏好在保存设置后生效。</p>
+              <p>当前翻译记忆 {{ s.memory }} 条。新偏好从下一次任务生效。</p>
               <h2 id="storage" tabindex="-1">存储管理</h2>
               <section class="card rows">
                 <label class="line"
@@ -1555,47 +1338,15 @@ watch([busy, dialog, managing, refreshing], () => {
                   打开汉化库
                 </button>
               </div>
-              <h2 id="updates" tabindex="-1">
-                软件更新 <small>当前版本 {{ s.version }}</small>
-              </h2>
-              <section class="card settings">
-                <label
-                  >清单地址<input
-                    v-model.trim="form.update_feed"
-                    placeholder="HTTPS 地址 · latest.json"
-                /></label>
-                <label
-                  >启动时自动检查<input
-                    v-model="form.auto_check"
-                    class="switch"
-                    type="checkbox"
-                /></label>
-              </section>
-              <p>
-                保存设置后生效。仅接收本项目签名的更新。离线导入时，清单与新版
-                EXE 应放在同一文件夹。
-              </p>
-              <div class="bar" style="margin-top: 12px">
-                <button
-                  :disabled="!s.config.update_feed"
-                  @click="act('check_update')"
-                >
-                  检查并下载
-                </button>
-                <button @click="act('local_update')">导入本地更新</button>
-                <button
-                  class="primary"
-                  v-if="s.pendingVersion"
-                  @click="act('apply_update')"
-                >
-                  重启安装 {{ s.pendingVersion }}
-                </button>
-              </div>
               <h2 id="about" tabindex="-1">关于</h2>
               <p>
                 LCTA Neo {{ s.version }} · 独立社区项目。零协会译文由 Localize
                 Limbus Company 按 CC BY-NC-SA 4.0 发布。
               </p>
+              <details class="license">
+                <summary>加载提示 · Localize Limbus Company</summary>
+                <pre>{{ loadingLicense }}</pre>
+              </details>
               <details class="license">
                 <summary>Lobe Icons 供应商品牌图标许可</summary>
                 <pre>{{ logosLicense }}</pre>
@@ -1609,7 +1360,7 @@ watch([busy, dialog, managing, refreshing], () => {
         >
       </div>
     </main>
-    <main v-else class="blank">
+    <main v-else class="blank" role="status">
       <template v-if="bootError"
         ><CircleAlert />
         <h2>无法读取本地数据</h2>
@@ -1621,7 +1372,7 @@ watch([busy, dialog, managing, refreshing], () => {
         <p>正在读取本地数据</p></template
       >
     </main>
-    <footer v-if="s" class="system-line">
+    <footer v-if="s" class="system-line" :inert="modalOpen || closing">
       <div>
         <button
           class="text"
@@ -1638,7 +1389,7 @@ watch([busy, dialog, managing, refreshing], () => {
           @click="go(1)"
           :title="s.active || '尚未启用汉化'"
         >
-          <Package /><span class="trim">{{ s.active || "未启用汉化" }}</span>
+          <Package /><span class="trim">{{ current(s) }}</span>
         </button>
         <span class="grow" />
         <button v-if="drafts.size" class="text changed" @click="go(2)">
@@ -1659,16 +1410,38 @@ watch([busy, dialog, managing, refreshing], () => {
       </div>
     </footer>
   </div>
-  <div class="signals">
+  <Modal :open="showUpdate" title="发现新版本" locked plain>
+    <h2>发现新版本 {{ updateVersion }}</h2>
+    <p>
+      当前版本 {{ s?.version }}。新版已下载并通过签名校验，安装时会关闭并重启
+      LCTA Neo。
+    </p>
+    <p v-if="updateError" role="alert" class="wrap danger">{{ updateError }}</p>
+    <div class="bar">
+      <button
+        class="text"
+        :disabled="!!busy"
+        @click="chooseUpdate('skip_update')"
+      >
+        不再提示该版本</button
+      ><span class="grow" />
+      <button autofocus :disabled="!!busy" @click="updateVersion = ''">
+        忽略</button
+      ><button
+        class="primary"
+        :disabled="!!busy"
+        @click="chooseUpdate('apply_update')"
+      >
+        安装
+      </button>
+    </div>
+  </Modal>
+  <div class="signals" :inert="modalOpen">
     <Transition name="signal">
       <div
         class="status task-progress"
         role="status"
-        v-if="
-          statusVisible &&
-          busy &&
-          !(networkVisible && studio.activity.value?.running)
-        "
+        v-if="statusVisible && busy && !inlineProgress"
       >
         <LoaderCircle class="spin" />
         <div class="grow wrap">

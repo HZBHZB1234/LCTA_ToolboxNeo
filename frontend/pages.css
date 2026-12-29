@@ -664,3 +664,55 @@ button.launch {
     width: 26px;
   }
 }
+
+.prefs-body .settings label.canvas-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+}
+.canvas-setting p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.autosave {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.autosave svg.lucide {
+  width: 15px;
+  color: var(--good);
+}
+.autosave.changed svg.lucide {
+  color: var(--accent);
+}
+.studio.simple .engine-row {
+  border: 0;
+  padding: 16px 0;
+}
+.studio.simple .engine-row .service-strip {
+  max-width: 58%;
+  flex: 0 1 auto;
+}
+.studio.simple .engine-row .service-strip:has(select) {
+  flex: 1;
+}
+.studio.simple .engine-row .service-strip .model-switch {
+  max-width: 380px;
+}
+.studio.simple .engine-row .export-tip {
+  display: none;
+}
+@media (max-width: 767px) {
+  .studio.simple .engine-row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .studio.simple .engine-row .service-strip {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}

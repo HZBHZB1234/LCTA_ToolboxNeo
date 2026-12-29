@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { Minus, Square, Copy, X } from "lucide-vue-next";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { desktop } from "./window";
+import { appWindow, desktop } from "./window";
 const props = defineProps<{ compact?: boolean }>();
 const emit = defineEmits<{ close: []; error: [message: string] }>();
 const maximized = ref(false);
@@ -21,7 +20,7 @@ let closed = false,
 async function check() {
   if (!desktop || props.compact || closed) return;
   try {
-    maximized.value = await getCurrentWindow().isMaximized();
+    maximized.value = await appWindow!.isMaximized();
   } catch {}
 }
 function queueCheck() {
@@ -31,13 +30,13 @@ function queueCheck() {
 function resize(e: MouseEvent, edge: (typeof edges)[number]) {
   if (e.button !== 0 || maximized.value) return;
   e.preventDefault();
-  getCurrentWindow()
-    .startResizeDragging(edge)
+  appWindow
+    ?.startResizeDragging(edge)
     .catch((err) => emit("error", String(err)));
 }
 async function control(which: "minimize" | "toggleMaximize") {
   try {
-    await getCurrentWindow()[which]();
+    await appWindow?.[which]();
     if (which === "toggleMaximize") queueCheck();
   } catch (e) {
     emit("error", String(e));
@@ -56,14 +55,14 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div v-if="desktop" class="window-controls">
+  <div class="window-controls" role="group" aria-label="窗口控制">
     <button title="最小化" aria-label="最小化" @click="control('minimize')">
       <Minus />
     </button>
     <button
       v-if="!compact"
       :aria-label="maximized ? '还原窗口' : '最大化'"
-      :title="maximized ? '还原窗口' : '最大化'"
+      :title="maximized ? '还原' : '最大化'"
       @click="control('toggleMaximize')"
     >
       <Copy v-if="maximized" class="restore" /><Square v-else />

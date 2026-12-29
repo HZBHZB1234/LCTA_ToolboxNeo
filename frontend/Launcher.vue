@@ -3,8 +3,8 @@ import { onMounted, onBeforeUnmount, ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, CircleAlert, LoaderCircle } from "lucide-vue-next";
 import Brand from "./Brand.vue";
-import WindowControls from "./WindowControls.vue";
-import { dragTitle } from "./window";
+import TitleBar from "./TitleBar.vue";
+import { appWindow } from "./window";
 import { task } from "./bridge";
 import { depart } from "./motion";
 
@@ -65,7 +65,7 @@ async function close() {
       ? await depart(document.getElementById("app"))
       : undefined;
   try {
-    await invoke("launcher_close");
+    await appWindow?.close();
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -91,14 +91,14 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="launchpanel">
-    <div class="bar launch-head" @mousedown="dragTitle">
-      <Brand /><small class="mono">LAUNCHER</small
-      ><span class="grow" /><WindowControls
-        compact
-        @close="close"
-        @error="error = $event"
-      />
-    </div>
+    <TitleBar
+      class="bar launch-head"
+      compact
+      @close="close"
+      @error="error = $event"
+    >
+      <Brand /><small class="mono">LAUNCHER</small><span class="grow" />
+    </TitleBar>
     <div class="launch-report" role="status">
       <div class="bar">
         <h1 :key="title" class="ink-in">{{ title }}</h1>

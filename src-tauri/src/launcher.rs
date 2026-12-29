@@ -158,23 +158,6 @@ pub async fn launch_session(
     }
     result
 }
-#[tauri::command]
-fn launcher_close(
-    window: tauri::WebviewWindow,
-    state: tauri::State<App>,
-) -> std::result::Result<(), String> {
-    let lock = state.running.lock().unwrap();
-    if let Some(j) = lock.as_ref() {
-        if j.progress.lock().unwrap().1 < 100 {
-            j.stop.store(true, Ordering::Relaxed)
-        } else {
-            window.hide().map_err(|e| e.to_string())?
-        }
-    } else {
-        window.app_handle().exit(0)
-    }
-    Ok(())
-}
 pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
     let data = root.join("cache/launcher-webview");
     let (background, theme) = window_theme(&root);
@@ -200,6 +183,7 @@ pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
             .title("LCTA Neo · 启动器")
             .inner_size(545., 365.)
             .resizable(false)
+            .maximizable(false)
             .center()
             .visible(!smoke)
             .build()?;
@@ -222,11 +206,7 @@ pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            launch_session,
-            launcher_close,
-            task
-        ])
+        .invoke_handler(tauri::generate_handler![launch_session, task])
         .run(tauri::generate_context!())?;
     Ok(())
 }
