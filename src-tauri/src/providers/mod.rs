@@ -67,6 +67,8 @@ struct Account {
 #[derive(Default, Serialize, Deserialize)]
 struct Registry {
     #[serde(default)]
+    parallel: bool,
+    #[serde(default)]
     fallback: bool,
     #[serde(default)]
     backups: Vec<String>,
@@ -272,7 +274,14 @@ pub fn credential(root: &Path, c: &Config) -> Result<String> {
     Ok(key)
 }
 /// The registry is written atomically before detaching the previous DPAPI envelope.
-pub fn effective(root: &Path, mut c: Config) -> Result<Config> {
+pub fn effective(root: &Path, c: Config) -> Result<Config> {
+    Ok(resolve(root, c)?.0)
+}
+pub fn snapshot(root: &Path, c: Config) -> Result<(Config, Value)> {
+    let (c, book) = resolve(root, c)?;
+    Ok((c, public_view(&book)))
+}
+fn resolve(root: &Path, mut c: Config) -> Result<(Config, Registry)> {
     let file = path(root);
     let legacy = root.join("database/key.bin");
     if !file.exists()
@@ -343,6 +352,7 @@ pub fn effective(root: &Path, mut c: Config) -> Result<Config> {
             };
             let copied = !sealed.is_empty();
             let book = Registry {
+                parallel: false,
                 active: p.id.clone(),
                 fallback: false,
                 backups: vec![],
@@ -360,12 +370,13 @@ pub fn effective(root: &Path, mut c: Config) -> Result<Config> {
         if !book.active.is_empty() {
             book.find(&book.active)?.profile.apply(&mut c);
             if book.fallback {
+                c.parallel = book.parallel;
+                let primary = c.clone();
                 for id in &book.backups {
                     if id == &book.active {
                         continue;
                     }
-                    let mut alt = c.clone();
-                    alt.routes.clear();
+                    let mut alt = primary.clone();
                     book.find(id)?.profile.apply(&mut alt);
                     c.routes.push(alt);
                 }
@@ -376,11 +387,15 @@ pub fn effective(root: &Path, mut c: Config) -> Result<Config> {
             c.input_rate = 0.;
             c.output_rate = 0.;
         }
+        return Ok((c, book));
     }
-    Ok(c)
+    Ok((c, Registry::default()))
 }
-pub fn view(root: &Path) -> Result<Value> {
-    let book = load(root)?;
+#[cfg(test)]
+fn view(root: &Path) -> Result<Value> {
+    Ok(public_view(&load(root)?))
+}
+fn public_view(book: &Registry) -> Value {
     let accounts = book
         .accounts
         .iter()
@@ -390,9 +405,7 @@ pub fn view(root: &Path) -> Result<Value> {
             p
         })
         .collect::<Vec<_>>();
-    Ok(
-        json!({"fallback":book.fallback,"backups":book.backups,"active":book.active,"accounts":accounts,"catalog":&*CATALOG}),
-    )
+    json!({"parallel":book.parallel,"fallback":book.fallback,"backups":book.backups,"active":book.active,"accounts":accounts,"catalog":&*CATALOG})
 }
 pub fn execute(root: &Path, c: &Config, args: &Value) -> Result<Value> {
     let op = args["op"].as_str().unwrap_or("");
@@ -412,21 +425,65 @@ pub fn execute(root: &Path, c: &Config, args: &Value) -> Result<Value> {
             Command::new("explorer.exe").arg(url).spawn()?;
             return Ok(json!({}));
         }
-        "fallback" => {
+        "routing" | "fallback" => {
+            // A routing edit is one validated, atomic registry update. Do not
+            // activate the primary first and leave stale fallbacks on failure.
+            if op == "routing" {
+                let p = &book.find(id)?.profile;
+                ensure!(valid_id(&p.model), "请先为主线路选择模型");
+                book.active = id.to_owned();
+            }
             let ids: Vec<String> = serde_json::from_value(args["backups"].clone())?;
             let mut seen = std::collections::HashSet::new();
             for id in &ids {
+                ensure!(
+                    op != "routing" || id != &book.active,
+                    "主线路和备用线路不能使用同一账号"
+                );
                 let p = &book.find(id)?.profile;
                 ensure!(
                     valid_id(&p.model) && seen.insert(id),
                     "备用账号重复或未选择模型"
                 );
             }
+            if op == "routing" {
+                if let Some(updates) = args["settings"].as_array() {
+                    for update in updates {
+                        let account = update["id"].as_str().context("缺少账号")?;
+                        ensure!(
+                            account == book.active || ids.iter().any(|v| v == account),
+                            "账号未连接"
+                        );
+                        let p = &mut book.find_mut(account)?.profile;
+                        p.model = update["model"]
+                            .as_str()
+                            .context("请选择模型")?
+                            .trim()
+                            .to_owned();
+                        p.concurrency = usize::try_from(
+                            update["concurrency"].as_u64().context("并发必须为正整数")?,
+                        )?;
+                        validate(p, true)?;
+                        p.remember();
+                    }
+                }
+                book.parallel = args["parallel"] == true;
+                ensure!(
+                    !book.parallel || (args["enabled"] == true && !ids.is_empty()),
+                    "并行分流需要至少两个账号"
+                );
+            }
             book.fallback = args["enabled"] == true;
+            if !book.fallback || ids.is_empty() {
+                book.parallel = false;
+            }
             book.backups = ids;
         }
         "delete" => {
             book.backups.retain(|v| v != id);
+            if book.backups.is_empty() {
+                book.parallel = false;
+            }
             book.find(id)?;
             book.accounts.retain(|a| a.profile.id != id);
             if book.active == id {
@@ -451,6 +508,17 @@ pub fn execute(root: &Path, c: &Config, args: &Value) -> Result<Value> {
                 p.model = model;
                 validate(p, true)?;
                 p.remember();
+                if book.parallel {
+                    // Swapping a worker into the first slot keeps the other
+                    // explicitly connected accounts in the same working set.
+                    if let Some(pos) = book.backups.iter().position(|v| v == id) {
+                        if !book.active.is_empty() {
+                            book.backups[pos] = book.active.clone();
+                        } else {
+                            book.backups.remove(pos);
+                        }
+                    }
+                }
                 book.active = id.into()
             }
         }

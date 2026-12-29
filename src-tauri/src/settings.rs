@@ -20,6 +20,8 @@ pub fn patch(root: &Path, current: &Config, patch: &Value) -> Result<Value> {
                 key.as_str(),
                 "game"
                     | "theme"
+                    | "translation_canvas"
+                    | "command_palette"
                     | "mode"
                     | "lang"
                     | "short"
@@ -86,6 +88,26 @@ pub fn apply(root: &Path, c: &Config, j: &Job) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn canvas_and_command_palette_are_opt_in_and_not_style_changes() -> Result<()> {
+        let c: Config = serde_json::from_value(json!({"theme":"light"}))?;
+        assert!(!c.translation_canvas && !c.command_palette);
+        let t = tempfile::tempdir()?;
+        let root = t.path();
+        let r = patch(
+            root,
+            &c,
+            &json!({"translation_canvas":true,"command_palette":true}),
+        )?;
+        assert_eq!(r["stylePending"], false);
+        let saved: Config = serde_json::from_value(read(&root.join("config.json"))?)?;
+        assert!(saved.translation_canvas && saved.command_palette);
+        let r = patch(root, &saved, &json!({"translation_canvas":false}))?;
+        assert_eq!(r["config"]["translation_canvas"], false);
+        assert_eq!(r["config"]["command_palette"], true);
+        assert!(patch(root, &saved, &json!({"translation_canvas":"no"})).is_err());
+        Ok(())
+    }
     #[test]
     fn settings_are_scoped_and_survive_restart() -> Result<()> {
         let tmp = tempfile::tempdir()?;

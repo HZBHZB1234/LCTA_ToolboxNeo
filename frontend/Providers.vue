@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Overlay from "./Overlay.vue";
+import ProviderLogo from "./ProviderLogo.vue";
 import { ref, computed, watch, nextTick, onBeforeUnmount } from "vue";
 import {
   Plus,
@@ -26,6 +28,7 @@ import {
 import {
   request,
   type Status,
+  type RouteChange,
   type Profile,
   type Preset,
   type Model,
@@ -180,29 +183,45 @@ const filtered = computed(() =>
         .includes(query.value.toLowerCase().trim()),
   ),
 );
-const list = computed(() => {
+// Index strings and favorites only when the selected profile changes. Avoid
+// sorting thousands of models and decoding names on each search keystroke.
+const catalogIndex = computed(() => {
   const p = draft.value;
-  if (!p) return [];
-  const all = new Map(p.models.map((m) => [m.id, m]));
-  for (const id of [p.model, ...p.favorites, ...p.recent])
-    if (id && !all.has(id)) all.set(id, { id, name: id, other: false });
-  let entries = [...all.values()];
-  if (tab.value === "可对话") entries = entries.filter((m) => !m.other);
-  if (tab.value === "收藏")
-    entries = entries.filter((m) => p.favorites.includes(m.id));
-  if (tab.value === "最近")
-    entries = p.recent.map((id) => all.get(id)!).filter(Boolean);
-  const search = query.value.trim().toLowerCase();
-  if (search)
-    entries = entries.filter((m) =>
-      (m.name + " " + m.id).toLowerCase().includes(search),
-    );
-  if (tab.value !== "最近")
-    entries.sort(
-      (x, y) =>
-        Number(p.favorites.includes(y.id)) - Number(p.favorites.includes(x.id)),
-    );
-  return entries;
+  if (!p || panel.value !== "model") return;
+  const byID = new Map(p.models.map((m) => [m.id, m]));
+  for (const id of [p.model, ...p.favorites, ...p.recent]) {
+    if (id && !byID.has(id)) byID.set(id, { id, name: id, other: false });
+  }
+  const favorites = new Set(p.favorites);
+  const entries = [...byID.values()];
+  const starred = entries.filter((m) => favorites.has(m.id));
+  const sorted = starred.concat(entries.filter((m) => !favorites.has(m.id)));
+  const names = new Map(
+    entries.map((m) => [m.id, (m.name + " " + m.id).toLowerCase()]),
+  );
+  return {
+    names,
+    sorted,
+    starred,
+    chat: sorted.filter((m) => !m.other),
+    recent: p.recent.map((id) => byID.get(id)!).filter(Boolean),
+  };
+});
+const list = computed(() => {
+  const index = catalogIndex.value;
+  if (!index) return [];
+  const pool =
+    tab.value === "最近"
+      ? index.recent
+      : tab.value === "收藏"
+        ? index.starred
+        : tab.value === "可对话"
+          ? index.chat
+          : index.sorted;
+  const search = query.value.toLowerCase().trim();
+  return search
+    ? pool.filter((m) => index.names.get(m.id)?.includes(search))
+    : pool;
 });
 const limit = ref(80);
 watch([query, tab], () => (limit.value = 80));
@@ -478,26 +497,19 @@ function activateFromSelect(event: Event) {
   el.value = active.value?.id || "";
   if (p) activate(p);
 }
-function capture(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    e.preventDefault();
-    close();
-  }
-  if (e.key !== "Tab" || !box.value) return;
-  const nodes = [
-    ...box.value.querySelectorAll<HTMLElement>(
-      "button:not([disabled]),input:not([disabled]),select:not([disabled]),summary",
-    ),
-  ].filter((n) => n.getClientRects().length);
-  if (!nodes.length) return;
-  if (e.shiftKey && document.activeElement === nodes[0]) {
-    e.preventDefault();
-    nodes.at(-1)?.focus();
-  } else if (!e.shiftKey && document.activeElement === nodes.at(-1)) {
-    e.preventDefault();
-    nodes[0].focus();
-  }
-}
+defineExpose({
+  library: () => open("library"),
+  custom: () => start(),
+  picker: () => {
+    if (active.value) inspect(active.value, "model");
+    else open("library");
+  },
+  routes: async (change: RouteChange) => {
+    const result = await invoke("routing", change, true);
+    if (result) emit("notify", "翻译线路已更新");
+    return !!result;
+  },
+});
 onBeforeUnmount(() => {
   cancelTimer();
   emit("modal", false);
@@ -506,6 +518,7 @@ onBeforeUnmount(() => {
 <template>
   <section v-if="compact" class="bar service-strip">
     <template v-if="accounts.length">
+      <ProviderLogo v-if="active" :kind="active.kind" />
       <select
         aria-label="当前供应商"
         :disabled="busy"
@@ -535,11 +548,13 @@ onBeforeUnmount(() => {
       </button>
     </template>
     <template v-else
-      ><p class="grow">离线处理可直接使用。联网翻译前请添加模型服务。</p>
-      <button @click="emit('settings')"><Plus />添加供应商</button></template
+      ><span class="local-mode"><Plug />离线模式</span>
+      <button class="text" :disabled="busy" @click="open('library')">
+        <Plus />添加供应商
+      </button></template
     >
   </section>
-  <section v-else id="services">
+  <section v-else id="services" tabindex="-1">
     <h2>
       模型服务
       <small>{{
@@ -567,7 +582,7 @@ onBeforeUnmount(() => {
             @click="activate(p)"
           >
             <span class="choice"><Check v-if="p.id === active?.id" /></span
-            ><b class="trim">{{ p.name }}</b>
+            ><ProviderLogo :kind="p.kind" /><b class="trim">{{ p.name }}</b>
           </button>
           <span v-if="p.id === active?.id" class="pill">当前使用</span>
           <span class="grow"></span>
@@ -624,11 +639,13 @@ onBeforeUnmount(() => {
     </section>
     <section class="card rows route-panel" v-if="accounts.length > 1">
       <div class="bar">
-        <b class="grow">自动回退</b>
+        <b class="grow">{{
+          status.services?.parallel ? "并行分流" : "自动回退"
+        }}</b>
         <input
           type="checkbox"
           class="switch"
-          aria-label="自动回退"
+          :aria-label="status.services?.parallel ? '并行分流' : '自动回退'"
           :checked="enabled"
           :disabled="busy"
           @change="
@@ -640,13 +657,19 @@ onBeforeUnmount(() => {
         />
       </div>
       <template v-if="enabled">
-        <p class="wrap">
+        <p v-if="status.services?.parallel" class="wrap">
+          以下账号与
+          {{ active?.name }}
+          同时接收不同批次。可在翻译工作台的配置路由中调整模式。
+        </p>
+        <p v-else class="wrap">
           主模型 · {{ active?.name || "请选择当前账号" }}
           {{
             active?.model
           }}。故障时按以下顺序使用各账号所选模型，当前账号会自动跳过。
         </p>
         <div v-for="(p, i) in backups" :key="p.id" class="bar">
+          <ProviderLogo :kind="p.kind" />
           <span class="trim grow"
             >{{ i + 1 }}. {{ p.name }} / {{ p.model }} · 并发
             {{ p.concurrency }}
@@ -689,501 +712,467 @@ onBeforeUnmount(() => {
       <LoaderCircle class="spin" /> 正在访问供应商…
     </p>
   </section>
-  <Teleport to="body">
-    <div
-      v-if="panel"
-      class="scrim service-overlay"
-      @mousedown.self="close"
-      @keydown="capture"
+  <Overlay
+    :open="!!panel"
+    :label="title"
+    variant="service-overlay"
+    @close="close"
+  >
+    <section
+      class="card service-dialog"
+      :class="{ catalog: panel === 'library' }"
+      tabindex="-1"
+      ref="box"
+      :key="panel"
     >
-      <section
-        class="card service-dialog"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="title"
-        tabindex="-1"
-        ref="box"
-      >
-        <div class="bar service-top">
+      <div class="bar service-top ink-in">
+        <button
+          v-if="panel === 'model' && editing"
+          class="text"
+          title="返回"
+          @click="close"
+        >
+          <ArrowLeft />
+        </button>
+        <ProviderLogo v-if="draft && panel !== 'library'" :kind="draft.kind" />
+        <h3 class="grow">{{ title }}</h3>
+        <button
+          aria-label="关闭"
+          class="text"
+          :disabled="!!loading"
+          @click="close"
+        >
+          <X />
+        </button>
+      </div>
+      <div v-if="panel === 'library' || panel === 'model'" class="service-find">
+        <div class="bar">
+          <Search /><input
+            ref="input"
+            v-model="query"
+            :placeholder="
+              panel === 'library' ? '搜索名称或品牌' : '搜索名称或输入模型 ID'
+            "
+            @keydown.enter.prevent="
+              panel === 'model' && query.trim() ? choose(query) : undefined
+            "
+          />
+        </div>
+        <div v-if="panel === 'library'" class="bar filters">
           <button
-            v-if="panel === 'model' && editing"
-            class="text"
-            title="返回"
-            @click="close"
+            v-for="name of ['全部', '国内官方', '聚合服务', '国际官方']"
+            :aria-pressed="category === name"
+            @click="category = name"
           >
-            <ArrowLeft />
+            {{ name }}
           </button>
-          <h3 class="grow">{{ title }}</h3>
+        </div>
+        <div v-else class="bar filters">
           <button
-            aria-label="关闭"
-            class="text"
+            v-for="name of ['可对话', '收藏', '最近', '全部']"
+            :aria-pressed="tab === name"
+            @click="tab = name"
+          >
+            {{ name }}
+          </button>
+          <div class="grow"></div>
+          <button
+            title="刷新模型"
             :disabled="!!loading"
-            @click="close"
+            @click="editing ? discover() : update(draft!)"
           >
-            <X />
+            <RefreshCcw :class="{ spin: !!loading }" />
           </button>
         </div>
-        <div
-          v-if="panel === 'library' || panel === 'model'"
-          class="service-find"
+      </div>
+      <div v-if="panel === 'library'" class="service-grid">
+        <button
+          v-for="item of filtered"
+          :key="item.id"
+          @click="start(undefined, item)"
         >
-          <div class="bar">
-            <Search /><input
-              ref="input"
-              v-model="query"
-              :placeholder="
-                panel === 'library' ? '搜索名称或品牌' : '搜索名称或输入模型 ID'
-              "
-              @keydown.enter.prevent="
-                panel === 'model' && query.trim() ? choose(query) : undefined
-              "
-            />
-          </div>
-          <div v-if="panel === 'library'" class="bar filters">
-            <button
-              v-for="name of ['全部', '国内官方', '聚合服务', '国际官方']"
-              :aria-pressed="category === name"
-              @click="category = name"
-            >
-              {{ name }}
-            </button>
-          </div>
-          <div v-else class="bar filters">
-            <button
-              v-for="name of ['可对话', '收藏', '最近', '全部']"
-              :aria-pressed="tab === name"
-              @click="tab = name"
-            >
-              {{ name }}
-            </button>
-            <div class="grow"></div>
-            <button
-              title="刷新模型"
-              :disabled="!!loading"
-              @click="editing ? discover() : update(draft!)"
-            >
-              <RefreshCcw :class="{ spin: !!loading }" />
-            </button>
-          </div>
-        </div>
-        <div v-if="panel === 'library'" class="service-grid">
-          <button
-            v-for="item of filtered"
-            :key="item.id"
-            @click="start(undefined, item)"
-          >
-            <span class="mark">{{ item.name[0] }}</span
-            ><span class="grow"
-              ><b>{{ item.name }}</b
-              ><small>{{ item.search }}</small></span
-            ><ArrowRight />
-          </button>
-          <p v-if="!filtered.length">
-            找不到这个供应商，可以返回添加自定义服务。
-          </p>
-        </div>
-        <template v-if="draft">
-          <template v-if="panel === 'edit'">
-            <p class="service-hint">
-              {{
-                builtin?.note ||
-                "支持自建中转和本机服务。填写密钥后将请求所填地址的模型目录，请先确认域名。"
-              }}
-            </p>
-            <div class="bar links" v-if="builtin">
-              <button
-                v-for="[field, label] of [
-                  ['home', '官网'],
-                  ['key', '申请密钥'],
-                  ['pricing', '计费说明'],
-                ]"
-                class="text"
-                :disabled="!!loading"
-                @click="invoke('link', { id: builtin.id, field })"
-              >
-                {{ label }}<ArrowUpRight />
-              </button>
-            </div>
-            <fieldset :disabled="!!loading" class="service-fields">
-              <label
-                >显示名称<input
-                  placeholder="例如 个人账号"
-                  v-model="draft.name"
-                  maxlength="56"
-              /></label>
-              <template v-if="!builtin">
-                <label
-                  >接口协议<select
-                    v-model="draft.protocol"
-                    @change="resetBinding"
-                  >
-                    <option value="openai">OpenAI Chat Completions</option>
-                    <option value="anthropic">Anthropic Messages</option>
-                  </select></label
-                >
-                <label
-                  >API 地址<input
-                    class="mono"
-                    placeholder="https://example.com/v1"
-                    v-model.trim="draft.endpoint"
-                    @input="resetBinding"
-                /></label>
-              </template>
-              <label v-else-if="Object.keys(builtin.regions).length"
-                >服务地域<select
-                  v-model="draft.endpoint"
-                  @change="resetBinding"
-                >
-                  <option :value="builtin.endpoint">中国大陆</option>
-                  <option v-for="(v, k) of builtin.regions" :value="v">
-                    {{ k }}
-                  </option>
-                </select></label
-              >
-              <label v-if="draft.kind === 'bailian'"
-                >业务空间<input
-                  v-model.trim="draft.workspace"
-                  placeholder="可选 · Workspace ID"
-                  @input="resetBinding"
-              /></label>
-              <label
-                >API Key
-                <div class="bar">
-                  <input
-                    autocomplete="off"
-                    spellcheck="false"
-                    :type="reveal ? 'text' : 'password'"
-                    v-model.trim="secret"
-                    :placeholder="
-                      savedKey
-                        ? '已加密保存，留空保留'
-                        : builtin
-                          ? '粘贴密钥后自动获取模型'
-                          : '无认证的服务可留空'
-                    "
-                    @input="auto"
-                  /><button
-                    class="text"
-                    @click="reveal = !reveal"
-                    :title="reveal ? '隐藏密钥' : '显示密钥'"
-                  >
-                    <EyeOff v-if="reveal" /><Eye v-else /></button
-                  ><button
-                    v-if="savedKey && !builtin"
-                    class="text"
-                    @click="
-                      clear = true;
-                      secret = '';
-                    "
-                  >
-                    清除
-                  </button>
-                </div></label
-              >
-              <label
-                >模型
-                <div class="bar">
-                  <input
-                    v-model.trim="draft.model"
-                    :placeholder="
-                      draft.kind === 'volc'
-                        ? '模型或 ep-… 接入点'
-                        : '选择或手填模型 ID'
-                    "
-                  /><button @click="open('model')">
-                    选择模型<ChevronDown />
-                  </button></div
-              ></label>
-              <div class="bar inline-tools">
-                <small class="grow">{{ draft.models.length }} 个模型</small>
-                <button @click="discover()" class="text">
-                  <RefreshCcw />获取模型列表
-                </button>
-                <button @click="discover(true)" class="text">
-                  <Plug />测试连接
-                </button>
-              </div>
-              <p v-if="unavailable">
-                未在目录中找到该 ID，仍可保存为手动模型。
-              </p>
-              <p v-if="modelInfo">
-                {{ modelInfo.name }} ·
-                {{
-                  modelInfo.context
-                    ? modelInfo.context.toLocaleString() + " 上下文"
-                    : "上下文未知"
-                }}
-                · {{ money(modelInfo.price) }}
-              </p>
-              <details>
-                <summary><SlidersHorizontal /> 限流、推理和计费</summary>
-                <p class="wrap" v-if="builtin">
-                  {{ draft.endpoint }} ·
-                  {{
-                    draft.protocol === "openai"
-                      ? "Chat Completions"
-                      : "Messages"
-                  }}
-                </p>
-                <label
-                  >并发上限<input
-                    min="1"
-                    :max="maxRequests"
-                    type="number"
-                    v-model.number="draft.concurrency"
-                /></label>
-                <label
-                  >请求超时（秒）<input
-                    type="number"
-                    min="10"
-                    max="600"
-                    v-model.number="draft.timeout"
-                /></label>
-                <label
-                  >每分钟请求<input
-                    type="number"
-                    min="0"
-                    v-model.number="draft.rpm"
-                /></label>
-                <label
-                  >每分钟 Token<input
-                    type="number"
-                    min="0"
-                    v-model.number="draft.tpm"
-                /></label>
-                <p>
-                  填 0 不限速。推理选项需模型支持，服务报错时可恢复服务默认值。
-                </p>
-                <label
-                  >推理策略<select v-model="draft.reasoning">
-                    <option value="auto">自动 · 按模型适配</option>
-                    <option value="default">服务默认</option>
-                    <option value="off">关闭</option>
-                    <option value="low">低</option>
-                    <option value="high">高</option>
-                  </select></label
-                >
-                <label v-if="draft.model"
-                  >自定义单价<input
-                    class="switch"
-                    type="checkbox"
-                    :checked="!!currentPrice"
-                    @change="priceToggle"
-                /></label>
-                <template v-if="currentPrice"
-                  ><label
-                    >计费单位<select v-model="currentPrice.currency">
-                      <option>CNY</option>
-                      <option>USD</option>
-                      <option value="quota">订阅额度</option>
-                    </select></label
-                  >
-                  <template v-if="currentPrice.currency !== 'quota'"
-                    ><label
-                      >输入单价<input
-                        type="number"
-                        min="0"
-                        step="any"
-                        v-model.number="currentPrice.input" /></label
-                    ><label
-                      >输出单价<input
-                        type="number"
-                        min="0"
-                        step="any"
-                        v-model.number="
-                          currentPrice.output
-                        " /></label></template
-                ></template>
-                <p>
-                  按当前模型每百万 Token
-                  设置。两项都大于零时估算费用，不含缓存折扣。
-                </p>
-              </details>
-            </fieldset>
-          </template>
-          <template v-else-if="panel === 'model'">
-            <button
-              v-if="query.trim() && !list.some((m) => m.id === query.trim())"
-              :disabled="!!loading"
-              class="manual"
-              @click="choose(query)"
-            >
-              使用手动 ID · {{ query.trim() }}
-            </button>
-            <div
-              class="pick-line"
-              v-for="m of list.slice(0, limit)"
-              :key="m.id"
-            >
-              <button
-                class="text star"
-                :aria-label="
-                  (draft.favorites.includes(m.id) ? '取消收藏 ' : '收藏 ') +
-                  m.id
-                "
-                :disabled="!!loading"
-                @click="favorite(m.id)"
-              >
-                <Star
-                  :fill="
-                    draft.favorites.includes(m.id) ? 'currentColor' : 'none'
-                  "
-                />
-              </button>
-              <button
-                class="text model-line"
-                :disabled="!!loading"
-                @click="choose(m.id)"
-              >
-                <div class="grow">
-                  <b>{{ m.name }}</b
-                  ><small class="mono" v-if="m.id !== m.name">{{ m.id }}</small>
-                  <small
-                    >{{
-                      m.context
-                        ? m.context.toLocaleString() + " 上下文"
-                        : "上下文未知"
-                    }}
-                    · 推理{{ supported(m.reasoning) }} · JSON
-                    {{ supported(m.json) }} · {{ money(m.price) }}</small
-                  >
-                </div>
-                <Check v-if="draft.model === m.id" />
-              </button>
-            </div>
-            <button
-              v-if="list.length > limit"
-              class="text"
-              @click="limit += 80"
-            >
-              显示更多（{{ list.length - limit }}）
-            </button>
-            <p class="empty-model" v-if="!list.length">
-              这里还没有可选模型。可刷新列表，或在上方直接输入模型 ID。
-            </p>
-            <p v-if="!editing">选择后立即切换当前供应商和模型。</p>
-          </template>
-          <template v-else-if="panel === 'delete'">
-            <p class="wrap">
-              删除「{{
-                draft.name
-              }}」及其本地密钥、目录和偏好。保留翻译记忆、历史用量和迁移备份。{{
-                draft.id === active?.id ? "删除后需要手动选择其他账号。" : ""
-              }}
-            </p>
-          </template>
-          <template v-else-if="panel === 'test'">
-            <p class="wrap">
-              向 {{ draft.name }} 的
-              {{ draft.model }} 发送一条内置技能样本。将消耗 Token
-              或订阅额度，不发送个人译稿。
-            </p>
-            <p class="mono example">
-              [OnSucceedAttack] [Laceration] 횟수 2 증가
-            </p>
-          </template>
-          <template v-else-if="panel === 'result' && test">
-            <b class="wrap">{{ draft.name }} · {{ draft.model }}</b>
-            <p class="example wrap">{{ test.source }}</p>
-            <p class="example wrap">{{ test.cn }}</p>
-            <p class="bar">
-              <CircleAlert v-if="test.issues?.length" /><CheckCircle2
-                v-else
-              />{{ test.issues?.join(" · ") || "通过结构检查" }}
-            </p>
-            <p>首字节 {{ test.first }} ms　总耗时 {{ test.ms }} ms</p>
-            <p>
-              输入 {{ test.input ?? "—" }}　输出
-              {{ test.output ?? "—" }} Token　{{
-                test.cost != null
-                  ? "约 " + test.cost.toFixed(6) + " " + test.currency
-                  : test.allowance != null
-                    ? "额度 " + test.allowance
-                    : "暂无费用估算"
-              }}
-            </p>
-          </template>
-          <template v-else-if="panel === 'usage'">
-            <b>{{ draft.name }}</b>
-            <p v-if="!usage.length">暂无调用记录。</p>
-            <article v-for="r in usage" class="usage-item">
-              <b class="wrap">{{ r.model }} · {{ r.calls }} 次响应</b>
-              <p>
-                输入 {{ r.input ?? "—" }} · 输出 {{ r.output ?? "—" }} · 缓存
-                {{ r.cached ?? "—" }} · 推理 {{ r.reasoning ?? "—" }}
-              </p>
-              <p>
-                {{
-                  r.cost == null
-                    ? "暂无估价"
-                    : "估算 " +
-                      r.cost.toFixed(6) +
-                      " " +
-                      (r.currency === "unknown"
-                        ? "（旧版未记币种）"
-                        : r.currency)
-                }}{{
-                  r.allowance != null
-                    ? " · 订阅用量 " + r.allowance.toFixed(6)
-                    : ""
-                }}
-              </p>
-            </article>
-            <p>统计按模型和币种区分。费用按当时单价估算，以平台账单为准。</p>
-          </template>
-        </template>
-        <div
-          class="service-footer"
-          v-if="
-            loading ||
-            problem ||
-            hint ||
-            ['edit', 'test', 'delete'].includes(panel)
-          "
-        >
-          <p class="bar wrap" role="status" v-if="loading">
-            <LoaderCircle class="spin" />{{
-              loading === "test" ? "正在翻译样本…" : "正在处理…"
+          <span class="mark"><ProviderLogo :kind="item.id" /></span
+          ><span class="grow"
+            ><b>{{ item.name }}</b
+            ><small>{{ item.search }}</small></span
+          ><ArrowRight />
+        </button>
+        <p v-if="!filtered.length">
+          找不到这个供应商，可以返回添加自定义服务。
+        </p>
+      </div>
+      <template v-if="draft">
+        <template v-if="panel === 'edit'">
+          <p class="service-hint">
+            {{
+              builtin?.note ||
+              "支持自建中转和本机服务。填写密钥后将请求所填地址的模型目录，请先确认域名。"
             }}
           </p>
-          <p v-else-if="problem" class="wrap warning" role="alert">
-            {{ problem }}
-          </p>
-          <p v-else-if="hint" class="wrap" role="status">{{ hint }}</p>
-          <div
-            class="bar end"
-            v-if="['edit', 'test', 'delete'].includes(panel)"
-          >
-            <button @click="close" :disabled="!!loading">取消</button>
-            <template v-if="panel === 'edit'"
-              ><button :disabled="!!loading" @click="store()">直接保存</button
-              ><button
-                class="primary"
-                :disabled="!!loading"
-                @click="store(true)"
-              >
-                测试并保存
-              </button></template
-            >
+          <div class="bar links" v-if="builtin">
             <button
-              class="primary"
-              v-if="panel === 'delete'"
+              v-for="[field, label] of [
+                ['home', '官网'],
+                ['key', '申请密钥'],
+                ['pricing', '计费说明'],
+              ]"
+              class="text"
               :disabled="!!loading"
-              @click="remove"
+              @click="invoke('link', { id: builtin.id, field })"
             >
-              确认删除
-            </button>
-            <button
-              class="primary"
-              v-if="panel === 'test'"
-              :disabled="!!loading"
-              @click="translate"
-            >
-              确认测试
+              {{ label }}<ArrowUpRight />
             </button>
           </div>
+          <fieldset :disabled="!!loading" class="service-fields">
+            <label
+              >显示名称<input
+                placeholder="例如 个人账号"
+                v-model="draft.name"
+                maxlength="56"
+            /></label>
+            <template v-if="!builtin">
+              <label
+                >接口协议<select
+                  v-model="draft.protocol"
+                  @change="resetBinding"
+                >
+                  <option value="openai">OpenAI Chat Completions</option>
+                  <option value="anthropic">Anthropic Messages</option>
+                </select></label
+              >
+              <label
+                >API 地址<input
+                  class="mono"
+                  placeholder="https://example.com/v1"
+                  v-model.trim="draft.endpoint"
+                  @input="resetBinding"
+              /></label>
+            </template>
+            <label v-else-if="Object.keys(builtin.regions).length"
+              >服务地域<select v-model="draft.endpoint" @change="resetBinding">
+                <option :value="builtin.endpoint">中国大陆</option>
+                <option v-for="(v, k) of builtin.regions" :value="v">
+                  {{ k }}
+                </option>
+              </select></label
+            >
+            <label v-if="draft.kind === 'bailian'"
+              >业务空间<input
+                v-model.trim="draft.workspace"
+                placeholder="可选 · Workspace ID"
+                @input="resetBinding"
+            /></label>
+            <label
+              >API Key
+              <div class="bar">
+                <input
+                  autocomplete="off"
+                  spellcheck="false"
+                  :type="reveal ? 'text' : 'password'"
+                  v-model.trim="secret"
+                  :placeholder="
+                    savedKey
+                      ? '已加密保存，留空保留'
+                      : builtin
+                        ? '粘贴密钥后自动获取模型'
+                        : '无认证的服务可留空'
+                  "
+                  @input="auto"
+                /><button
+                  class="text"
+                  @click="reveal = !reveal"
+                  :title="reveal ? '隐藏密钥' : '显示密钥'"
+                >
+                  <EyeOff v-if="reveal" /><Eye v-else /></button
+                ><button
+                  v-if="savedKey && !builtin"
+                  class="text"
+                  @click="
+                    clear = true;
+                    secret = '';
+                  "
+                >
+                  清除
+                </button>
+              </div></label
+            >
+            <label
+              >模型
+              <div class="bar">
+                <input
+                  v-model.trim="draft.model"
+                  :placeholder="
+                    draft.kind === 'volc'
+                      ? '模型或 ep-… 接入点'
+                      : '选择或手填模型 ID'
+                  "
+                /><button @click="open('model')">
+                  选择模型<ChevronDown />
+                </button></div
+            ></label>
+            <div class="bar inline-tools">
+              <small class="grow">{{ draft.models.length }} 个模型</small>
+              <button @click="discover()" class="text">
+                <RefreshCcw />获取模型列表
+              </button>
+              <button @click="discover(true)" class="text">
+                <Plug />测试连接
+              </button>
+            </div>
+            <p v-if="unavailable">未在目录中找到该 ID，仍可保存为手动模型。</p>
+            <p v-if="modelInfo">
+              {{ modelInfo.name }} ·
+              {{
+                modelInfo.context
+                  ? modelInfo.context.toLocaleString() + " 上下文"
+                  : "上下文未知"
+              }}
+              · {{ money(modelInfo.price) }}
+            </p>
+            <details>
+              <summary><SlidersHorizontal /> 限流、推理和计费</summary>
+              <p class="wrap" v-if="builtin">
+                {{ draft.endpoint }} ·
+                {{
+                  draft.protocol === "openai" ? "Chat Completions" : "Messages"
+                }}
+              </p>
+              <label
+                >并发上限<input
+                  min="1"
+                  :max="maxRequests"
+                  type="number"
+                  v-model.number="draft.concurrency"
+              /></label>
+              <label
+                >请求超时（秒）<input
+                  type="number"
+                  min="10"
+                  max="600"
+                  v-model.number="draft.timeout"
+              /></label>
+              <label
+                >每分钟请求<input
+                  type="number"
+                  min="0"
+                  v-model.number="draft.rpm"
+              /></label>
+              <label
+                >每分钟 Token<input
+                  type="number"
+                  min="0"
+                  v-model.number="draft.tpm"
+              /></label>
+              <p>
+                填 0 不限速。推理选项需模型支持，服务报错时可恢复服务默认值。
+              </p>
+              <label
+                >推理策略<select v-model="draft.reasoning">
+                  <option value="auto">自动 · 按模型适配</option>
+                  <option value="default">服务默认</option>
+                  <option value="off">关闭</option>
+                  <option value="low">低</option>
+                  <option value="high">高</option>
+                </select></label
+              >
+              <label v-if="draft.model"
+                >自定义单价<input
+                  class="switch"
+                  type="checkbox"
+                  :checked="!!currentPrice"
+                  @change="priceToggle"
+              /></label>
+              <template v-if="currentPrice"
+                ><label
+                  >计费单位<select v-model="currentPrice.currency">
+                    <option>CNY</option>
+                    <option>USD</option>
+                    <option value="quota">订阅额度</option>
+                  </select></label
+                >
+                <template v-if="currentPrice.currency !== 'quota'"
+                  ><label
+                    >输入单价<input
+                      type="number"
+                      min="0"
+                      step="any"
+                      v-model.number="currentPrice.input" /></label
+                  ><label
+                    >输出单价<input
+                      type="number"
+                      min="0"
+                      step="any"
+                      v-model.number="currentPrice.output" /></label></template
+              ></template>
+              <p>
+                按当前模型每百万 Token
+                设置。两项都大于零时估算费用，不含缓存折扣。
+              </p>
+            </details>
+          </fieldset>
+        </template>
+        <template v-else-if="panel === 'model'">
+          <button
+            v-if="query.trim() && !list.some((m) => m.id === query.trim())"
+            :disabled="!!loading"
+            class="manual"
+            @click="choose(query)"
+          >
+            使用手动 ID · {{ query.trim() }}
+          </button>
+          <div class="pick-line" v-for="m of list.slice(0, limit)" :key="m.id">
+            <button
+              class="text star"
+              :aria-label="
+                (draft.favorites.includes(m.id) ? '取消收藏 ' : '收藏 ') + m.id
+              "
+              :disabled="!!loading"
+              @click="favorite(m.id)"
+            >
+              <Star
+                :fill="draft.favorites.includes(m.id) ? 'currentColor' : 'none'"
+              />
+            </button>
+            <button
+              class="text model-line"
+              :disabled="!!loading"
+              @click="choose(m.id)"
+            >
+              <div class="grow">
+                <b>{{ m.name }}</b
+                ><small class="mono" v-if="m.id !== m.name">{{ m.id }}</small>
+                <small
+                  >{{
+                    m.context
+                      ? m.context.toLocaleString() + " 上下文"
+                      : "上下文未知"
+                  }}
+                  · 推理{{ supported(m.reasoning) }} · JSON
+                  {{ supported(m.json) }} · {{ money(m.price) }}</small
+                >
+              </div>
+              <Check v-if="draft.model === m.id" />
+            </button>
+          </div>
+          <button v-if="list.length > limit" class="text" @click="limit += 80">
+            显示更多（{{ list.length - limit }}）
+          </button>
+          <p class="empty-model" v-if="!list.length">
+            这里还没有可选模型。可刷新列表，或在上方直接输入模型 ID。
+          </p>
+          <p v-if="!editing">选择后立即切换当前供应商和模型。</p>
+        </template>
+        <template v-else-if="panel === 'delete'">
+          <p class="wrap">
+            删除「{{
+              draft.name
+            }}」及其本地密钥、目录和偏好。保留翻译记忆、历史用量和迁移备份。{{
+              draft.id === active?.id ? "删除后需要手动选择其他账号。" : ""
+            }}
+          </p>
+        </template>
+        <template v-else-if="panel === 'test'">
+          <p class="wrap">
+            向 {{ draft.name }} 的
+            {{ draft.model }} 发送一条内置技能样本。将消耗 Token
+            或订阅额度，不发送个人译稿。
+          </p>
+          <p class="mono example">[OnSucceedAttack] [Laceration] 횟수 2 증가</p>
+        </template>
+        <template v-else-if="panel === 'result' && test">
+          <b class="wrap">{{ draft.name }} · {{ draft.model }}</b>
+          <p class="example wrap">{{ test.source }}</p>
+          <p class="example wrap">{{ test.cn }}</p>
+          <p class="bar">
+            <CircleAlert v-if="test.issues?.length" /><CheckCircle2 v-else />{{
+              test.issues?.join(" · ") || "通过结构检查"
+            }}
+          </p>
+          <p>首字节 {{ test.first }} ms　总耗时 {{ test.ms }} ms</p>
+          <p>
+            输入 {{ test.input ?? "—" }}　输出
+            {{ test.output ?? "—" }} Token　{{
+              test.cost != null
+                ? "约 " + test.cost.toFixed(6) + " " + test.currency
+                : test.allowance != null
+                  ? "额度 " + test.allowance
+                  : "暂无费用估算"
+            }}
+          </p>
+        </template>
+        <template v-else-if="panel === 'usage'">
+          <b>{{ draft.name }}</b>
+          <p v-if="!usage.length">暂无调用记录。</p>
+          <article v-for="r in usage" class="usage-item">
+            <b class="wrap">{{ r.model }} · {{ r.calls }} 次响应</b>
+            <p>
+              输入 {{ r.input ?? "—" }} · 输出 {{ r.output ?? "—" }} · 缓存
+              {{ r.cached ?? "—" }} · 推理 {{ r.reasoning ?? "—" }}
+            </p>
+            <p>
+              {{
+                r.cost == null
+                  ? "暂无估价"
+                  : "估算 " +
+                    r.cost.toFixed(6) +
+                    " " +
+                    (r.currency === "unknown"
+                      ? "（旧版未记币种）"
+                      : r.currency)
+              }}{{
+                r.allowance != null
+                  ? " · 订阅用量 " + r.allowance.toFixed(6)
+                  : ""
+              }}
+            </p>
+          </article>
+          <p>统计按模型和币种区分。费用按当时单价估算，以平台账单为准。</p>
+        </template>
+      </template>
+      <div
+        class="service-footer"
+        v-if="
+          loading ||
+          problem ||
+          hint ||
+          ['edit', 'test', 'delete'].includes(panel)
+        "
+      >
+        <p class="bar wrap" role="status" v-if="loading">
+          <LoaderCircle class="spin" />{{
+            loading === "test" ? "正在翻译样本…" : "正在处理…"
+          }}
+        </p>
+        <p v-else-if="problem" class="wrap warning" role="alert">
+          {{ problem }}
+        </p>
+        <p v-else-if="hint" class="wrap" role="status">{{ hint }}</p>
+        <div class="bar end" v-if="['edit', 'test', 'delete'].includes(panel)">
+          <button @click="close" :disabled="!!loading">取消</button>
+          <template v-if="panel === 'edit'"
+            ><button :disabled="!!loading" @click="store()">直接保存</button
+            ><button class="primary" :disabled="!!loading" @click="store(true)">
+              测试并保存
+            </button></template
+          >
+          <button
+            class="primary"
+            v-if="panel === 'delete'"
+            :disabled="!!loading"
+            @click="remove"
+          >
+            确认删除
+          </button>
+          <button
+            class="primary"
+            v-if="panel === 'test'"
+            :disabled="!!loading"
+            @click="translate"
+          >
+            确认测试
+          </button>
         </div>
-      </section>
-    </div>
-  </Teleport>
+      </div>
+    </section>
+  </Overlay>
 </template>

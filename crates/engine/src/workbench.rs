@@ -1,6 +1,8 @@
 mod dictionary;
 use crate::providers::wire;
 mod memory;
+mod revision;
+pub use revision::{review, ReviewCache, Revision};
 pub mod planning;
 use neo_translation::{mechanics, protection::Protected};
 pub mod scheduler;
@@ -29,8 +31,11 @@ fn project_path(root: &Path) -> PathBuf {
     root.join("translations/current.json")
 }
 pub fn load(root: &Path) -> Result<Project> {
-    let mut project: Project =
-        serde_json::from_slice(&fs::read(project_path(root)).context("请先打开原文")?)?;
+    parse_draft(&fs::read(project_path(root)).context("请先打开原文")?)
+}
+
+fn parse_draft(bytes: &[u8]) -> Result<Project> {
+    let mut project: Project = serde_json::from_slice(bytes)?;
     if project.contexts.is_empty() {
         project.contexts = memory::contexts(&project.rows, &project.dict);
     }
@@ -163,13 +168,18 @@ pub fn from_path(root: &Path, path: &Path, c: &Config) -> Result<Project> {
     remember(root, &p)?;
     Ok(p)
 }
+// Drafts are machine-owned. Keep exports human-readable and reduce the bytes
+// touched on every edit. The same atomic write + sync path protects both.
+fn save_draft(root: &Path, p: &Project) -> Result<()> {
+    write(&project_path(root), &serde_json::to_vec(p)?)
+}
 pub fn remember(root: &Path, p: &Project) -> Result<()> {
     let previous = project_path(root);
     if previous.is_file() {
         let old = fs::read(&previous)?;
         write(&root.join("translations/previous.json"), &old)?;
     }
-    save(&previous, p)
+    save_draft(root, p)
 }
 pub fn demo(root: &Path) -> Result<Project> {
     let path = root.join("temp/EN_Skills_Example.json");
@@ -177,41 +187,46 @@ pub fn demo(root: &Path) -> Result<Project> {
         &path,
         &json!({"dataList":[{"id":1001,"levelList":[{"level":1,"name":"Resonance","desc":"At 10+ Speed, Coin Power +3","coinlist":[{"coindescs":[{"desc":"[OnSucceedAttack] Inflict 3 Tremor and +2 Tremor Count next turn"}]}]},{"level":4,"name":"Resonance","desc":"At 10+ Speed, Coin Power +4","coinlist":[{"coindescs":[{"desc":"[OnSucceedAttack] Inflict 4 Tremor and +3 Tremor Count next turn"}]}]}]}]}),
     )?;
-    let mut p = from_path(
-        root,
-        &path,
-        &Config {
-            game: String::new(),
-            ..Config::default()
-        },
-    )?;
+    let c = Config::default();
+    let mut p = parse(root, &path, &c, &Dictionary::new(&c))?;
+    p.dict.insert("OnSucceedAttack".into(), "命中时".into());
+    p.dict.insert("Vibration".into(), "震颤".into());
+    // All three languages are synthetic. The sample uses the production
+    // alignment labels, offline rules and checks, without a game installation.
     for row in &mut p.rows {
+        let high = row.label.contains("/levelList/=4/");
+        let power = if high { 4 } else { 3 };
+        let count = power - 1;
         if row.en == "Resonance" {
+            row.kr = "공명".into();
+            row.jp = "共鳴".into();
             row.cn = "共鸣".into();
-            row.method = "示例".into()
+            row.method = "示例".into();
         } else {
+            if row.en.starts_with("[OnSucceedAttack]") {
+                row.kr = format!(
+                    "[OnSucceedAttack] 다음 턴에 진동 {power} 부여, 진동 횟수 +{count} 증가"
+                );
+                row.jp = format!(
+                    "[OnSucceedAttack] 次のターンに振動{power}を付与し、振動回数を{count}増加"
+                );
+                row.hints.insert("Tremor".into(), "震颤".into());
+            } else {
+                row.kr = format!("속도가 10 이상이면, 코인 위력 +{power}");
+                row.jp = format!("速度が10以上なら、コイン威力 +{power}");
+                row.hints.insert("Speed".into(), "速度值".into());
+            }
             row.cn = rule(row).unwrap_or_default();
             row.method = "句型".into();
-            row.issues = validate(row, &row.cn, &p.dict)
         }
+        row.issues = validate(row, &row.cn, &p.dict)
     }
-    save(&project_path(root), &p)?;
+    p.contexts = memory::contexts(&p.rows, &p.dict);
+    remember(root, &p)?;
     Ok(p)
 }
 pub fn present(p: &Project) -> Value {
     json!({"file":p.relative,"rows":p.rows,"terms":p.dict.len(),"glossary":p.dict,"sample":p.file=="Skills_Example.json"})
-}
-pub fn review(root: &Path, c: &Config, i: usize, cn: &str) -> Result<Value> {
-    let mut p = load(root)?;
-    let row = p.rows.get_mut(i).context("记录失效")?;
-    row.cn = cn.into();
-    row.issues = validate(row, cn, &p.dict);
-    row.method = "人工".into();
-    if row.issues.is_empty() {
-        memory::review(&db(root)?, &p, c, i)?;
-    }
-    save(&project_path(root), &p)?;
-    Ok(present(&p))
 }
 fn endpoint(root: &Path, c: &Config) -> Result<(reqwest::Url, String)> {
     let url = wire::url(c)?;
@@ -319,16 +334,20 @@ pub fn translate(
     only: Option<usize>,
 ) -> Result<Value> {
     let mut p = load(root)?;
-    let mut pool = scheduler::Pool::new(c)?;
-    if online && only.is_none() {
-        let mut names = planning::Planner::default();
-        names.collect(&p);
-        names.resolve(root, c, j, &mut pool)?.apply(&mut p);
-    }
-    let p = scheduler::process(root, c, j, vec![p], online, only, &mut pool)?
-        .pop()
-        .unwrap();
-    save(&project_path(root), &p)?;
+    let p = if online {
+        let mut pool = scheduler::Pool::new(c)?;
+        if only.is_none() {
+            let mut names = planning::Planner::default();
+            names.collect(&p);
+            names.resolve(root, c, j, &mut pool)?.apply(&mut p);
+        }
+        scheduler::process(root, c, j, vec![p], true, only, &mut pool)?
+            .pop()
+            .unwrap()
+    } else {
+        scheduler::offline(root, c, j, p, only)?
+    };
+    save_draft(root, &p)?;
     Ok(present(&p))
 }
 pub fn export(root: &Path) -> Result<Value> {

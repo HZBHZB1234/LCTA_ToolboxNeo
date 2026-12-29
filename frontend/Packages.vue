@@ -9,7 +9,6 @@ import {
   Import,
   Trash2,
   ArrowLeftRight,
-  Type,
 } from "lucide-vue-next";
 import FontChooser from "./FontChooser.vue";
 import { current, type Status, type Action, type Language } from "./bridge";
@@ -50,8 +49,19 @@ watch(
 );
 </script>
 <template>
-  <div class="flow-page">
-    <h1>汉化管理</h1>
+  <div class="flow-page package-flow">
+    <div class="bar page-head">
+      <div class="grow">
+        <h1>汉化管理</h1>
+        <p>拖入语言包、字体或游戏目录即可预览操作。</p>
+      </div>
+      <button
+        :disabled="!!busy"
+        @click="emit('act', 'folder', { id: 'packages' })"
+      >
+        <FolderOpen />汉化库
+      </button>
+    </div>
     <section class="card active-pack">
       <div class="flow-row">
         <span class="flow-icon"><Package /></span>
@@ -113,22 +123,36 @@ watch(
       </div>
     </section>
     <section class="card flow-block">
-      <h2>获取汉化</h2>
-      <div class="flow-row choices">
+      <h2>获取汉化<small>安装成功后与启动器同步</small></h2>
+      <div class="sources">
         <button
-          v-for="[key, title] of sources"
+          v-for="([key, title], index) of sources"
+          :aria-label="title"
           :key="key"
           :aria-pressed="key === source"
           :disabled="!!busy"
           @click="source = key"
         >
-          <Check v-if="key === source" />{{ title }}
+          <span class="source-id"
+            >{{ ["AU", "LLC", "OP", "OP+", "ZIP"][index]
+            }}<Check v-if="key === source"
+          /></span>
+          <b>{{ title }}</b
+          ><small>{{
+            [
+              "完整预翻译包",
+              "中文文本",
+              "手机端 · 标准版",
+              "手机端 · 趣味版",
+              "离线导入",
+            ][index]
+          }}</small>
         </button>
       </div>
-      <div class="flow-row split">
+      <div class="flow-row sourceAction">
         <div class="grow">
-          <b>{{ option[2] }}</b>
-          <p>安装前自动备份。切换来源会在安装成功后生效。</p>
+          <b :key="source" class="ink-in">{{ option[2] }}</b>
+          <p>安装前自动备份，保留原语言包。</p>
         </div>
         <button
           v-if="['ourplay', 'fun'].includes(source)"
@@ -166,8 +190,8 @@ watch(
         {{ status.coverage.original }}
       </p>
     </section>
-    <section class="card flow-row">
-      <Type />
+    <section class="card flow-row fontChoice">
+      <span class="font-proof">Aa</span>
       <div class="grow">
         <b>汉化字体</b>
         <p>切换或安装时自动沿用</p>

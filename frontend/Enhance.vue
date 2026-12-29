@@ -11,6 +11,7 @@ const props = defineProps<{
   status: Status;
   form: Config;
   applying: boolean;
+  blocked: boolean;
   failure: string;
 }>();
 const emit = defineEmits<{
@@ -31,14 +32,15 @@ const toggles = [
 ] as const;
 </script>
 <template>
-  <div class="flow-page">
-    <div class="flow-row">
+  <div class="flow-page enhance-flow">
+    <div class="bar page-head">
       <h1 class="grow">文本增强</h1>
       <button v-if="!status.active" @click="emit('packages')">
         选择汉化包
       </button>
+      <button v-else class="text" @click="emit('packages')">汉化管理</button>
     </div>
-    <p role="status">
+    <p role="status" aria-label="增强应用状态">
       {{ current(status) }} ·
       {{
         applying
@@ -46,7 +48,9 @@ const toggles = [
           : failure
             ? "应用失败，" + failure
             : status.stylePending
-              ? "等待应用，游戏退出后将自动重试。"
+              ? blocked
+                ? "有未保存的译稿，保存后再应用增强。"
+                : "等待应用，游戏退出后将自动重试。"
               : status.active
                 ? "调整后自动应用，原始汉化包会保留。"
                 : "偏好将用于下次安装。"
@@ -57,17 +61,27 @@ const toggles = [
       {{ report.voices }} 条新增气泡 · {{ report.options }} 项事件说明
       {{ report.warning }}
     </div>
-    <section class="card flow-block">
+    <section class="card flow-block battle-options">
       <h2><SlidersHorizontal />战斗文本</h2>
       <div class="flow-grid">
         <label v-for="[key, title] in toggles" :key="key"
-          ><input type="checkbox" v-model="a[key]" />{{ title }}</label
+          ><input type="checkbox" class="switch" v-model="a[key]" />{{
+            title
+          }}</label
         >
         <label
-          ><input type="checkbox" v-model="form.highlight" />强调数值</label
+          ><input
+            type="checkbox"
+            class="switch"
+            v-model="form.highlight"
+          />强调数值</label
         >
         <label
-          ><input type="checkbox" v-model="form.spacing" />整理技能排版</label
+          ><input
+            type="checkbox"
+            class="switch"
+            v-model="form.spacing"
+          />整理技能排版</label
         >
       </div>
       <label class="flow-row" v-if="a.skills || a.ego"
@@ -94,7 +108,7 @@ const toggles = [
         >
       </div>
     </section>
-    <section class="card flow-block">
+    <section class="card flow-block bubble-options">
       <div class="flow-row">
         <h2 class="grow"><MessageSquare />战斗气泡</h2>
         <select aria-label="气泡颜色" v-model="a.bubble">
@@ -121,7 +135,7 @@ const toggles = [
         <input type="checkbox" class="switch" v-model="a.voices"
       /></label>
     </section>
-    <section class="card flow-block">
+    <section class="card flow-block event-options">
       <h2><BookOpen />事件与加载</h2>
       <label class="flow-row"
         ><div class="grow">

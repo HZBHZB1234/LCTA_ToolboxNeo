@@ -4,9 +4,12 @@ use super::*;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
+mod router;
+use router::Router;
 
 #[derive(Clone)]
 struct Batch {
+    preferred: Option<usize>,
     file: usize,
     ids: Vec<usize>,
     review: bool,
@@ -16,43 +19,66 @@ struct Batch {
 struct Session {
     remaining: usize,
     p: Project,
-    keys: Vec<String>,
+    keys: memory::Keys,
     copies: HashMap<String, Vec<usize>>,
 }
+struct Reservation {
+    at: Instant,
+    tokens: u64,
+    reconciled: bool,
+}
+
 #[derive(Default)]
 struct Limits {
-    window: VecDeque<(Instant, u64)>,
+    window: VecDeque<Reservation>,
     reserved: u64,
 }
 impl Limits {
-    fn admit(&mut self, c: &Config, mut cost: u64, now: Instant) -> bool {
-        if c.rpm == 0 && c.tpm == 0 {
-            return true;
-        }
+    fn expire(&mut self, now: Instant) {
         while self
             .window
             .front()
-            .is_some_and(|v| now.duration_since(v.0) >= Duration::from_secs(60))
+            .is_some_and(|v| now.duration_since(v.at) >= Duration::from_secs(60))
         {
-            self.reserved -= self.window.pop_front().unwrap().1;
+            self.reserved = self
+                .reserved
+                .saturating_sub(self.window.pop_front().unwrap().tokens);
         }
-        if c.rpm > 0 && self.window.len() as u64 >= c.rpm {
+    }
+    fn full(&self, c: &Config) -> bool {
+        (c.rpm > 0 && self.window.len() as u64 >= c.rpm) || (c.tpm > 0 && self.reserved >= c.tpm)
+    }
+    fn admit(&mut self, c: &Config, cost: u64, now: Instant) -> bool {
+        if c.rpm == 0 && c.tpm == 0 {
+            return true;
+        }
+        self.expire(now);
+        let tokens = if c.tpm == 0 { 0 } else { cost };
+        if self.full(c) || tokens > c.tpm.saturating_sub(self.reserved) {
             return false;
         }
-        if c.tpm > 0 {
-            cost = cost.min(c.tpm);
-            if self.reserved + cost > c.tpm {
-                return false;
-            }
-        }
-        self.window.push_back((now, cost));
-        self.reserved += cost;
+        self.window.push_back(Reservation {
+            at: now,
+            tokens,
+            reconciled: c.tpm == 0,
+        });
+        self.reserved += tokens;
         true
     }
     fn account(&mut self, sent: Instant, used: Option<u64>) {
-        if let (Some(entry), Some(n)) = (self.window.iter_mut().find(|x| x.0 == sent), used) {
-            self.reserved = self.reserved.saturating_sub(entry.1).saturating_add(n);
-            entry.1 = n
+        let Some(n) = used else { return };
+        // Many replies can arrive out of order. The admission window is sorted
+        // by send time, so a late response need not scan every request.
+        let i = self.window.partition_point(|v| v.at < sent);
+        if let Some(entry) = self
+            .window
+            .range_mut(i..)
+            .take_while(|v| v.at == sent)
+            .find(|v| !v.reconciled)
+        {
+            self.reserved = self.reserved.saturating_sub(entry.tokens).saturating_add(n);
+            entry.tokens = n;
+            entry.reconciled = true;
         }
     }
 }
@@ -94,6 +120,7 @@ fn plan(p: &Project, todo: &[usize], idx: usize, q: &mut VecDeque<Batch>, c: &Co
             end += 1;
         }
         q.push_back(Batch {
+            preferred: None,
             file: idx,
             ids: todo[at..end].to_vec(),
             review: false,
@@ -103,48 +130,48 @@ fn plan(p: &Project, todo: &[usize], idx: usize, q: &mut VecDeque<Batch>, c: &Co
         at = end
     }
 }
-fn seed(
-    p: Project,
+fn resolve_rows(
+    p: &mut Project,
     c: &Config,
     j: &Job,
     db: &mut rusqlite::Connection,
     only: Option<usize>,
-    file: usize,
-    q: &mut VecDeque<Batch>,
-) -> Result<Session> {
-    let mut p = p;
-    let keys = memory::keys(db, &p, c, j)?;
-    let mut todo = vec![];
-    let mut copies = HashMap::<String, Vec<usize>>::new();
-    if let Some(ix) = only {
-        ensure!(ix < p.rows.len(), "记录不存在")
-    }
-    for (i, u) in p.rows.iter_mut().enumerate() {
+    mut unresolved: impl FnMut(usize, &str),
+) -> Result<memory::Keys> {
+    let keys = memory::keys(db, p, c, j, only)?;
+    let (mut hits, mut rules) = (0, 0);
+    // One read snapshot per document keeps simultaneous model writes from
+    // changing the lookup order half way through the same file.
+    let snapshot = db.transaction()?;
+    let mut reader = memory::Reader::new(&snapshot)?;
+    for i in keys.range.clone() {
         j.check()?;
-        if let Some(ix) = only {
-            if i != ix {
-                continue;
-            }
-        } else if !u.cn.is_empty() && u.issues.is_empty() {
+        let u = &mut p.rows[i];
+        if only.is_none() && !u.cn.is_empty() && u.issues.is_empty() {
             continue;
         }
         let k = &keys[i];
         if only.is_none() {
-            let mut cached = memory::lookup(db, k)?;
+            let mut cached = reader.lookup(k)?;
             for alt in &c.routes {
-                if cached.is_some() {
+                if cached.is_some() || reader.empty() {
                     break;
                 }
-                cached = memory::lookup(
-                    db,
-                    &memory::scoped_key(&p.relative, &p.contexts, &p.chapter, alt, u)?,
-                )?;
+                cached = reader.lookup(&memory::scoped_key(
+                    &p.relative,
+                    &p.contexts,
+                    &p.chapter,
+                    alt,
+                    u,
+                )?)?;
             }
             if let Some(cn) = cached {
                 u.cn = cn;
+                hits += 1;
                 u.method = "记忆".into()
             } else if let Some(cn) = rule(u) {
                 u.cn = cn;
+                rules += 1;
                 u.method = if mechanics::known_name(u).is_some() {
                     "统一译名"
                 } else {
@@ -155,14 +182,67 @@ fn seed(
         }
         u.issues = validate(u, &u.cn, &p.dict);
         if only.is_some() || !u.issues.is_empty() {
-            let ids = copies.entry(k.clone()).or_default();
-            if ids.is_empty() {
-                todo.push(i)
-            }
-            ids.push(i)
+            unresolved(i, k);
         }
     }
+    drop(reader);
+    snapshot.commit()?;
+    if p.file != "@names" {
+        j.traffic.memory.fetch_add(hits, Ordering::Relaxed);
+        j.traffic.rules.fetch_add(rules, Ordering::Relaxed);
+    }
+    Ok(keys)
+}
+
+// No Tokio worker threads, HTTP client, duplicate map or batch plan offline.
+pub(super) fn offline(
+    root: &Path,
+    c: &Config,
+    j: &Job,
+    mut p: Project,
+    only: Option<usize>,
+) -> Result<Project> {
+    resolve_rows(&mut p, c, j, &mut db(root)?, only, |_, _| {})?;
+    j.check()?;
+    Ok(p)
+}
+
+fn seed(
+    mut p: Project,
+    c: &Config,
+    j: &Job,
+    db: &mut rusqlite::Connection,
+    only: Option<usize>,
+    file: usize,
+    q: &mut VecDeque<Batch>,
+) -> Result<Session> {
+    let mut todo = vec![];
+    let mut copies = HashMap::<String, Vec<usize>>::new();
+    let keys = resolve_rows(&mut p, c, j, db, only, |i, k| {
+        let ids = copies.entry(k.to_owned()).or_default();
+        if ids.is_empty() {
+            todo.push(i)
+        }
+        ids.push(i)
+    })?;
+    let start = q.len();
     plan(&p, &todo, file, q, c);
+    // Small projects may fit a single request. Distribute distinct rows,
+    // never copies of the same request, to the explicitly enabled workers.
+    if c.parallel && !c.routes.is_empty() {
+        let target = (1 + c.routes.len()).min(todo.len());
+        while q.len() - start < target {
+            let Some(i) = (start..q.len()).max_by_key(|i| q[*i].ids.len()) else {
+                break;
+            };
+            if q[i].ids.len() < 2 {
+                break;
+            }
+            let mut part = q[i].clone();
+            part.ids = q[i].ids.split_off(part.ids.len() / 2);
+            q.insert(i + 1, part);
+        }
+    }
     Ok(Session {
         remaining: todo.len(),
         p,
@@ -172,7 +252,7 @@ fn seed(
 }
 enum Save {
     Usage(Arc<Config>, Value),
-    Rows(Vec<String>, Vec<Unit>),
+    Rows(Vec<(String, String)>),
 }
 fn writer(root: &Path, _c: &Config, _j: &Job, rx: std::sync::mpsc::Receiver<Save>) -> Result<()> {
     let mut db = db(root)?;
@@ -187,9 +267,11 @@ fn writer(root: &Path, _c: &Config, _j: &Job, rx: std::sync::mpsc::Receiver<Save
         for msg in pending {
             match msg {
                 Save::Usage(cfg, value) => record(&tx, &cfg, &value)?,
-                Save::Rows(keys, rows) => {
-                    memory::insert(&tx, &keys, &rows, 0..rows.len(), &Job::default())?
-                }
+                Save::Rows(rows) => memory::insert(
+                    &tx,
+                    rows.iter().map(|(key, text)| (key.as_str(), text.as_str())),
+                    &Job::default(),
+                )?,
             }
         }
         tx.commit()?;
@@ -309,17 +391,24 @@ fn metrics(
     done: usize,
     total: usize,
     start: Instant,
-    cfg: &Config,
+    router: &Router,
 ) {
+    let cfg = &router.first().current;
+    router.publish(j);
     let seconds = start.elapsed().as_secs_f64().max(0.001);
     let speed = done as f64 / seconds;
     let percent = if total == 0 { 100 } else { done * 100 / total };
     *j.stats.lock().unwrap() = json!({"completed":done,"total":total,"active":active,"limit":limit,"speed":speed,"eta":if speed>0.{Some(((total-done)as f64/speed).ceil() as u64)}else{None}});
+    let target = if router.lanes.len() > 1 && router.parallel {
+        format!(
+            "{} 个模型并行",
+            router.lanes.iter().filter(|l| !l.disabled).count()
+        )
+    } else {
+        format!("{} · {}", cfg.account_name, cfg.model)
+    };
     j.set(
-        &format!(
-            "{} · {} · {done}/{total} · 并发 {active}/{limit} · {} 文件",
-            cfg.account_name, cfg.model, file_count
-        ),
+        &format!("{target} · {done}/{total} · 并发 {active}/{limit} · {file_count} 文件"),
         percent as u32,
     )
 }
@@ -331,7 +420,7 @@ async fn pump(
     q: &mut VecDeque<Batch>,
     feed: Option<&Feed>,
     tx: &std::sync::mpsc::SyncSender<Save>,
-    lane: &mut Lane,
+    router: &mut Router,
 ) -> Result<()> {
     if q.is_empty() && feed.is_none() {
         return Ok(());
@@ -339,10 +428,6 @@ async fn pump(
     #[cfg(test)]
     let trace = root.join("trace").is_dir();
     let primary = c;
-    let mut switching = None::<String>;
-    let mut failures = 0usize;
-    let mut limited_rounds = 0;
-    let mut throttled = false;
     let mut tasks = JoinSet::new();
     // This marker is released as soon as dispatch stops, before disk flush and draft saving.
     struct Dispatch<'a>(&'a Job);
@@ -354,7 +439,7 @@ async fn pump(
     j.dispatching.store(true, Ordering::Release);
     let _dispatch = Dispatch(j);
     let start = Instant::now();
-    let mut total: usize = states.values().map(|s| s.p.rows.len()).sum();
+    let mut total: usize = states.values().map(|s| s.keys.range.len()).sum();
     let pending: usize = q
         .iter()
         .map(|b| {
@@ -368,121 +453,57 @@ async fn pump(
 
     let mut n = states.len();
     let mut eof = feed.is_none();
+    let mut next_update = start;
     loop {
         j.check()?;
-        // Drain already paid requests before handing unsent work to the next account.
-        if tasks.is_empty() {
-            if let Some(reason) = switching.take() {
-                lane.advance(primary, j, reason)?;
-                failures = 0;
-                limited_rounds = 0;
-                throttled = false;
-                for b in q.iter_mut() {
-                    b.attempt = 0;
-                    b.ready = Instant::now();
-                }
-            }
-            if lane.target.is_none() {
-                let cfg = lane.current.as_ref();
-                match Target::open(root, cfg) {
-                    Ok(t) => {
-                        lane.target = Some(Arc::new(t));
-                    }
-                    Err(e) if lane.index < primary.routes.len() => {
-                        switching = Some(e.to_string());
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-        }
-        let c = lane.current.as_ref();
-        let target = lane.target.as_ref().context("尚未连接供应商")?;
-        target.check(c)?;
-        let http = &lane.http;
-        let limit = lane.window;
-        let limits = &mut lane.limits;
-        let rate_delay = lane.delay;
-        if Instant::now() >= rate_delay {
-            throttled = false;
-        }
-        if switching.is_none() {
-            if let Some(f) = feed {
-                while !eof && states.len() < (limit + 8).min(512) && q.len() < (limit * 3).min(8192)
-                {
-                    j.check()?;
-                    match f.input.try_recv() {
-                        Ok(next) => {
-                            let (i, s, batches) = next?;
-                            n += 1;
-                            total += s.p.rows.len();
-                            done += s.p.rows.len() - s.copies.values().map(Vec::len).sum::<usize>();
-                            if s.remaining == 0 {
-                                f.finish(i, s.p)?
-                            } else {
-                                states.insert(i, s);
-                                q.extend(batches)
-                            }
+        let limit = router.limit();
+        if let Some(f) = feed {
+            while !eof && states.len() < (limit + 8).min(512) && q.len() < (limit * 3).min(8192) {
+                j.check()?;
+                match f.input.try_recv() {
+                    Ok(next) => {
+                        let (i, s, batches) = next?;
+                        n += 1;
+                        total += s.p.rows.len();
+                        done += s.p.rows.len() - s.copies.values().map(Vec::len).sum::<usize>();
+                        if s.remaining == 0 {
+                            f.finish(i, s.p)?
+                        } else {
+                            states.insert(i, s);
+                            q.extend(batches)
                         }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => eof = true,
                     }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => eof = true,
                 }
-            }
-            let mut attempts = q.len();
-            while attempts > 0 && tasks.len() < limit && rate_delay <= Instant::now() {
-                attempts -= 1;
-                let b = q.pop_front().unwrap();
-                if b.ready > Instant::now() {
-                    q.push_back(b);
-                    continue;
-                }
-                j.check()?;
-                let p = &states[&b.file].p;
-                let body = payload(c, p, &b.ids, b.review);
-                let cost = if c.tpm == 0 {
-                    0
-                } else {
-                    (tokens(&body.to_string())
-                        + b.ids
-                            .iter()
-                            .map(|i| tokens(p.rows[*i].source()) + 18)
-                            .sum::<usize>()) as u64
-                };
-                if c.tpm > 0 && cost > c.tpm && b.ids.len() > 1 {
-                    split(q, b);
-                    continue;
-                }
-                ensure!(
-                    c.tpm == 0 || cost <= c.tpm,
-                    "单条输入超出每分钟 Token 预算，请提高上限"
-                );
-                let sent = Instant::now();
-                if !limits.admit(c, cost, sent) {
-                    if c.tpm > 0 && (c.rpm == 0 || limits.window.len() < c.rpm as usize) {
-                        q.push_back(b);
-                        attempts = attempts.min(8);
-                        continue;
-                    }
-                    q.push_front(b);
-                    break;
-                }
-                j.check()?;
-                tasks.spawn(send(http.clone(), target.clone(), body, b, sent));
             }
         }
-        metrics(j, n, tasks.len(), limit, done, total, start, c);
+        router.dispatch(root, primary, j, states, q, &mut tasks)?;
+        // A streaming feeder can wake the coordinator every millisecond.
+        // Serialize progress at most ten times a second, plus the final sample.
+        if Instant::now() >= next_update || (tasks.is_empty() && q.is_empty() && eof) {
+            metrics(
+                j,
+                n,
+                tasks.len(),
+                router.limit(),
+                done,
+                total,
+                start,
+                router,
+            );
+            next_update = Instant::now() + Duration::from_millis(100);
+        }
 
         if tasks.is_empty() {
             if q.is_empty() && eof {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(if eof || !q.is_empty() {
-                25
-            } else {
-                1
-            }))
-            .await;
+            let idle = if eof || !q.is_empty() { 25 } else { 1 };
+            tokio::select! {
+                _=j.wake.notified()=>{},
+                _=tokio::time::sleep(Duration::from_millis(idle))=>{}
+            }
             continue;
         }
         let tick = if !eof && tasks.len() < limit && q.is_empty() {
@@ -493,15 +514,23 @@ async fn pump(
         let completed = tokio::select! {v=tasks.join_next()=>v,
         _=j.wake.notified()=>continue,
         _=tokio::time::sleep(Duration::from_millis(tick))=>continue};
-        let Response {
-            mut batch,
-            sent,
-            retry,
-            fatal,
-            status,
-            result,
-        } = completed.unwrap()?;
+        let (
+            worker,
+            Response {
+                mut batch,
+                sent,
+                retry,
+                fatal,
+                status,
+                result,
+            },
+        ) = completed.unwrap()?;
         j.check()?;
+        let can_retire = router.can_retire(worker, primary);
+        let lane = &mut router.lanes[worker];
+        lane.complete(sent, result.is_ok());
+        let chosen = lane.current.clone();
+        let c = chosen.as_ref();
         let decoded = match result {
             Ok(reply) => {
                 #[cfg(test)]
@@ -511,11 +540,26 @@ async fn pump(
                         json!({"file":states[&batch.file].p.relative,"audit":batch.review,"model":reply["model"],"rows":batch.ids.len(),"in":reply["usage"]["prompt_tokens"],"out":reply["usage"]["completion_tokens"],"reasoning":reply["usage"]["completion_tokens_details"]["reasoning_tokens"],"duration":sent.elapsed().as_secs_f64()})
                     );
                 }
-                limits.account(sent, reply["usage"]["total_tokens"].as_u64());
-                failures = 0;
-                if !throttled && Instant::now() >= lane.delay {
+                let usage = &reply["usage"];
+                let total_tokens = usage["total_tokens"].as_u64();
+                if c.tpm > 0 {
+                    lane.limits.account(sent, total_tokens);
+                }
+                j.traffic.replies.fetch_add(1, Ordering::Relaxed);
+                let tokens = total_tokens.unwrap_or_else(|| {
+                    usage["prompt_tokens"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .saturating_add(usage["completion_tokens"].as_u64().unwrap_or(0))
+                });
+                j.traffic
+                    .tokens
+                    .fetch_add(tokens as usize, Ordering::Relaxed);
+                lane.tokens(tokens);
+                lane.failures = 0;
+                if !lane.throttled && Instant::now() >= lane.delay {
                     lane.window = (lane.window + 1).min(c.concurrency.clamp(1, 4096));
-                    limited_rounds = 0;
+                    lane.limited_rounds = 0;
                 }
                 tx.send(Save::Usage(lane.current.clone(), reply["usage"].clone()))
                     .map_err(|_| anyhow!("用量记录失败"))?;
@@ -524,12 +568,13 @@ async fn pump(
             Err(e) => {
                 let too_large = status == 413;
                 let temporary = matches!(status, 0 | 408 | 429 | 500..=599);
-                if switching.is_some() && (temporary || matches!(status, 401..=404 | 451)) {
+                if lane.disabled && (temporary || matches!(status, 401..=404 | 451)) {
                     q.push_back(batch);
                     continue;
                 }
-                if matches!(status, 401..=404 | 451) && lane.index < primary.routes.len() {
-                    switching = Some(format!("HTTP {status}"));
+                if matches!(status, 401..=404 | 451) && can_retire {
+                    router.retire(worker, primary, j, format!("HTTP {status}"))?;
+                    batch.attempt = 0;
                     q.push_back(batch);
                     continue;
                 }
@@ -538,22 +583,29 @@ async fn pump(
                 }
                 let limited = status == 429;
                 if temporary {
-                    failures += 1;
-                    if limited && !throttled {
-                        limited_rounds += 1;
-                        throttled = true;
-                        lane.window = (limit / 2).max(1);
+                    lane.failures += 1;
+                    if limited && !lane.throttled {
+                        lane.limited_rounds += 1;
+                        lane.throttled = true;
+                        lane.window = (lane.window / 2).max(1);
                     }
-                    if (limited && (limited_rounds >= 3 || retry > 120)
-                        || !limited && failures >= 3
+                    if (limited && (lane.limited_rounds >= 3 || retry > 120)
+                        || !limited && lane.failures >= 3
                         || batch.attempt >= 3)
-                        && lane.index < primary.routes.len()
+                        && can_retire
                     {
-                        switching = Some(if status == 0 {
-                            "网络故障".into()
-                        } else {
-                            format!("HTTP {status}")
-                        });
+                        router.retire(
+                            worker,
+                            primary,
+                            j,
+                            if status == 0 {
+                                "网络故障".into()
+                            } else {
+                                format!("HTTP {status}")
+                            },
+                        )?;
+                        batch.attempt = 0;
+                        batch.ready = Instant::now();
                         q.push_back(batch);
                         continue;
                     }
@@ -591,8 +643,7 @@ async fn pump(
         };
         let s = states.get_mut(&batch.file).unwrap();
         let mut review = vec![];
-        let mut keys = vec![];
-        let mut rows = vec![];
+        let mut rows = Vec::with_capacity(batch.ids.len());
         for &i in &batch.ids {
             let u = &mut s.p.rows[i];
             let restored = Protected::new(u.source()).restore(&out[&i]);
@@ -633,23 +684,26 @@ async fn pump(
             let key = &s.keys[i];
             done += s.copies[key].len();
             if u.issues.is_empty() {
-                keys.push(if lane.index == 0 {
+                let stored_key = if worker == 0 {
                     key.clone()
                 } else {
                     memory::scoped_key(&s.p.relative, &s.p.contexts, &s.p.chapter, c, u)?
-                });
-                rows.push(u.clone());
+                };
+                rows.push((stored_key, u.cn.clone()));
             }
-            let cn = u.cn.clone();
-            for &target in s.copies[key].iter().skip(1) {
-                let copy = &mut s.p.rows[target];
-                copy.cn = cn.clone();
-                copy.method = "同组复用".into();
-                copy.issues = validate(copy, &cn, &s.p.dict);
+            if s.copies[key].len() > 1 {
+                let cn = u.cn.clone();
+                for &target in s.copies[key].iter().skip(1) {
+                    let copy = &mut s.p.rows[target];
+                    copy.cn.clone_from(&cn);
+                    copy.method = "同组复用".into();
+                    copy.issues = validate(copy, &cn, &s.p.dict);
+                }
             }
         }
+        router.record(worker, &batch, &s.p);
         if !rows.is_empty() {
-            tx.send(Save::Rows(keys, rows))
+            tx.send(Save::Rows(rows))
                 .map_err(|_| anyhow!("译文写入队列已关闭"))?;
         }
         if s.remaining == 0 {
@@ -697,7 +751,7 @@ pub(super) fn process(
                 &mut q,
                 None,
                 &tx,
-                &mut pool.lane,
+                &mut pool.router,
             ));
             drop(tx);
             handle.join().map_err(|_| anyhow!("数据库线程中断"))??;
@@ -713,7 +767,7 @@ pub(super) fn process(
                     }
                 }
                 if s.p.file != "@names" {
-                    save(&project_path(root), &s.p)?;
+                    save_draft(root, &s.p)?;
                 }
             }
             return Err(e);
@@ -723,51 +777,9 @@ pub(super) fn process(
         .map(|n| states.remove(&n).unwrap().p)
         .collect())
 }
-struct Lane {
-    index: usize,
-    current: Arc<Config>,
-    target: Option<Arc<Target>>,
-    limits: Limits,
-    window: usize,
-    delay: Instant,
-    http: reqwest::Client,
-}
-impl Lane {
-    fn new(c: &Config, index: usize) -> Result<Self> {
-        let mut builder = reqwest::Client::builder();
-        if c.endpoint.starts_with("http://") {
-            builder = builder.no_proxy().tls_built_in_root_certs(false)
-        }
-        let ceiling = c.concurrency.clamp(1, 4096);
-        let http = builder
-            .timeout(Duration::from_secs(c.timeout.clamp(10, 600)))
-            .pool_max_idle_per_host(ceiling)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            index,
-            current: Arc::new(c.clone()),
-            target: None,
-            limits: Limits::default(),
-            window: ceiling.min(32),
-            delay: Instant::now(),
-            http,
-        })
-    }
-    fn advance(&mut self, primary: &Config, j: &Job, reason: String) -> Result<()> {
-        let next = primary
-            .routes
-            .get(self.index)
-            .context("所有供应商均不可用")?;
-        let event = json!({"from":self.current.account_name,"to":next.account_name,"model":next.model,"reason":reason,"concurrency":next.concurrency});
-        j.events.lock().unwrap().push(event);
-        *self = Self::new(next, self.index + 1)?;
-        Ok(())
-    }
-}
 pub struct Pool {
     rt: tokio::runtime::Runtime,
-    lane: Lane,
+    router: Router,
 }
 impl Pool {
     pub fn new(c: &Config) -> Result<Self> {
@@ -776,7 +788,7 @@ impl Pool {
                 .worker_threads(3)
                 .enable_all()
                 .build()?,
-            lane: Lane::new(c, 0)?,
+            router: Router::new(c)?,
         })
     }
 }
@@ -850,7 +862,7 @@ where
             &mut VecDeque::new(),
             Some(&f),
             &tx,
-            &mut pool.lane,
+            &mut pool.router,
         ));
         drop(f);
         drop(tx);

@@ -300,3 +300,71 @@ fn same_skill_reuses_identical_coin_text_across_levels() -> Result<()> {
     assert_eq!(key(&p, &c, &p.rows[3])?, key(&next, &c, &next.rows[3])?);
     Ok(())
 }
+
+#[test]
+fn reader_refreshes_between_documents() -> Result<()> {
+    let (temp, _) = fixture()?;
+    let mut db = storage::db(temp.path())?;
+    db.execute("DELETE FROM memory", [])?;
+    let other = storage::db(temp.path())?;
+    {
+        let tx = db.transaction()?;
+        let mut reader = Reader::new(&tx)?;
+        assert!(reader.empty());
+        other.execute("INSERT INTO memory VALUES('one','甲',0)", [])?;
+        assert_eq!(reader.lookup("one")?, None);
+    }
+    let mut reader = Reader::new(&db)?;
+    assert_eq!(reader.lookup("one")?.as_deref(), Some("甲"));
+    assert_eq!(reader.lookup("missing")?, None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "synthetic document read comparison, no fixed timing threshold"]
+fn compare_memory_readers() -> Result<()> {
+    let (temp, _) = fixture()?;
+    let mut conn = storage::db(temp.path())?;
+    let inputs: Vec<_> = (0..10_000).map(|i| format!("key-{i}")).collect();
+    let tx = conn.transaction()?;
+    for key in inputs.iter().step_by(2) {
+        tx.execute("INSERT INTO memory VALUES(?1,'打开',0)", [key])?;
+    }
+    tx.commit()?;
+    let (mut previous, mut snapshot) = (vec![], vec![]);
+    for round in 0..8 {
+        for reuse in [round % 2 == 0, round % 2 != 0] {
+            let start = std::time::Instant::now();
+            let mut hits = 0;
+            if reuse {
+                let tx = conn.transaction()?;
+                let mut reader = Reader::new(&tx)?;
+                for key in &inputs {
+                    hits += usize::from(reader.lookup(key)?.is_some())
+                }
+                drop(reader);
+                tx.commit()?;
+            } else {
+                for key in &inputs {
+                    let value: Option<String> = conn
+                        .prepare_cached("SELECT cn FROM memory WHERE k=?1")?
+                        .query_row([key], |r| r.get(0))
+                        .optional()?;
+                    hits += usize::from(value.is_some())
+                }
+            }
+            assert_eq!(hits, 5000);
+            if round > 0 {
+                let timings = if reuse { &mut snapshot } else { &mut previous };
+                timings.push(start.elapsed())
+            }
+        }
+    }
+    previous.sort();
+    snapshot.sort();
+    println!(
+        "10k memory lookups / 50% hits, median: per-row {:?}, document {:?}",
+        previous[3], snapshot[3]
+    );
+    Ok(())
+}

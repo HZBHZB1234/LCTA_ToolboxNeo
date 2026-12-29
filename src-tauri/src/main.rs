@@ -37,20 +37,29 @@ use neo_engine::{stamp, workbench, Job};
 use storage::*;
 
 struct App {
+    revisions: Arc<Mutex<workbench::ReviewCache>>,
     root: PathBuf,
     running: Mutex<Option<Arc<Job>>>,
     dropped: Mutex<Option<(String, PathBuf)>>,
 }
-fn snapshot(root: &Path, c: &Config) -> Result<Value> {
+fn snapshot(root: &Path, include_fonts: bool) -> Result<Value> {
+    let (config, service) = providers::snapshot(root, saved_config(root)?)?;
+    let c = &config;
     let conn = db(root)?;
     let mut q = conn.prepare("SELECT at,name,msg,ok FROM jobs ORDER BY id DESC LIMIT 60")?;
     let history=q.query_map([],|r|Ok(json!({"at":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"message":r.get::<_,String>(2)?,"ok":r.get::<_,bool>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let (usage, by_account) = providers::usage(&conn, c)?;
-    let service = providers::view(root)?;
     let mem: i64 = conn.query_row("SELECT count(*) FROM memory", [], |r| r.get(0))?;
-    let installed = lang(c)
+    let language = lang(c).ok();
+    let active = language
+        .as_ref()
+        .and_then(|p| read(&p.join("config.json")).ok())
+        .and_then(|v| v["lang"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let installed = language
+        .as_ref()
         .map(|p| {
-            list(&p)
+            list(p)
                 .into_iter()
                 .filter(|item| {
                     p.join(item).join("Font").is_dir()
@@ -68,9 +77,41 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let bundles = read(&root.join("logs/bundles.json")).ok();
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
-    Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"stylePending":settings::pending(root,c),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
-    )
+    let draft_valid = gaps::check_draft(root, c).is_ok();
+    let mut data = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "stylePending":settings::pending(root,c),
+        "steamState":steam::status(root), "generated":gaps::generated(root,c).ok(),
+        "config": c, "root": root, "valid": language.is_some(),
+        "installed": installed, "active": active, "languages": languages,
+        "font": fonts::selected(root), "moved": root.join("database/cache-location.json").exists(),
+        "location": migration::cache(root).ok(),
+        "canUndo": read(&root.join("database/setup.json")).is_ok_and(|v| v["installed"] == active),
+        "memory": mem, "network": net, "cache": current,
+        "resumable": gaps::resumable(root,c),
+        "project": draft_valid && root.join("translations/current.json").exists(),
+        "previous": draft_valid && root.join("translations/previous.json").exists(),
+        "canApply": gaps::can_apply(root,c),
+        "steam": steam_arg()?
+    });
+    // Move the existing JSON trees instead of serializing entire catalogs twice.
+    data["services"] = service;
+    data["history"] = Value::Array(history);
+    data["usage"] = usage;
+    data["byAccount"] = Value::Array(by_account);
+    data["gaps"] = gaps.unwrap_or(Value::Null);
+    data["bundles"] = bundles.unwrap_or(Value::Null);
+    data["coverage"] = read(&root.join("logs/ourplay.json"))
+        .ok()
+        .map(|mut v| {
+            v["files"] = Value::Null;
+            v
+        })
+        .unwrap_or(Value::Null);
+    if include_fonts {
+        data["fonts"] = json!(fonts::system());
+    }
+    Ok(data)
 }
 fn steam_arg() -> Result<String> {
     Ok(format!(
@@ -187,7 +228,23 @@ fn select_installed(root: &Path, mut c: Config, r: Value) -> Result<Value> {
     save(&root.join("config.json"), &c)?;
     Ok(r)
 }
-fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -> Result<Value> {
+fn run(
+    root: &Path,
+    action: &str,
+    a: Value,
+    j: &Job,
+    dropped: Option<PathBuf>,
+    revisions: &Mutex<workbench::ReviewCache>,
+) -> Result<Value> {
+    if matches!(
+        action,
+        "demo" | "previous" | "open" | "drop" | "batch" | "translate" | "rules"
+    ) {
+        revisions.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
+    if action == "snapshot" {
+        return snapshot(root, a["fonts"] != false);
+    }
     let c = config(root)?;
     let _guard = if matches!(
         action,
@@ -258,7 +315,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             }
         }
         "provider" => providers::execute(root, &c, &a),
-        "snapshot" => snapshot(root, &c),
         "skip_update" => update::skip(root, id),
         "apply_update" => update::schedule(root, id),
         "save" => settings::patch(root, &c, &a["config"]),
@@ -288,6 +344,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         "folder" => {
             let dir = match id {
                 "output" => "translations/output",
+                "packages" => "packages",
                 "generated" => {
                     let folder = gaps::generated(root, &c)?;
                     let dir = root.join("translations/bases").join(folder);
@@ -297,7 +354,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
                 "notices" => "translations/notices",
                 "extract" => "cache/extracted",
                 "repacked" => "repacked",
-
                 "logs" => "logs",
                 _ => "",
             };
@@ -349,6 +405,16 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             action == "translate",
             a["index"].as_u64().map(|i| i as usize),
         ),
+        "review" if a.get("edits").is_some() => {
+            let mut a = a;
+            let edits = serde_json::from_value(a["edits"].take())?;
+            revisions.lock().unwrap_or_else(|p| p.into_inner()).save(
+                root,
+                &c,
+                a["file"].as_str().context("没有文件名")?,
+                edits,
+            )
+        }
         "review" => workbench::review(
             root,
             &c,
@@ -574,8 +640,15 @@ fn task(state: tauri::State<App>, cancel: bool) -> Value {
             j.stop.store(true, Ordering::Relaxed);
             j.wake.notify_one()
         }
-        let p = j.progress.lock().unwrap_or_else(|p| p.into_inner());
-        json!({"stats":*j.stats.lock().unwrap(),"stage":if let Some(last)=j.events.lock().unwrap().last(){format!("已回退 · {} · {}",last["reason"].as_str().unwrap_or_default(),p.0)}else{p.0.clone()},"percent":p.1,"cancel":j.stop.load(Ordering::Relaxed)})
+        let traffic = j.routing();
+        let (stage, percent) = j.progress.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let stage = if let Some(reason) = traffic["last"]["reason"].as_str() {
+            format!("已回退 · {reason} · {stage}")
+        } else {
+            stage
+        };
+        let stats = j.stats.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        json!({"stats":stats,"stage":stage,"percent":percent,"traffic":traffic,"cancel":j.stop.load(Ordering::Relaxed)})
     } else {
         Value::Null
     }
@@ -627,8 +700,15 @@ async fn execute(
         None
     };
     let applying = action == "apply_update";
+    let revisions = state.revisions.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let result = run(&root, &action, args, &j, path).map_err(|e| format!("{e:#}"));
+        let mut result =
+            run(&root, &action, args, &j, path, &revisions).map_err(|e| format!("{e:#}"));
+        if matches!(action.as_str(), "translate" | "batch" | "rules") {
+            if let Ok(data) = &mut result {
+                data["traffic"] = j.routing();
+            }
+        }
         if !matches!(
             action.as_str(),
             "snapshot"
@@ -692,7 +772,7 @@ fn start() -> Result<()> {
         return Ok(());
     }
     if args.first().is_some_and(|s| s == "--self-test") {
-        let s = snapshot(&root, &config(&root)?)?;
+        let s = snapshot(&root, false)?;
         save(
             &root.join("logs/self-test.json"),
             &json!({"ok":true,"valid":s["valid"],"version":env!("CARGO_PKG_VERSION")}),
@@ -707,9 +787,11 @@ fn start() -> Result<()> {
         .open(root.join("database/gui.lock"))?;
     _instance.try_lock().context("LCTA Neo 主窗口已在运行")?;
     let data = root.join("cache/webview");
+    let (background, theme) = window_theme(&root);
     let smoke = args.first().is_some_and(|s| s == "--ui-smoke");
     tauri::Builder::default()
         .manage(App {
+            revisions: Default::default(),
             root,
             running: Mutex::new(None),
             dropped: Mutex::new(None),
@@ -720,11 +802,13 @@ fn start() -> Result<()> {
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
+            .decorations(false)
+            .shadow(true)
+            .background_color(background)
+            .initialization_script(theme)
             .visible(!smoke)
             .data_directory(data)
             .title("LCTA Neo")
-            .decorations(false)
-            .shadow(true)
             .inner_size(1160., 770.)
             .min_inner_size(880., 610.)
             .center()
@@ -734,11 +818,14 @@ fn start() -> Result<()> {
             Ok(())
         })
         .on_window_event(|w, e| {
-            use tauri::Manager;
+            use tauri::{Emitter, Manager};
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = e {
                 if let [p] = paths.as_slice() {
                     *w.state::<App>().dropped.lock().unwrap() =
                         Some((stamp().to_string(), p.clone()));
+                    // The token is still checked and consumed by execute("drop").
+                    // Do not interpolate paths into script or poll the GUI when idle.
+                    let _ = w.emit_to("main", "neo-drop", ());
                 }
             }
         })

@@ -1,3 +1,12 @@
+import { computed, shallowReactive } from "vue";
+const surfaces = shallowReactive(new Set<HTMLDialogElement>());
+export const modalOpen = computed(() => surfaces.size > 0);
+export function register(dialog: HTMLDialogElement) {
+  surfaces.add(dialog);
+}
+export function unregister(dialog: HTMLDialogElement) {
+  surfaces.delete(dialog);
+}
 // A departing page can still be painted while its replacement receives focus.
 export function deactivate(el: Element) {
   if (

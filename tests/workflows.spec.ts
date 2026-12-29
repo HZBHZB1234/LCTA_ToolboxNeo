@@ -109,7 +109,7 @@ test("安装、增量补译与用户确认启用是三个独立阶段", async ({
   await expect(page.getByRole("dialog")).toContainText("LCTAAU");
   await button("继续").click();
   await expect(
-    page.getByText("LCTAAU 20261225", { exact: true }),
+    page.locator("main").getByText("LCTAAU 20261225", { exact: true }),
   ).toBeVisible();
   await go("翻译工作台");
   await expect(page.getByText("选择目录")).toHaveCount(0);
@@ -120,12 +120,18 @@ test("安装、增量补译与用户确认启用是三个独立阶段", async ({
   await button("继续").click();
   await expect(button("启用补译包")).toBeVisible();
   await expect(page.locator("textarea")).toHaveCount(0);
+  await button("选择范围 · 2 份").click();
+  await expect(page.getByRole("dialog")).toContainText("KR_UI.json");
+  await button("关闭").click();
+  await expect(button("启用补译包")).toBeVisible();
   await expect(
-    page.getByText("LCTAAU 20261225", { exact: true }),
+    page.locator("main").getByText("LCTAAU 20261225", { exact: true }),
   ).toBeVisible();
   await button("启用补译包").click();
   await button("继续").click();
-  await expect(page.getByText("LCTAAU 已补译", { exact: true })).toBeVisible();
+  await expect(
+    page.locator("main").getByText("LCTAAU 已补译", { exact: true }),
+  ).toBeVisible();
   const calls = await page.evaluate(() => (window as any).actions);
   expect(calls.map((x: any) => x.action)).toEqual([
     "fetch",

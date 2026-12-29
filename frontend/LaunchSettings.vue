@@ -36,10 +36,14 @@ function setPreload(on: boolean) {
 }
 </script>
 <template>
-  <div class="flow-page">
-    <div class="flow-row">
+  <div class="flow-page launch-flow">
+    <div class="bar page-head">
       <h1 class="grow">启动器</h1>
-      <button :disabled="busy || !status.valid" @click="emit('act', 'launch')">
+      <button
+        class="primary"
+        :disabled="busy || !status.valid"
+        @click="emit('act', 'launch')"
+      >
         <Play />启动游戏
       </button>
     </div>
@@ -118,7 +122,7 @@ function setPreload(on: boolean) {
         重新扫描资源
       </button>
     </div>
-    <section class="card flow-block">
+    <section class="card flow-block steam-options">
       <div class="flow-row">
         <h2 class="grow"><Link />从 Steam 启动时也生效</h2>
         <span class="pill">{{ stateLabel[state] }}</span>

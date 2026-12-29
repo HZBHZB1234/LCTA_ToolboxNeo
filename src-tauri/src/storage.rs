@@ -52,6 +52,19 @@ pub fn find_game() -> String {
         .map(|p| p.to_string_lossy().replace('/', "\\"))
         .unwrap_or_default()
 }
+// A small allow-list keeps user-provided strings out of initialization scripts.
+pub fn window_theme(root: &Path) -> (tauri::webview::Color, &'static str) {
+    use tauri::webview::Color;
+    let preference = read(&root.join("config.json")).unwrap_or(Value::Null);
+    match preference["theme"].as_str() {
+        Some("dark") => (Color(20, 23, 32, 255), "window.__NEO_THEME__ = 'dark';"),
+        Some("system") => (
+            Color(237, 239, 242, 255),
+            "window.__NEO_THEME__ = 'system';",
+        ),
+        _ => (Color(237, 239, 242, 255), "window.__NEO_THEME__ = 'light';"),
+    }
+}
 pub fn user_root() -> Result<PathBuf> {
     let root = PathBuf::from(std::env::var_os("APPDATA").context("未找到 APPDATA")?)
         .join("LCTA_ToolboxNeo");
@@ -73,6 +86,9 @@ pub fn user_root() -> Result<PathBuf> {
     Ok(root)
 }
 pub fn config(root: &Path) -> Result<Config> {
+    providers::effective(root, saved_config(root)?)
+}
+pub fn saved_config(root: &Path) -> Result<Config> {
     let p = root.join("config.json");
     let mut c = if p.exists() {
         let old = read(&p)?;
@@ -100,11 +116,12 @@ pub fn config(root: &Path) -> Result<Config> {
     } else {
         Config {
             game: find_game(),
+            theme: "light".into(),
             ..Config::default()
         }
     };
     c.credential = Some(key);
-    providers::effective(root, c)
+    Ok(c)
 }
 pub fn key(root: &Path, c: &Config) -> Result<String> {
     if !c.provider_id.is_empty() {

@@ -1,5 +1,4 @@
-import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
-import { appWindow } from "./window";
+import { computed, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import {
   defaultStyle,
   request,
@@ -10,6 +9,8 @@ import {
 
 const fields = [
   "theme",
+  "translation_canvas",
+  "command_palette",
   "mode",
   "lang",
   "short",
@@ -31,12 +32,23 @@ export function usePreferences(
   busy: Ref<Action | undefined>,
   refresh: () => Promise<void>,
   resetProject: () => void,
+  hasDrafts: () => boolean,
   report: (message: string, bad: boolean) => void,
 ) {
   let timer = 0;
   let retry = 0;
   let saving: Promise<boolean> | undefined;
-  let deploying: Promise<{ deferred?: boolean }> | undefined;
+  let deploying: Promise<void> | undefined;
+  const writing = ref(false);
+  const switchingGame = ref(false);
+  let revision = 0;
+  const dirty = computed(
+    () =>
+      !!form.value &&
+      !!status.value &&
+      (form.value.game !== status.value.config.game ||
+        Object.keys(changes()).length > 0),
+  );
   const applying = ref(false);
   const failure = ref("");
   const differs = (a: unknown, b: unknown) =>
@@ -63,10 +75,11 @@ export function usePreferences(
     form,
     (value, previous) => {
       if (!value || !previous) return;
+      revision++;
       failure.value = "";
       schedule(value.game !== status.value?.config.game ? 700 : 260);
     },
-    { deep: true },
+    { deep: true, flush: "sync" },
   );
 
   // Keep edits made during an IPC round trip. Never assign an older snapshot
@@ -79,18 +92,35 @@ export function usePreferences(
         "save",
         { config: patch },
       );
-      const saved = result.config ?? { ...status.value.config, ...patch };
-      status.value.config = {
-        ...saved,
-        style: { ...defaultStyle(), ...saved.style },
+      const saved = { ...status.value.config, ...patch, ...result?.config };
+      saved.style = { ...defaultStyle(), ...saved.style };
+      status.value = {
+        ...status.value,
+        config: saved,
+        stylePending: result?.stylePending ?? status.value.stylePending,
       };
-      status.value.stylePending = result.stylePending;
+      // Accept normalized values only if the corresponding field is still untouched.
+      // For example, the backend turns off automatic updates for local packages.
+      for (const key of fields) {
+        if (
+          key in patch &&
+          !differs(form.value[key], patch[key]) &&
+          differs(saved[key], patch[key])
+        ) {
+          Object.assign(form.value, {
+            [key]: key === "style" ? { ...saved.style } : saved[key],
+          });
+        }
+      }
       if (saved.source === "local") form.value.auto_update = false;
     }
     // An incomplete path must never prevent unrelated preferences being saved.
     const game = form.value.game;
     if (game !== status.value.config.game) {
       try {
+        if (hasDrafts())
+          throw new Error("请先保存未完成的译稿，再更换游戏目录");
+        switchingGame.value = true;
         await request("save", { config: { game } });
       } catch (error) {
         if (form.value.game === game)
@@ -105,49 +135,67 @@ export function usePreferences(
 
   async function flush(): Promise<boolean> {
     clearTimeout(timer);
-    if (saving) {
-      if (!(await saving)) return false;
-      return flush();
+    if (saving) return saving;
+    if (!dirty.value) {
+      if (status.value?.stylePending && !applying.value) queueApply(350);
+      return true;
     }
-    saving = persist()
+    writing.value = true;
+    // One writer drains edits made during a save. A differing server snapshot
+    // on its own must never trigger an endless sequence of writes.
+    const drain = async () => {
+      let submitted;
+      do {
+        submitted = revision;
+        await persist();
+      } while (submitted !== revision && dirty.value);
+      return true;
+    };
+    saving = drain()
       .catch((error) => {
         report(String(error), true);
         return false;
       })
       .finally(() => {
         saving = undefined;
+        writing.value = false;
+        switchingGame.value = false;
       });
     const ok = await saving;
+    clearTimeout(timer);
     if (status.value?.stylePending && !applying.value) queueApply(350);
     return ok;
   }
 
+  async function apply() {
+    applying.value = true;
+    try {
+      const result = await request<{ deferred?: boolean }>("enhance");
+      if (result.deferred) {
+        queueApply(10000);
+        return;
+      }
+      const active = status.value?.active;
+      await refresh();
+      if (status.value?.active !== active && !hasDrafts()) resetProject();
+      if (status.value?.stylePending) queueApply(350);
+    } catch (error) {
+      failure.value = String(error);
+      report("增强未应用，" + failure.value, true);
+    } finally {
+      applying.value = false;
+      deploying = undefined;
+    }
+  }
+
   function queueApply(delay: number) {
     clearTimeout(retry);
-    retry = window.setTimeout(async () => {
+    retry = window.setTimeout(() => {
       if (!status.value?.stylePending || applying.value || failure.value)
         return;
-      if (busy.value || saving || Object.keys(changes()).length)
-        return queueApply(800);
-      applying.value = true;
-      try {
-        deploying = request<{ deferred?: boolean }>("enhance");
-        const result = await deploying;
-        if (result.deferred) {
-          queueApply(10000);
-          return;
-        }
-        const active = status.value.active;
-        await refresh();
-        if (status.value.active !== active) resetProject();
-        if (status.value.stylePending) queueApply(350);
-      } catch (error) {
-        failure.value = String(error);
-        report("增强未应用，" + failure.value, true);
-      } finally {
-        deploying = undefined;
-        applying.value = false;
-      }
+      if (hasDrafts()) return;
+      if (busy.value || saving || dirty.value) return queueApply(800);
+      deploying = apply();
     }, delay);
   }
   watch(
@@ -156,25 +204,21 @@ export function usePreferences(
       if (pending) queueApply(350);
     },
   );
-
-  let unlisten: (() => void) | undefined;
-  onMounted(async () => {
-    const win = appWindow;
-    if (!win) return;
-    unlisten = await win.onCloseRequested(async (event) => {
-      event.preventDefault();
-      if (!(await flush())) return;
-      // Never interrupt a directory swap. A queued style is persisted on disk
-      // and can be completed by the next launcher or desktop session.
-      clearTimeout(retry);
-      if (deploying) await deploying.catch(() => {});
-      await win.destroy();
-    });
+  watch(hasDrafts, (value) => {
+    if (!value && status.value?.stylePending) queueApply(350);
   });
+
+  // App owns close requests so there is only one draft guard for the X and Alt+F4.
+  async function settle() {
+    if (!(await flush())) return false;
+    clearTimeout(retry);
+    if (deploying) await deploying;
+    clearTimeout(retry);
+    return true;
+  }
   onBeforeUnmount(() => {
-    unlisten?.();
     clearTimeout(timer);
     clearTimeout(retry);
   });
-  return { flush, applying, failure };
+  return { flush, settle, applying, switchingGame, failure, writing, dirty };
 }

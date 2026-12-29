@@ -53,6 +53,8 @@ export type Config = {
   bundles: boolean;
   game: string;
   theme: string;
+  translation_canvas: boolean;
+  command_palette: boolean;
   endpoint: string;
   model: string;
   mode: string;
@@ -88,7 +90,59 @@ export type Row = {
   speaker: string;
   hints?: Record<string, string>;
 };
+export type LiveLane = {
+  id: string;
+  name: string;
+  model: string;
+  kind: string;
+  active: number;
+  peak: number;
+  limit: number;
+  requests: number;
+  replies: number;
+  rows: number;
+  errors: number;
+  tokens: number;
+  ms: number;
+  disabled: boolean;
+  waiting: boolean;
+};
+export type Delivery = {
+  seq: number;
+  id: string;
+  phase: string;
+  count: number;
+  ms: number;
+  text: string;
+};
+export type RouteSettings = { id: string; model: string; concurrency: number };
+export type RouteChange = {
+  id: string;
+  backups: string[];
+  enabled: boolean;
+  parallel?: boolean;
+  settings?: RouteSettings[];
+};
+export type Traffic = {
+  network?: { parallel: boolean; lanes: LiveLane[]; tape: Delivery[] } | null;
+  requests: number;
+  replies: number;
+  reviews: number;
+  terms: number;
+  tokens: number;
+  memory: number;
+  rules: number;
+  switches: number;
+  last?: {
+    from: string;
+    to: string;
+    provider: string;
+    model: string;
+    reason: string;
+  } | null;
+};
 export type Project = {
+  traffic?: Traffic;
   batchResult?: { generated: boolean; finished: number; issues: number };
   glossary?: Record<string, string>;
   file: string;
@@ -154,6 +208,7 @@ export type Totals = {
 export type Status = {
   services?: {
     fallback?: boolean;
+    parallel?: boolean;
     backups?: string[];
     accounts: Profile[];
     active: string;
@@ -290,6 +345,7 @@ export const dropped = () =>
 export const task = (cancel = false) =>
   invoke<{
     stats?: Stats;
+    traffic?: Traffic;
     stage: string;
     percent: number;
     cancel: boolean;
