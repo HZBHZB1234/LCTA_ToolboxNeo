@@ -213,7 +213,7 @@ pub fn remember(root: &Path, identity: &str, result: &Value) -> Result<()> {
         result,
     )
 }
-pub fn available() -> Result<()> {
+pub fn game_running() -> Result<bool> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new(
         PathBuf::from(std::env::var_os("SystemRoot").context("SystemRoot")?)
@@ -222,13 +222,13 @@ pub fn available() -> Result<()> {
     .args(["/FI", "IMAGENAME eq LimbusCompany.exe", "/NH"])
     .creation_flags(0x08000000)
     .output()?;
-    ensure!(
-        out.status.success()
-            && !String::from_utf8_lossy(&out.stdout)
-                .to_ascii_lowercase()
-                .contains("limbuscompany.exe"),
-        "游戏运行期间无法切换语言包"
-    );
+    ensure!(out.status.success(), "无法检查游戏进程");
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .to_ascii_lowercase()
+        .contains("limbuscompany.exe"))
+}
+pub fn available() -> Result<()> {
+    ensure!(!game_running()?, "游戏运行期间无法切换语言包");
     Ok(())
 }
 fn switch(root: &Path, c: &Config, new: &str) -> Result<()> {
@@ -359,7 +359,15 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
             copy_tree(&default_font, &tmp.path().join("Font"), j)?;
         }
     }
-    let folder = format!("Neo_{}", stamp());
+    let reuse = id == "@enhance"
+        && current.starts_with("Neo_")
+        && origin != current
+        && record.as_ref().is_some_and(|r| r["autoStyle"] == true);
+    let folder = if reuse {
+        current.clone()
+    } else {
+        format!("Neo_{}", stamp())
+    };
     let base = match id {
         "@generated" => format!("translated:{}", generated.as_deref().unwrap()),
         "@enhance" => origin.to_owned(),
@@ -410,22 +418,55 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
         ),
     };
     j.set("启用语言包", 97);
-    save(
-        &receipt,
-        &json!({"path":final_path,"source":source,"base":base,"label":label,"channel":channel,"enhanced":changed>0,"report":report}),
-    )?;
-    if let Err(e) = fs::rename(tmp.path(), &final_path) {
-        let _ = fs::remove_file(&receipt);
-        return Err(e.into());
+    let updated = json!({"path":final_path,"source":source,"base":base,"label":label,
+        "channel":channel,"enhanced":changed>0,"report":report,"autoStyle":id=="@enhance"});
+    if id == "@enhance" {
+        available()?;
+        ensure!(active(c) == current, "当前汉化已变更");
     }
-    if let Err(e) = switch(root, c, &folder) {
-        let _ = fs::remove_dir_all(&final_path);
-        let _ = fs::remove_file(&receipt);
-        return Err(e);
+    if reuse {
+        replace_style(&final_path, tmp.path(), &receipt, &updated)?;
+    } else {
+        save(&receipt, &updated)?;
+        if let Err(e) = fs::rename(tmp.path(), &final_path) {
+            let _ = fs::remove_file(&receipt);
+            return Err(e.into());
+        }
+        if let Err(e) = switch(root, c, &folder) {
+            let _ = fs::remove_dir_all(&final_path);
+            let _ = fs::remove_file(&receipt);
+            return Err(e);
+        }
     }
     let note = report["warning"].as_str().unwrap_or("");
     Ok(json!({"message":format!("已启用 {label}，共 {n} 个文件，增强 {changed} 条 {note}")}))
 }
+// Refresh only a generated enhancement copy. Keep its ID so repeated slider
+// changes do not add language packages, switches or backup history.
+fn replace_style(live: &Path, staged: &Path, receipt: &Path, updated: &Value) -> Result<()> {
+    plain(live)?;
+    for entry in WalkDir::new(live) {
+        let e = entry?;
+        ensure!(
+            e.file_type().is_dir() || (e.file_type().is_file() && allowed(e.path())),
+            "增强副本含外部文件，已保留原目录"
+        );
+    }
+    let prior = live.with_file_name(format!(".neo-previous-{}", stamp()));
+    fs::rename(live, &prior)?;
+    if let Err(e) = fs::rename(staged, live) {
+        fs::rename(&prior, live)?;
+        return Err(e.into());
+    }
+    if let Err(e) = save(receipt, updated) {
+        fs::rename(live, staged)?;
+        fs::rename(&prior, live)?;
+        return Err(e);
+    }
+    fs::remove_dir_all(prior)?;
+    Ok(())
+}
+
 pub fn change(root: &Path, c: &Config, id: &str, remove: bool) -> Result<Value> {
     available()?;
     let path = lang(c)?.join(name(id)?);
@@ -530,6 +571,19 @@ mod tests {
         install(root, &c, id["id"].as_str().unwrap(), &j)?;
         let installed = active(&c);
         assert!(installed.starts_with("Neo_"));
+        settings::patch(root, &c, &json!({"highlight":true}))?;
+        let mut adjusted: Config = serde_json::from_value(read(&root.join("config.json"))?)?;
+        assert!(settings::pending(root, &adjusted));
+        settings::apply(root, &adjusted, &j)?;
+        let enhanced = active(&adjusted);
+        assert_ne!(enhanced, installed);
+        assert!(!settings::pending(root, &adjusted));
+        settings::patch(root, &adjusted, &json!({"highlight":false}))?;
+        adjusted.highlight = false;
+        settings::apply(root, &adjusted, &j)?;
+        assert_eq!(active(&adjusted), enhanced);
+        restore(root, &c)?;
+        assert_eq!(active(&c), installed);
         restore(root, &c)?;
         assert_eq!(active(&c), "Original");
         change(root, &c, &installed, true)?;

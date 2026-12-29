@@ -25,6 +25,7 @@ mod packages;
 mod presets;
 mod providers;
 mod repack;
+mod settings;
 mod steam;
 mod storage;
 mod transfer;
@@ -66,7 +67,7 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"stylePending":settings::pending(root,c),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
     )
 }
 fn steam_arg() -> Result<String> {
@@ -120,6 +121,9 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
             j.check()?;
             write(&root.join("logs/update.log"), e.to_string().as_bytes())?;
         }
+    }
+    if settings::pending(root, c) {
+        settings::apply(root, c, j)?;
     }
     j.check()
 }
@@ -196,7 +200,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             | "font"
             | "setup"
             | "undo_setup"
-            | "enhance"
             | "generate"
             | "batch"
             | "scan"
@@ -256,49 +259,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         "snapshot" => snapshot(root, &c),
         "skip_update" => update::skip(root, id),
         "apply_update" => update::schedule(root, id),
-        "save" => {
-            let mut v: Config = serde_json::from_value(a["config"].clone())?;
-            ensure!(
-                matches!(
-                    v.source.as_str(),
-                    "au" | "llc" | "ourplay" | "fun" | "local"
-                ),
-                "不支持的汉化源"
-            );
-            if v.source == "local" {
-                v.auto_update = false
-            }
-            ensure!(
-                (1..=4096).contains(&v.concurrency)
-                    && v.rpm <= 1000000
-                    && v.tpm <= 10000000000
-                    && (10..=600).contains(&v.timeout),
-                "并发需在 1 到 4096 之间，请检查速率和超时设置"
-            );
-
-            enhancements::validate(&v)?;
-            ensure!(
-                (0.0..1_000_000.0).contains(&v.input_rate)
-                    && (0.0..1_000_000.0).contains(&v.output_rate),
-                "请检查每百万 Token 的单价"
-            );
-            ensure!(
-                matches!(v.lang.as_str(), "kr" | "en" | "jp"),
-                "默认语言无效"
-            );
-            // The general form may predate a workbench switch. Model settings
-            // belong exclusively to the registry; ignore a stale form snapshot.
-            v.endpoint = c.endpoint;
-            v.model = c.model;
-            v.timeout = c.timeout;
-            v.concurrency = c.concurrency;
-            v.rpm = c.rpm;
-            v.tpm = c.tpm;
-            v.input_rate = c.input_rate;
-            v.output_rate = c.output_rate;
-            save(&root.join("config.json"), &v)?;
-            ok("设置已保存")
-        }
+        "save" => settings::patch(root, &c, &a["config"]),
         "choose" => Ok(json!({"path":choose("game",&c,root)?})),
         "clear_cache" => {
             let mut bytes = 0;
@@ -471,15 +432,16 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             ok("已撤销推荐配置")
         }
         "enhance" => {
-            let options: Config = serde_json::from_value(a["config"].clone())?;
-            let mut c = c;
-            c.style = options.style;
-            c.spacing = options.spacing;
-            c.highlight = options.highlight;
-            enhancements::validate(&c)?;
-            let result = packages::install(root, &c, "@enhance", j)?;
-            save(&root.join("config.json"), &c)?;
-            Ok(result)
+            if !settings::pending(root, &c) {
+                return Ok(json!({}));
+            }
+            let Ok(_guard) = lock_game(root) else {
+                return Ok(json!({"deferred":true}));
+            };
+            if packages::game_running()? {
+                return Ok(json!({"deferred":true}));
+            }
+            settings::apply(root, &c, j)
         }
         "migrate" | "return_cache" => migration::run(root, action == "return_cache", j),
         "generate" => gaps::generate(root, &c, j),
@@ -671,6 +633,7 @@ async fn execute(
                 | "skip_update"
                 | "provider"
                 | "save"
+                | "enhance"
                 | "folder"
                 | "choose"
                 | "project"
