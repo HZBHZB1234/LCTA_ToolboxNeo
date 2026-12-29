@@ -38,9 +38,9 @@ button.account-select:hover {
   stroke-width: 3;
 }
 [aria-pressed="true"] .choice {
-  background: var(--fg);
-  color: var(--bg);
-  border-color: var(--fg);
+  background: var(--button);
+  color: white;
+  border-color: var(--button);
 }
 .profile-body {
   display: grid;
@@ -64,12 +64,12 @@ button.account-select:hover {
 .model-switch {
   justify-content: space-between;
   min-width: 0;
-  background: var(--bg);
+  background: var(--field);
   font-size: 13px;
 }
 .service-strip {
-  padding-top: 16px;
-  gap: 8px;
+  min-width: 0;
+  gap: 6px;
 }
 .service-strip .model-switch {
   flex: 1;
@@ -83,10 +83,6 @@ button.account-select:hover {
 }
 .service-overlay {
   color: var(--fg);
-  z-index: 60;
-  align-items: center;
-  padding: 22px;
-  background: #0009;
 }
 section.service-dialog {
   outline: none;
@@ -95,7 +91,7 @@ section.service-dialog {
   max-height: 90vh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  box-shadow: 0 22px 90px #0005;
+
   scrollbar-gutter: stable;
 }
 .service-dialog h3 {
@@ -119,7 +115,7 @@ section.service-dialog {
 .service-find > .bar:first-child {
   background: var(--bg);
   border: 1px solid var(--stroke);
-  border-radius: 8px;
+  border-radius: 5px;
   padding: 0 12px;
 }
 .service-find > .bar:first-child:focus-within {
@@ -139,13 +135,13 @@ section.service-dialog {
   font-size: 13px;
   border: 1px solid transparent;
   color: var(--muted);
-  border-radius: 7px;
+  border-radius: 4px;
   padding: 5px 11px;
 }
 .filters button[aria-pressed="true"] {
-  background: var(--hover);
-  color: var(--fg);
-  border-color: var(--stroke);
+  background: var(--selected);
+  color: var(--accent);
+  border-color: transparent;
 }
 .service-grid {
   display: grid;
@@ -162,11 +158,12 @@ section.service-dialog {
   overflow-wrap: anywhere;
 }
 .service-grid .mark {
-  border: 1px solid var(--line);
+  border: none;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  border-radius: 9px;
+  border-radius: 4px;
+  color: var(--accent);
   background: var(--bg);
   font-weight: 700;
   width: 32px;
@@ -250,7 +247,7 @@ section.service-dialog {
   margin: 0 0 10px;
 }
 .service-footer .warning {
-  color: var(--fg);
+  color: var(--danger);
   border-left: 2px solid;
   padding-left: 10px;
 }
@@ -284,7 +281,7 @@ button.model-line b {
 .service-dialog .example,
 .usage-item {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 5px;
   margin: 10px 0;
   padding: 13px 16px;
   color: var(--fg);
@@ -337,9 +334,7 @@ button.model-line b {
 .service-dialog .service-fields .inline-tools {
   align-items: center;
 }
-.status[role="status"] {
-  max-width: min(65%, 580px);
-}
+
 .service-dialog .service-fields p {
   overflow-wrap: anywhere;
 }
@@ -362,4 +357,184 @@ button.model-line b {
 }
 .route-panel .trim {
   flex: 1 1 0;
+}
+
+.service-grid button:hover {
+  border-color: var(--accent);
+}
+.service-grid button:hover .mark {
+  background: var(--selected);
+}
+.service-dialog .service-fields button.text {
+  white-space: normal;
+}
+.service-dialog .model-line[aria-pressed="true"] {
+  background: var(--selected);
+}
+.service-dialog .star[aria-pressed="true"] {
+  color: var(--accent);
+}
+.service-dialog .service-top {
+  min-height: 57px;
+}
+.service-dialog .service-grid,
+.service-dialog .service-fields,
+.service-dialog .example {
+  animation: section-in 0.19s var(--ease);
+}
+.route-panel {
+  background: var(--side);
+  border-block: 0;
+}
+.account-select[aria-pressed="true"] b {
+  color: var(--accent);
+}
+.service-dialog .service-fields .bar {
+  position: relative;
+}
+.service-dialog .service-find input {
+  background: transparent;
+}
+.service-dialog pre {
+  white-space: pre-wrap;
+}
+@media (max-width: 767px) {
+  .account {
+    padding: 12px 0;
+  }
+  .profile-body {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .profile-body small {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .account-tools {
+    gap: 2px;
+  }
+  .account > .bar {
+    gap: 5px;
+  }
+  .account .pill {
+    padding: 1px 3px;
+  }
+  .account .text {
+    gap: 3px;
+    padding-inline: 3px;
+  }
+  .account-select {
+    flex: 1;
+  }
+  .service-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  section.service-dialog {
+    padding: 0 14px 16px;
+    max-height: calc(100dvh - 20px);
+  }
+  .service-dialog .service-top {
+    padding-top: 10px;
+    min-height: 52px;
+  }
+  .service-dialog .service-fields label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .service-fields label:has(.switch) {
+    grid-template-columns: 1fr 42px;
+  }
+  .service-fields .bar {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+  .service-fields .inline-tools {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  .service-dialog .service-footer {
+    bottom: -16px;
+    padding: 10px 0 12px;
+    margin-bottom: -16px;
+  }
+  .service-dialog .service-footer .bar {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .service-dialog .filters {
+    gap: 3px;
+  }
+  .filters button {
+    padding: 5px 9px;
+  }
+  .service-dialog .service-hint {
+    overflow-wrap: anywhere;
+  }
+  .route-panel {
+    padding: 12px;
+  }
+}
+
+.service-strip:has(select) {
+  width: clamp(308px, 39vw, 520px);
+}
+.service-strip select {
+  flex: 0 1 38%;
+  max-width: 185px;
+}
+.service-strip .model-switch {
+  flex: 1 1 46%;
+}
+.prefs-body #services {
+  scroll-margin-block-start: 90px;
+}
+
+.service-grid .mark {
+  background: transparent;
+}
+.service-grid button:hover .mark {
+  background: transparent;
+}
+.service-strip .provider-logo {
+  width: 19px;
+  height: 19px;
+}
+.service-grid button:has(.provider-logo) {
+  gap: 11px;
+}
+@media (max-width: 480px) {
+  .service-strip .provider-logo {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  section.service-dialog.catalog {
+    width: min(825px, 95vw);
+  }
+  .catalog .service-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .catalog .service-grid button {
+    padding: 10px;
+    gap: 8px;
+  }
+  .catalog .service-grid button small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .catalog .service-grid button .grow {
+    min-width: 0;
+  }
+}
+@media (min-width: 768px) and (max-height: 685px) {
+  .catalog .service-grid {
+    gap: 6px;
+  }
+  .catalog .service-grid button {
+    padding-block: 6px;
+  }
 }

@@ -1,0 +1,246 @@
+/* Short entrances and faster dismissals. Keep animation off layout properties. */
+@keyframes arrive {
+  from {
+    opacity: 0.6;
+    transform: translateY(5px);
+  }
+}
+@keyframes section-in {
+  from {
+    opacity: 0.68;
+    transform: translateY(6px);
+  }
+}
+@keyframes ink {
+  from {
+    opacity: 0.4;
+    transform: translateY(3px);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.ink-in {
+  animation: ink 0.18s var(--ease);
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  background: var(--wash);
+  border: none;
+  z-index: 50;
+  padding: 20px;
+  color: var(--fg);
+  overflow: hidden;
+}
+.scrim::backdrop {
+  background: transparent;
+}
+.scrim:not([open]) {
+  pointer-events: none;
+}
+.scrim > section {
+  max-height: calc(100dvh - 40px);
+  max-width: 100%;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.veil-enter-active {
+  transition: opacity 220ms var(--ease);
+}
+.veil-leave-active {
+  transition: opacity 165ms ease-out;
+}
+.veil-enter-active > section {
+  transition:
+    transform 220ms var(--ease),
+    opacity 210ms var(--ease);
+}
+.veil-leave-active > section {
+  transition:
+    transform 165ms ease-in,
+    opacity 165ms ease-in;
+}
+.veil-enter-from,
+.veil-leave-to,
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+.veil-enter-from > section {
+  transform: translateY(12px) scale(0.985);
+  opacity: 0.35;
+}
+.veil-leave-to > section {
+  transform: translateY(7px) scale(0.99);
+  opacity: 0.4;
+}
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 170ms;
+}
+.signal-enter-active,
+.signal-leave-active {
+  transition:
+    opacity 0.17s,
+    transform 0.2s var(--ease);
+}
+.signal-enter-from,
+.signal-leave-to {
+  opacity: 0;
+  transform: translateY(7px);
+}
+.modal {
+  width: 456px;
+  padding: 21px 23px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.modal h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.modal p {
+  font-size: 14px;
+  margin: 13px 0 24px;
+  color: var(--ink);
+  line-height: 1.85;
+  white-space: pre-line;
+}
+.modal.palette {
+  padding: 0;
+  width: 545px;
+}
+.query {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.query input {
+  flex: 1;
+  font-size: 15px;
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+}
+.results {
+  padding: 7px;
+  max-height: min(390px, 60vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.results button {
+  width: 100%;
+  justify-content: space-between;
+  border: 0;
+  text-align: left;
+  padding: 10px 13px;
+}
+.results button[aria-selected="true"] {
+  color: var(--accent);
+  background: var(--selected);
+}
+.results svg {
+  width: 14px;
+}
+.signals {
+  position: fixed;
+  right: 22px;
+  bottom: calc(var(--foot) + 14px);
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+  pointer-events: none;
+  z-index: 12;
+  max-width: min(490px, 85vw);
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: fit-content;
+  min-width: min(235px, 80vw);
+  max-width: 100%;
+  padding: 10px 13px 10px 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  pointer-events: auto;
+  font-size: 13px;
+}
+.status > .grow {
+  max-height: 35vh;
+  overflow: auto;
+}
+.status > svg {
+  color: var(--good);
+}
+.status.error > svg {
+  color: var(--danger);
+}
+.task-progress {
+  min-width: min(315px, 80vw);
+  padding: 15px 17px;
+}
+.task-progress > svg {
+  color: var(--accent);
+}
+.status progress {
+  margin-top: 10px;
+}
+@media (max-width: 767px) {
+  .scrim {
+    padding: 10px;
+  }
+  .scrim > section {
+    max-height: calc(100dvh - 20px);
+  }
+  .modal {
+    padding: 16px;
+  }
+  .signals {
+    right: 10px;
+    max-width: calc(100vw - 20px);
+  }
+}
+@supports selector(::details-content) {
+  details::details-content {
+    interpolate-size: allow-keywords;
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size 0.2s var(--ease),
+      content-visibility 0.2s allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
+}
+
+.retint *,
+.retint *::before,
+.retint *::after {
+  transition: none !important;
+}
+.status:not(.task-progress) {
+  pointer-events: none;
+}
+.status button {
+  pointer-events: auto;
+}

@@ -100,7 +100,10 @@ for (const [width, height] of [
     await page.getByPlaceholder("搜索页面和操作").fill("翻译工作台");
     await page.keyboard.press("Enter");
     await page.getByText("试用技能示例").click();
-    await expect(page.locator("textarea")).toHaveValue("使本技能的硬币威力+1");
+    await page.getByRole("button", { name: "校对译稿" }).click();
+    const draft = page.getByRole("textbox", { name: "中文译稿" });
+    await expect(draft).toBeVisible();
+    await expect(draft).toHaveValue("使本技能的硬币威力+1");
     await page.getByTitle("切换主题并保存").click();
     await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
     await page.screenshot({ path: "test-results/workbench-" + width + ".png" });

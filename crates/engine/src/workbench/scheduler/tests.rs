@@ -294,10 +294,17 @@ fn failover_and_accounting() -> Result<()> {
         let p = sample(t.path(), &c, i)?;
         let result = process(t.path(), &c, &j, vec![p], true, None, &mut pool)?;
         assert_eq!(result[0].rows[0].cn, "打开");
-        assert_eq!(pool.lane.window, 20);
+        assert_eq!(pool.router.first().window, 20);
     }
     server.join().unwrap()?;
     assert_eq!(j.events.lock().unwrap().len(), 1);
+    let traffic = j.routing();
+    assert_eq!(traffic["requests"], 3);
+    assert_eq!(traffic["replies"], 2);
+    assert_eq!(traffic["switches"], 1);
+    assert_eq!(traffic["last"]["provider"], "second");
+    assert_eq!(traffic["last"]["model"], "backup");
+    assert!(!traffic.to_string().contains("http://"));
     let db = db(t.path())?;
     assert_eq!(
         db.query_row(
@@ -307,5 +314,157 @@ fn failover_and_accounting() -> Result<()> {
         )?,
         2
     );
+    Ok(())
+}
+
+#[test]
+fn parallel_routes_overlap_without_duplicate_assignments() -> Result<()> {
+    let (tmp, mut c, first) = test_config()?;
+    let (_second, mut alt, second) = test_config()?;
+    c.parallel = true;
+    c.concurrency = 1;
+    c.provider_id = "alpha".into();
+    c.account_name = "Alpha".into();
+    alt.concurrency = 1;
+    alt.provider_id = "beta".into();
+    alt.account_name = "Beta".into();
+    alt.model = "another".into();
+    c.routes.push(alt);
+    let file = tmp.path().join("EN_UI.json");
+    save(
+        &file,
+        &json!({"dataList":[{"id":1,"text":"Open"},{"id":2,"text":"Close"}]}),
+    )?;
+    let p = parse(tmp.path(), &file, &c, &Dictionary::new(&c))?;
+    let j = Job::default();
+    let mut pool = Pool::new(&c)?;
+    // Neither server answers until *both* have been contacted.
+    let server = std::thread::spawn(move || -> Result<()> {
+        first.set_nonblocking(true)?;
+        second.set_nonblocking(true)?;
+        let until = Instant::now() + Duration::from_secs(4);
+        let (mut a, mut b) = (None, None);
+        while (a.is_none() || b.is_none()) && Instant::now() < until {
+            if a.is_none() {
+                a = first.accept().ok();
+            }
+            if b.is_none() {
+                b = second.accept().ok();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let a = a.context("no concurrent request to alpha")?.0;
+        let b = b.context("no concurrent request to beta")?.0;
+        serve(b, 5, 200, r#"{"items":[{"id":0,"cn":"关闭"}]}"#)?;
+        serve(a, 45, 200, GOOD)?;
+        Ok(())
+    });
+    let out = process(tmp.path(), &c, &j, vec![p], true, None, &mut pool)?;
+    server.join().unwrap()?;
+    assert_eq!(out[0].rows[0].cn, "打开");
+    assert_eq!(out[0].rows[1].cn, "关闭");
+    let stats = j.routing();
+    assert_eq!(stats["requests"], 2);
+    assert_eq!(stats["network"]["lanes"][0]["peak"], 1);
+    assert_eq!(stats["network"]["lanes"][1]["peak"], 1);
+    assert_eq!(stats["network"]["tape"][0]["id"], "beta");
+    assert_eq!(stats["network"]["tape"][0]["text"], "关闭");
+    assert_eq!(stats["network"]["tape"][1]["id"], "alpha");
+    assert_eq!(stats["network"]["tape"][1]["text"], "打开");
+    assert_eq!(stats["switches"], 0);
+    let conn = db(tmp.path())?;
+    for account in ["alpha", "beta"] {
+        let calls = conn.query_row(
+            "SELECT count(*) FROM usage_log WHERE provider=?1",
+            [account],
+            |r| r.get::<_, usize>(0),
+        )?;
+        assert_eq!(calls, 1);
+    }
+    let again = parse(tmp.path(), &file, &c, &Dictionary::new(&c))?;
+    let cached = offline(tmp.path(), &c, &Job::default(), again, None)?;
+    assert!(cached.rows.iter().all(|r| r.method == "记忆"));
+    Ok(())
+}
+
+#[test]
+fn parallel_route_failure_reassigns_only_the_failed_batch() -> Result<()> {
+    let (tmp, mut c, a) = test_config()?;
+    let (_second, mut alt, b) = test_config()?;
+    c.parallel = true;
+    c.concurrency = 1;
+    c.provider_id = "left".into();
+    alt.provider_id = "right".into();
+    alt.concurrency = 1;
+    c.routes.push(alt);
+    let j = Job::default();
+    let server = std::thread::spawn(move || -> Result<()> {
+        serve(a.accept()?.0, 1, 402, GOOD)?;
+        serve(b.accept()?.0, 20, 200, GOOD)?;
+        serve(b.accept()?.0, 1, 200, GOOD)?;
+        Ok(())
+    });
+    let items = vec![sample(tmp.path(), &c, 1)?, sample(tmp.path(), &c, 2)?];
+    let out = process(tmp.path(), &c, &j, items, true, None, &mut Pool::new(&c)?)?;
+    server.join().unwrap()?;
+    assert!(out.iter().all(|p| p.rows[0].cn == "打开"));
+    let result = j.routing();
+    assert_eq!(result["requests"], 3);
+    assert_eq!(result["switches"], 1);
+    assert_eq!(result["network"]["lanes"][0]["disabled"], true);
+    assert_eq!(result["network"]["lanes"][1]["rows"], 2);
+    assert_eq!(result["network"]["lanes"][1]["peak"], 1);
+    Ok(())
+}
+
+#[test]
+fn reconcile_out_of_order_without_consuming_another_request() {
+    let mut budget = Limits::default();
+    let config = Config {
+        rpm: 0,
+        tpm: 1000,
+        ..Default::default()
+    };
+    let now = Instant::now();
+    let late = now + Duration::from_millis(1);
+    assert!(budget.admit(&config, 100, now));
+    assert!(budget.admit(&config, 200, now));
+    assert!(budget.admit(&config, 700, late));
+    assert!(budget.full(&config));
+    budget.account(late, Some(500));
+    budget.account(now, Some(90));
+    budget.account(now, Some(110));
+    assert_eq!(budget.reserved, 700);
+    assert!(!budget.admit(&config, 301, late));
+    assert!(budget.admit(&config, 300, late));
+    budget.expire(now + Duration::from_secs(60));
+    assert_eq!(budget.reserved, 800);
+    budget.account(now, Some(1));
+    assert_eq!(budget.reserved, 800);
+    budget.expire(late + Duration::from_secs(60));
+    assert_eq!(budget.reserved, 0);
+    assert!(!budget.full(&config));
+}
+
+#[test]
+fn a_full_rate_window_does_not_stall_another_lane() -> Result<()> {
+    let (_temp, mut c, _first) = test_config()?;
+    let (_other, mut alt, _second) = test_config()?;
+    c.rpm = 1;
+    c.parallel = true;
+    alt.rpm = 0;
+    c.routes.push(alt);
+    let mut router = Router::new(&c)?;
+    assert!(router.lanes[0].limits.admit(&c, 0, Instant::now()));
+    assert!(router.lanes[0].limits.full(&c));
+    let job = Job::default();
+    router.publish(&job);
+    let report = job.routing();
+    assert_eq!(report["network"]["lanes"][0]["waiting"], true);
+    assert_eq!(report["network"]["lanes"][1]["waiting"], false);
+    router.lanes[0]
+        .limits
+        .expire(Instant::now() + Duration::from_secs(60));
+    assert!(!router.lanes[0].limits.full(&c));
     Ok(())
 }

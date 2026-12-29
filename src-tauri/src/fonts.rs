@@ -12,7 +12,7 @@ pub fn system() -> Vec<String> {
             }
         }
     }
-    fonts.sort_by_key(|s| s.to_lowercase());
+    fonts.sort_by_cached_key(|s| s.to_lowercase());
     fonts.dedup();
     fonts
 }

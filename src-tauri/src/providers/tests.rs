@@ -330,3 +330,75 @@ fn model_catalog_metadata() -> Result<()> {
     assert!(models::parse(&json!({"error":"invalid"}), "custom").is_err());
     Ok(())
 }
+
+#[test]
+fn routing_changes_as_a_unit() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    for id in 0..3 {
+        command(
+            root,
+            json!({"op":"save","profile":custom(&format!("https://{id}.example.org/v1"))}),
+        )?;
+    }
+    let items = view(root)?;
+    let ids = items["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["id"].clone())
+        .collect::<Vec<_>>();
+    let route = |primary: usize, backups: Value| {
+        command(
+            root,
+            json!({"op":"routing","id":ids[primary],"enabled":true,"backups":backups}),
+        )
+    };
+    route(2, json!([ids[1], ids[0]]))?;
+    let before = fs::read(path(root))?;
+    assert!(route(1, json!([ids[1]])).is_err());
+    assert!(route(1, json!([ids[2], ids[2]])).is_err());
+    assert!(route(1, json!(["missing"])).is_err());
+    assert_eq!(fs::read(path(root))?, before);
+    let c = config(root)?;
+    assert_eq!(c.provider_id, ids[2]);
+    assert_eq!(c.routes[0].provider_id, ids[1]);
+    assert_eq!(c.routes[1].provider_id, ids[0]);
+    Ok(())
+}
+
+#[test]
+fn parallel_is_explicit_and_preserves_profile_limits() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    for id in 0..2 {
+        command(
+            root,
+            json!({"op":"save","profile":custom(&format!("https://{id}.example.org/v1"))}),
+        )?;
+    }
+    let v = view(root)?;
+    let one = &v["accounts"][0]["id"];
+    let two = &v["accounts"][1]["id"];
+    command(
+        root,
+        json!({"op":"fallback","enabled":true,"backups":[two]}),
+    )?;
+    assert!(!config(root)?.parallel);
+    let mut args = json!({"op":"routing","id":one,"enabled":true,"parallel":true,"backups":[two],
+        "settings":[{"id":one,"model":"model-a","concurrency":3},{"id":two,"model":"model-b","concurrency":0}]});
+    assert!(command(root, args.clone()).is_err());
+    assert_ne!(config(root)?.model, "model-a");
+    args["settings"][1]["concurrency"] = json!(7);
+    command(root, args)?;
+    let c = config(root)?;
+    assert!(c.parallel);
+    assert_eq!((c.model.as_str(), c.concurrency), ("model-a", 3));
+    assert_eq!(
+        (c.routes[0].model.as_str(), c.routes[0].concurrency),
+        ("model-b", 7)
+    );
+    command(root, json!({"op":"activate","id":two}))?;
+    assert_eq!(config(root)?.routes[0].provider_id, *one);
+    Ok(())
+}

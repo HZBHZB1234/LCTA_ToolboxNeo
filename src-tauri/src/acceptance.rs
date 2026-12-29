@@ -91,7 +91,9 @@ fn sample_validation() -> Result<()> {
     let t = fixture()?;
     let p = workbench::demo(t.path())?;
     assert_eq!(p.rows.len(), 6);
+    assert_eq!(p.dict["Vibration"], "震颤");
     for u in p.rows {
+        assert!(!u.kr.is_empty() && !u.jp.is_empty() && !u.en.is_empty());
         assert!(u.issues.is_empty(), "{:?}", u)
     }
     assert!(workbench::export(t.path()).is_err());

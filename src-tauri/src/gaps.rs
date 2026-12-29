@@ -42,7 +42,7 @@ pub fn scan(root: &Path, c: &Config, j: &Job) -> Result<Value> {
         })
         .map(|e| e.into_path())
         .collect::<Vec<_>>();
-    paths.sort_by_key(|p| {
+    paths.sort_by_cached_key(|p| {
         (
             !p.file_name()
                 .unwrap()
@@ -57,7 +57,7 @@ pub fn scan(root: &Path, c: &Config, j: &Job) -> Result<Value> {
     } else {
         HashMap::new()
     };
-    let mut next = HashMap::new();
+    let mut next = HashMap::with_capacity(previous.len());
     let mut changed = 0;
     let mut files = vec![];
     let mut skipped = 0;

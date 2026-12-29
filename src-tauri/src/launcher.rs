@@ -177,8 +177,10 @@ fn launcher_close(
 }
 pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
     let data = root.join("cache/launcher-webview");
+    let (background, theme) = window_theme(&root);
     tauri::Builder::default()
         .manage(App {
+            revisions: Default::default(),
             dropped: Mutex::new(None),
             root,
             running: Mutex::new(None),
@@ -190,6 +192,10 @@ pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
                 "launcher",
                 tauri::WebviewUrl::App("index.html".into()),
             )
+            .decorations(false)
+            .shadow(true)
+            .background_color(background)
+            .initialization_script(theme)
             .data_directory(data)
             .title("LCTA Neo · 启动器")
             .inner_size(545., 365.)

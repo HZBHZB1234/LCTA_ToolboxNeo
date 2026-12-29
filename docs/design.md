@@ -1,10 +1,10 @@
 # LCTA Toolbox Neo 开发记录
-<!-- Last updated: 2026-12-28 -->
+<!-- Last updated: 2026-12-29 -->
 
 新建仓库，Windows x64，Vue 3 + TypeScript + Tauri 2。独立发布一个 EXE，使用系统 WebView2。应用数据、导入副本、日志、备份和浏览器缓存均位于 %APPDATA%\LCTA_ToolboxNeo。仅在用户明确操作时部署文件到游戏路径。旧工具箱不参与升级、旧配置迁移或运行。
 
 ## 产品范围
-首页显示就绪条件和主操作。汉化包按版本管理。翻译工作台负责读取 KR/JP/EN，关联同技能的等级和硬币，在应用前呈现诊断。启动器的联动开关只保留一处，工具收入设置。模组加载暂不纳入范围。界面只使用黑白灰层级，提供键盘搜索和浅色主题。移除旧规则编辑器、通用下载器、音频工具、旧桥接接口和自定义主题。
+首页显示就绪条件和主操作。汉化包按版本管理。翻译工作台负责读取 KR/JP/EN，关联同技能的等级和硬币，在应用前呈现诊断。启动器的联动开关只保留一处，工具收入设置。模组加载暂不纳入范围。界面使用冷灰和纸白作为基底，蓝色标记操作和选中状态，提供键盘搜索、浅色、深色和跟随系统的主题。移除旧规则编辑器、通用下载器、音频工具、旧桥接接口和自定义主题。
 
 ## 实现顺序和验收
 1. 验证单文件构建、离线启动、真实 UnityFS 读取、运行目录隔离。
@@ -13,7 +13,18 @@
 4. 离线样本、临时目录回滚测试、模拟模型请求、桌面冒烟和 release 检查。没有证据的效果指标不宣称达标。
 
 ## 资料
-[零协会技能规范](https://www.zeroasso.top/docs/translate/skills)、[标点](https://www.zeroasso.top/docs/translate/punctuation)、[角色语言](https://www.zeroasso.top/docs/translate/sinnerstyle)、[开发者须知](https://www.zeroasso.top/docs/devNotes)。零协会译文由 Localize Limbus Company 按 CC BY-NC-SA 4.0 发布，代码库不打包译文、字体、游戏文件或密钥。只从本地已获授权的材料和公开发布渠道使用，不直连其下载服务。
+[零协会技能规范](https://www.zeroasso.top/docs/translate/skills)、[标点](https://www.zeroasso.top/docs/translate/punctuation)、[角色语言](https://www.zeroasso.top/docs/translate/sinnerstyle)、[开发者须知](https://www.zeroasso.top/docs/devNotes)。零协会译文由 Localize Limbus Company 按 CC BY-NC-SA 4.0 发布，代码库不打包游戏译文、游戏用字体、游戏文件或密钥。只从本地已获授权的材料和公开发布渠道使用，不直连其下载服务。
+
+## 工作台分支
+
+[操作说明](studio.md)包含接线、路由策略、校对和键盘操作。网络视图参考 [Magpie 路由组](https://usemagpie.ai/docs/zh/routing-groups) 的连接关系和状态展示，将操作落在真实的原文、规则、模型、校验、译稿及回传记录上。主窗口和独立启动器均关闭系统装饰，保留常用的拖动、窗口控制及防误关闭操作。
+
+- `frontend/studio/board.ts` 以可移动区域为基准保存卡片坐标，缩放窗口时重新计算。鼠标拖动每帧最多写入一次坐标，重排时卡片和连线共用同一帧几何数据。回放和接线使用独立的临时布局。
+- `frontend/studio/wiring.ts` 暂存连接顺序，显式应用后复用路由配置命令。`Connections.vue` 只采样当前真实任务或明确选择的离线回放。每条线路最多一条动画在途及一条等待显示，画面最多同时显示 12 条回传标签。监视器独立保留最近 32 批。
+- `frontend/studio/session.ts` 保存跨页面的暂存编辑，`queue.ts` 分片搜索，`VirtualList.vue` 仅渲染可见行及相邻缓冲区。设置页和工作台共用同一套供应商组件。
+- `crates/engine/src/workbench/scheduler/router.rs` 按账号维护连接池、窗口、限额和统计。队列以原文位置合并，写入记忆时使用实际处理账号的作用域。离线处理跳过模型连接池。
+- `crates/engine/src/workbench/revision.rs` 根据文件、位置、原文和旧译文核对修订，返回变更条目。热缓存只保留一个草稿，超过 24,000 行或序列化缓冲区超过 12 MiB 时不保留。复用前逐字节比对磁盘内容。
+- 界面字体和供应商图标由本地文件加载。许可文件位于 `frontend/assets`，客户端「设置 → 关于」也可查看。
 
 ## 0.6.0 共享核心
 

@@ -1,12 +1,15 @@
 use super::*;
 use std::io::Write;
-pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn stage_write(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let parent = path.parent().context("无上层目录")?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
+    Ok(tmp)
+}
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    stage_write(path, bytes)?.persist(path)?;
     Ok(())
 }
 pub fn save(path: &Path, data: &impl Serialize) -> Result<()> {
@@ -30,6 +33,8 @@ pub struct Config {
     pub account_name: String,
     #[serde(skip)]
     pub routes: Vec<Config>,
+    #[serde(skip)]
+    pub parallel: bool,
     #[serde(skip)]
     pub raw: Option<PathBuf>,
     #[serde(skip)]
@@ -82,6 +87,7 @@ impl Default for Config {
             key_env: String::new(),
             account_name: String::new(),
             routes: vec![],
+            parallel: false,
             raw: None,
             cooked: None,
             game: String::new(),

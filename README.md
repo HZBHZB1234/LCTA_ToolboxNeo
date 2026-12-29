@@ -1,11 +1,22 @@
 # LCTA Toolbox Neo
-<!-- Last updated: 2026-12-28 -->
+<!-- Last updated: 2026-12-29 -->
 
 [下载最新版本](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest) · [反馈问题](https://github.com/HZBHZB1234/LCTA_ToolboxNeo/issues)
 
 独立的 Windows x64 汉化工具。Rust 处理本地文件、部署和翻译，Vue 3 通过 Tauri 2 显示界面。当前版本为 0.6.0，支持导入 Neo 0.4 的单服务配置。
 
 ![首页布局，界面测试数据](docs/home.png)
+
+## 新工作台预览
+
+当前分支 `feat/neo-studio` 基于 0.6.0 开发。上方下载链接指向公开发行版。本地构建产物在 `release/LCTA_ToolboxNeo.exe`。
+
+- 主窗口和独立启动器使用自绘顶栏。点击右上角的布局图标，或按 Ctrl + Shift + B，可切换带图标的顶部或侧边导航。
+- 进入「翻译工作台 → 并发回放」可离线查看三条模拟线路的回传。拖动卡片整理布局，右键修改卡片。点击「接线」可直接将模型连到翻译核心。
+- 在「配置路由」选择仅主模型、按序回退或并行分流。任务开始前会列出接收文本的账号。监视器可以按线路查看模型响应、耗时和回传短句。
+- 点击「中文译稿」进入校对。支持虚拟列表、插入术语、结构检查和批量保存。详见[工作台操作、隐私和快捷键](docs/studio.md)。
+
+![翻译工作台，三条本机模拟线路处理合成原文](docs/studio.png)
 
 ## 0.6.0 共享翻译引擎
 
@@ -49,7 +60,7 @@
 
 ## 运行
 
-只需 LCTA_ToolboxNeo.exe 和 Windows 系统 WebView2 Runtime。本地 0.6.0 构建位于 `release/0.6.0/LCTA_ToolboxNeo.exe`。无需 Python、Node.js 或外部解压工具。移动 EXE 时请更新指向该程序的 Steam 启动选项。为避免同时修改工作台草稿，只允许一个主窗口。Steam 模式可单独运行。
+只需 LCTA_ToolboxNeo.exe 和 Windows 系统 WebView2 Runtime。当前分支可用 `./build.ps1` 构建。无需 Python、Node.js 或外部解压工具。移动 EXE 时请更新指向该程序的 Steam 启动选项。为避免同时修改工作台草稿，只允许一个主窗口。Steam 模式可单独运行。
 
 1. 从设置检查游戏目录。自动检测读取 Steam 库清单，也可选择包含 LimbusCompany.exe 的文件夹并保存。
 2. 退出游戏。可在首页一键启用 LCTAAU。它是维护者基于零协会制作的完整预翻译包，获取时不会合并其他汉化或调用模型。也可选零协会、OurPlay 标准版或趣味版，点击“获取汉化”，在本地库选择“部署并启用”。本地来源会关闭启动前自动更新。手机包可以单独转换，详细覆盖记录见 logs/ourplay.json。
@@ -75,6 +86,7 @@ npm ci
 npx playwright install chromium
 ./build.ps1 -Check
 ./tools/smoke.ps1 -Exe ./release/LCTA_ToolboxNeo.exe
+node ./tools/studio-smoke.mjs
 ```
 
 快速构建用 ./build.ps1。前端资源由 Vite 构建后嵌入 EXE，直接运行 Cargo 前先执行 npm run build。开发环境可以设置 CARGO_TARGET_DIR 将编译缓存放在其他盘。CI 工作流调用相同脚本。Playwright 也接受 NEO_CHROME 指向已有 Chromium 可执行文件。
@@ -83,4 +95,4 @@ npx playwright install chromium
 
 [启动与资源](docs/resources.md) · [发布与更新](docs/release.md) · [设计记录](docs/design.md) · [模型服务](docs/providers.md) · [翻译规则](docs/translation.md) · [验收记录与范围](docs/verification.md)
 
-独立社区项目。项目原创代码按 [MIT](LICENSE) 授权。第三方库、游戏及汉化资源的权利归各自作者所有。零协会译文由 Localize Limbus Company 按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 发布，使用、修改和分发相应内容请遵守署名、非商业和相同方式共享条件。参阅[开发者须知](https://www.zeroasso.top/docs/devNotes)。仓库不附带游戏原文、汉化包、字体、用户日志或模型密钥。发行前需复核所有依赖及内容的分发许可。
+独立社区项目。项目原创代码按 [MIT](LICENSE) 授权。第三方库、游戏及汉化资源的权利归各自作者所有。零协会译文由 Localize Limbus Company 按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 发布，使用、修改和分发相应内容请遵守署名、非商业和相同方式共享条件。参阅[开发者须知](https://www.zeroasso.top/docs/devNotes)。界面内置 [Google Sans Flex 字体](frontend/assets/Google-Sans-Flex-LICENSE.txt) 和 [Lobe Icons 供应商图标](frontend/assets/providers/README.md)。仓库不附带游戏原文、汉化包、游戏用字体、用户日志或模型密钥。发行前需复核所有依赖及内容的分发许可。

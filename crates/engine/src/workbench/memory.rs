@@ -195,15 +195,38 @@ pub(super) fn has_legacy(root: &Path) -> Result<bool> {
 
 pub(super) fn review(db: &Connection, p: &Project, c: &Config, i: usize) -> Result<()> {
     let row = &p.rows[i];
-    db.execute(
-        "INSERT OR REPLACE INTO memory(k,cn,manual) VALUES(?1,?2,1)",
-        params![key(p, c, row)?, row.cn],
-    )?;
+    db.prepare_cached("INSERT OR REPLACE INTO memory(k,cn,manual) VALUES(?1,?2,1)")?
+        .execute(params![key(p, c, row)?, row.cn])?;
     Ok(())
 }
 
-pub(super) fn keys(db: &mut Connection, p: &Project, c: &Config, j: &Job) -> Result<Vec<String>> {
-    let mut keys = Vec::with_capacity(p.rows.len());
+// A single-row retranslation keeps its original index (also used for context)
+// without hashing, looking up or migrating the other rows of the document.
+pub(super) struct Keys {
+    pub range: std::ops::Range<usize>,
+    values: Vec<String>,
+}
+impl std::ops::Index<usize> for Keys {
+    type Output = String;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.values[index - self.range.start]
+    }
+}
+pub(super) fn keys(
+    db: &mut Connection,
+    p: &Project,
+    c: &Config,
+    j: &Job,
+    only: Option<usize>,
+) -> Result<Keys> {
+    j.check()?;
+    let range = if let Some(i) = only {
+        anyhow::ensure!(i < p.rows.len(), "记录不存在");
+        i..i + 1
+    } else {
+        0..p.rows.len()
+    };
+    let mut keys = Vec::with_capacity(range.len());
     let mut moves = vec![];
     let old_scope = (!p.version.is_empty()
         && (c.provider_id.is_empty() || c.provider_id == "legacy"))
@@ -215,8 +238,12 @@ pub(super) fn keys(db: &mut Connection, p: &Project, c: &Config, j: &Job) -> Res
         });
     {
         let mut exists = db.prepare_cached("SELECT 1 FROM memory WHERE k=?1")?;
-        for u in &p.rows {
+        for u in &p.rows[range.clone()] {
             j.check()?;
+            if old_scope.is_none() && only.is_none() && !u.cn.is_empty() && u.issues.is_empty() {
+                keys.push(String::new());
+                continue;
+            }
             let new = key(p, c, u)?;
             if let Some(scope) = &old_scope {
                 let old = u.memory_key(scope);
@@ -248,35 +275,57 @@ pub(super) fn keys(db: &mut Connection, p: &Project, c: &Config, j: &Job) -> Res
         }
         tx.commit()?;
     }
-    Ok(keys)
+    Ok(Keys {
+        range,
+        values: keys,
+    })
 }
 
-pub(super) fn lookup(db: &Connection, k: &str) -> Result<Option<String>> {
-    Ok(db
-        .prepare_cached("SELECT cn FROM memory WHERE k=?1")?
-        .query_row([k], |r| r.get(0))
-        .optional()?)
+/// Reuse one prepared query for all rows in the document. Empty databases
+/// need neither key lookups nor extra fingerprints for secondary routes.
+pub(super) struct Reader<'a>(Option<rusqlite::CachedStatement<'a>>);
+impl<'a> Reader<'a> {
+    pub(super) fn new(db: &'a Connection) -> Result<Self> {
+        let nonempty = db
+            .prepare_cached("SELECT 1 FROM memory LIMIT 1")?
+            .exists([])?;
+        Ok(Self(if nonempty {
+            Some(db.prepare_cached("SELECT cn FROM memory WHERE k=?1")?)
+        } else {
+            None
+        }))
+    }
+    pub(super) fn empty(&self) -> bool {
+        self.0.is_none()
+    }
+    pub(super) fn lookup(&mut self, key: &str) -> Result<Option<String>> {
+        let Some(stmt) = self.0.as_mut() else {
+            return Ok(None);
+        };
+        Ok(stmt.query_row([key], |r| r.get(0)).optional()?)
+    }
+}
+#[cfg(test)]
+fn lookup(db: &Connection, key: &str) -> Result<Option<String>> {
+    Reader::new(db)?.lookup(key)
 }
 
 /// No network requests, validation, draft serialization or UI callbacks while
 /// SQLite holds the write lock. Dropping the transaction rolls back the batch.
-pub(super) fn insert(
+pub(super) fn insert<'a>(
     tx: &Connection,
-    keys: &[String],
-    rows: &[Unit],
-    ids: impl IntoIterator<Item = usize>,
+    values: impl IntoIterator<Item = (&'a str, &'a str)>,
     j: &Job,
 ) -> Result<()> {
     let mut stmt = tx.prepare_cached(
         "INSERT INTO memory(k,cn) VALUES(?1,?2)
              ON CONFLICT(k) DO UPDATE SET cn=excluded.cn WHERE memory.manual=0",
     )?;
-    for i in ids {
+    for (key, text) in values {
         j.check()?;
-        if !rows[i].issues.is_empty() || rows[i].cn.trim().is_empty() {
-            continue;
+        if !text.trim().is_empty() {
+            stmt.execute(params![key, text])?;
         }
-        stmt.execute(params![keys[i], rows[i].cn])?;
     }
     j.check()
 }
@@ -299,7 +348,11 @@ pub(super) fn commit_batch(
     }
     let tx = db.transaction()?;
     {
-        insert(&tx, keys, rows, valid, j)?;
+        insert(
+            &tx,
+            valid.map(|i| (keys[i].as_str(), rows[i].cn.as_str())),
+            j,
+        )?;
     }
     tx.commit()?;
     Ok(())

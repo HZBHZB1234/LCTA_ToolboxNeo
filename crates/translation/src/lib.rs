@@ -409,11 +409,13 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
     let mut target_params = vec![];
     let mut tags = vec![];
     let mut original = vec![];
-    for (text, pp, tt) in [
-        (src, &mut params, &mut original),
-        (cn, &mut target_params, &mut tags),
+    let (source_codes, source_numbers) = protection::signature(src);
+    let (target_codes, target_numbers) = protection::signature(cn);
+    for (codes, pp, tt) in [
+        (source_codes, &mut params, &mut original),
+        (target_codes, &mut target_params, &mut tags),
     ] {
-        for t in protection::signature(text).0 {
+        for t in codes {
             if t.starts_with('{')
                 || t.chars().nth(1).is_some_and(|c| c.is_ascii_digit()) && t.starts_with('<')
             {
@@ -424,14 +426,14 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         }
         pp.sort()
     }
-    if protection::signature(src).1 != protection::signature(cn).1 {
+    if source_numbers != target_numbers {
         errors.push("高亮数字与原文不一致".into())
     }
-    if u.kind == "剧情"
-        && src.chars().count() >= 24
-        && cn.chars().count() > src.chars().count() * 3 / 2 + 8
-    {
-        errors.push("译文异常偏长，检查是否混入相邻台词".into())
+    if u.kind == "剧情" {
+        let length = src.chars().count();
+        if length >= 24 && cn.chars().count() > length * 3 / 2 + 8 {
+            errors.push("译文异常偏长，检查是否混入相邻台词".into())
+        }
     }
     if params != target_params {
         errors.push("占位符不匹配".into())
@@ -492,14 +494,18 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         if u.kr.contains("횟수") && !cn.contains("层") && !cn.contains("次数") {
             errors.push("核对层数".into())
         }
+        let check_ids = cn.contains('[');
+        let check_suffix = !mechanics::is_name(u);
         for name in dict.values() {
-            if cn.contains(&format!("[{name}]")) {
+            if check_ids
+                && cn.split('[').skip(1).any(|tail| {
+                    tail.strip_prefix(name.as_str())
+                        .is_some_and(|rest| rest.starts_with(']'))
+                })
+            {
                 errors.push(format!("中文关键词 {name} 不能倒推 ID"))
             }
-            if cn.lines().any(|line| line.ends_with(name))
-                && !name.is_empty()
-                && !mechanics::is_name(u)
-            {
+            if check_suffix && !name.is_empty() && cn.lines().any(|line| line.ends_with(name)) {
                 errors.push(format!("关键词 {name} 末尾缺少空格"))
             }
         }
