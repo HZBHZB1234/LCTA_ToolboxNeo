@@ -130,8 +130,9 @@ for (const [width, height] of [
     await page.getByText("手动设置", { exact: true }).click();
     await expect(page.getByLabel("启动命令")).toBeVisible();
     await page.keyboard.press("Control+k");
-    await page.getByPlaceholder("搜索页面和操作").fill("翻译工作台");
-    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /搜索/ })).toHaveCount(0);
+    await page.locator("nav").getByText("翻译工作台").click();
     await expect(page.getByText("试用技能示例")).toHaveCount(0);
     await page.getByText("高级设置 · 自定义翻译源").click();
     await page.getByText("试用技能示例").click();

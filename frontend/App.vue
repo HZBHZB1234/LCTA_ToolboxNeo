@@ -77,9 +77,7 @@ const page = ref(0),
   s = ref<Status>(),
   form = ref<Config>(),
   project = ref<Project>(),
-  managing = ref(false),
-  search = ref(""),
-  searchEl = ref<HTMLInputElement>();
+  managing = ref(false);
 const busy = ref<Action>(),
   stage = ref(""),
   percent = ref(0),
@@ -163,16 +161,6 @@ const checks = computed(
       ["当前语言", s.value ? current(s.value) : "未选用", 1],
       ["模型服务", s.value?.config.model || "未配置", 7],
     ] as const,
-);
-const found = computed(() =>
-  [
-    ...nav.map(([n], i) => ({ n, run: () => go(i) })),
-    ...tools.map(([a, , n]) => ({ n, run: () => act(a, { id: "notice" }) })),
-    { n: "模型服务 · 供应商", run: serviceSettings },
-    { n: "启动游戏", run: () => act("launch") },
-    { n: "获取汉化", run: () => go(1) },
-    { n: "导入本地语言包", run: () => act("import") },
-  ].filter((t) => t.n.toLowerCase().includes(search.value.toLowerCase())),
 );
 const confirm: Partial<Record<Action, string>> = {
   bundles:
@@ -404,11 +392,6 @@ function toggleTheme() {
   const target = dark.value ? "light" : "dark";
   form.value.theme = target;
 }
-function command() {
-  dialog.value = "search";
-  search.value = "";
-  nextTick(() => searchEl.value?.focus());
-}
 const updateVersion = ref<string>();
 const updateError = ref("");
 const showUpdate = computed(
@@ -437,14 +420,6 @@ async function chooseUpdate(action: "apply_update" | "skip_update") {
   } finally {
     busy.value = undefined;
   }
-}
-function hot(e: KeyboardEvent) {
-  if (managing.value || showUpdate.value) return;
-  if (e.ctrlKey && e.key.toLowerCase() === "k") {
-    e.preventDefault();
-    command();
-  }
-  if (e.key === "Escape") dialog.value = "";
 }
 function time(at: number) {
   return new Date(at * 1000).toLocaleString("zh-CN", {
@@ -493,12 +468,10 @@ onMounted(() => {
         (v.kind.includes("汉化") ? "，将自动安装并启用。" : "");
     } catch {}
   }, 600);
-  window.addEventListener("keydown", hot);
 });
 onBeforeUnmount(() => {
   clearInterval(watchDrop);
   clearInterval(timer);
-  window.removeEventListener("keydown", hot);
 });
 watch(
   () => form.value?.theme,
@@ -518,9 +491,6 @@ watch(
         /></svg
       >LCTA <span>Neo</span>
     </header>
-    <button class="search" @click="command">
-      <Search />搜索<kbd>Ctrl K</kbd>
-    </button>
     <nav>
       <template v-for="([title, icon], i) in nav" :key="title"
         ><div v-if="i === 6" class="grow"></div>
@@ -944,30 +914,12 @@ watch(
       </button>
     </div>
   </Modal>
-  <div v-if="dialog" class="scrim" @click.self="dialog = ''">
-    <section class="modal card" role="dialog">
-      <template v-if="dialog === 'search'"
-        ><input
-          ref="searchEl"
-          v-model="search"
-          placeholder="搜索页面和操作"
-          @keydown.enter="found[0]?.run()"
-        />
-        <div class="results">
-          <button v-for="r in found" @click="r.run()">
-            {{ r.n }}<ArrowRight />
-          </button>
-          <p v-if="!found.length">没有匹配的结果</p>
-        </div></template
-      >
-      <template v-else
-        ><h2>确认操作</h2>
-        <p class="wrap">{{ dialog }}</p>
-        <div class="bar end">
-          <button @click="dialog = ''">取消</button
-          ><button class="primary" @click="pending?.()">继续</button>
-        </div></template
-      >
-    </section>
-  </div>
+  <Modal :open="!!dialog" title="确认操作" plain @close="dialog = ''">
+    <h2>确认操作</h2>
+    <p class="wrap">{{ dialog }}</p>
+    <div class="bar end">
+      <button autofocus @click="dialog = ''">取消</button>
+      <button class="primary" @click="pending?.()">继续</button>
+    </div>
+  </Modal>
 </template>
