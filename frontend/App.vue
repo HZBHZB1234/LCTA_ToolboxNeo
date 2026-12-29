@@ -52,6 +52,7 @@ import {
   type Status,
   type Config,
 } from "./bridge";
+import { usePreferences } from "./preferences";
 import Modal from "./Modal.vue";
 import Packages from "./Packages.vue";
 import Enhance from "./Enhance.vue";
@@ -198,7 +199,6 @@ const confirm: Partial<Record<Action, string>> = {
   setup:
     "将下载并启用 LCTAAU 完整预翻译包，沿用已选字体。不会修改 Steam 启动项，可以在首页撤销。",
   undo_setup: "将恢复之前的游戏语言和汉化来源，保留下载的包。",
-  enhance: "使用本地游戏数据生成增强副本并启用。原包保留，可随时切回。",
   migrate:
     "选择目标目录后会复制并校验游戏 Unity 缓存。验证通过后通过目录联接切换位置并释放原盘空间，请先退出游戏。",
   return_cache:
@@ -238,7 +238,13 @@ function theme(v: string) {
 }
 async function refresh() {
   const latest = await request<Status>("snapshot");
-  s.value = { ...latest, config: { ...latest.config } };
+  s.value = {
+    ...latest,
+    config: {
+      ...latest.config,
+      style: { ...defaultStyle(), ...latest.config.style },
+    },
+  };
   if (!form.value) {
     form.value = {
       ...s.value.config,
@@ -247,6 +253,16 @@ async function refresh() {
     theme(form.value.theme);
   }
 }
+const { flush, applying, failure } = usePreferences(
+  form,
+  s,
+  busy,
+  refresh,
+  () => {
+    project.value = undefined;
+  },
+  toast,
+);
 async function act(
   action: Action,
   args: Record<string, unknown> = {},
@@ -317,17 +333,21 @@ async function act(
     } catch {}
   }, 400);
   try {
+    if (action !== "choose" && !(await flush())) return;
     const r = await request<{ path?: string; message?: string; file?: string }>(
       action,
       args,
     );
-    if (r.path && form.value) form.value.game = r.path;
+    if (action === "choose" && r.path && form.value) {
+      form.value.game = r.path;
+      await flush();
+      return;
+    }
     if (
       [
         "change",
         "restore",
         "install",
-        "enhance",
         "setup",
         "undo_setup",
         "fetch",
@@ -342,15 +362,6 @@ async function act(
       go(2);
     } else if (action === "scan") go(2);
     if (r.message) toast(r.message);
-    if (action === "save") {
-      if (form.value && args.config) {
-        const newConfig = args.config as Config;
-        form.value.bundles = newConfig.bundles;
-        form.value.preload = newConfig.preload;
-      }
-
-      theme(form.value!.theme);
-    }
     await refresh();
     if (
       form.value &&
@@ -365,7 +376,6 @@ async function act(
         "change",
         "restore",
         "install",
-        "enhance",
       ].includes(action)
     ) {
       const now = s.value.config;
@@ -389,14 +399,10 @@ async function act(
     busy.value = undefined;
   }
 }
-function save() {
-  if (form.value) act("save", { config: form.value });
-}
 function toggleTheme() {
   if (!s.value || !form.value || busy.value) return;
   const target = dark.value ? "light" : "dark";
   form.value.theme = target;
-  act("save", { config: { ...s.value.config, theme: target } });
 }
 function command() {
   dialog.value = "search";
@@ -408,6 +414,7 @@ const updateError = ref("");
 const showUpdate = computed(
   () =>
     !!updateVersion.value &&
+    !applying.value &&
     !managing.value &&
     !dialog.value &&
     (!busy.value ||
@@ -419,6 +426,10 @@ async function chooseUpdate(action: "apply_update" | "skip_update") {
   busy.value = action;
   updateError.value = "";
   try {
+    if (action === "apply_update" && !(await flush())) {
+      updateError.value = "请先忽略本次更新并检查设置。";
+      return;
+    }
     await request(action, { id: updateVersion.value });
     updateVersion.value = undefined;
   } catch (e) {
@@ -535,7 +546,7 @@ watch(
         <button
           class="text"
           :disabled="!!busy"
-          title="切换主题并保存"
+          title="切换主题"
           @click="toggleTheme"
         >
           <Sun v-if="dark" /><Moon v-else />
@@ -667,8 +678,8 @@ watch(
         v-if="page === 3"
         :status="s"
         :form="form"
-        :busy="!!busy"
-        @act="act"
+        :applying="applying"
+        :failure="failure"
         @packages="go(1)"
       />
       <LaunchSettings
@@ -677,7 +688,6 @@ watch(
         :form="form"
         :busy="!!busy"
         @copy="copy"
-        @save="save"
         @act="act"
       />
       <template v-if="page === 5"
@@ -758,7 +768,6 @@ watch(
       <template v-if="page === 7"
         ><div class="bar">
           <h1>设置</h1>
-          <button class="primary" @click="save()"><Check />保存设置</button>
         </div>
         <h2>通用</h2>
         <section class="card settings">
@@ -767,6 +776,8 @@ watch(
             <div class="bar">
               <input
                 v-model="form.game"
+                @change="flush()"
+                @keyup.enter="flush()"
                 placeholder="LimbusCompany.exe 所在目录"
               /><button @click="act('choose')"><FolderOpen />选择</button>
             </div></label
@@ -821,7 +832,7 @@ watch(
               v-model="form.short"
           /></label>
         </section>
-        <p>当前翻译记忆 {{ s.memory }} 条。翻译偏好在保存设置后生效。</p>
+        <p>当前翻译记忆 {{ s.memory }} 条。翻译偏好将在下次翻译时使用。</p>
         <h2>存储管理</h2>
         <section class="card rows">
           <label class="line"
@@ -879,7 +890,6 @@ watch(
           'setup',
           'migrate',
           'return_cache',
-          'enhance',
           'generate',
           'mobile',
           'translate',

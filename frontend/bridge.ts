@@ -182,6 +182,7 @@ export type Status = {
     skipped: number;
   };
   config: Config;
+  stylePending?: boolean;
   root: string;
   installed: string[];
   languages?: Language[];
@@ -263,10 +264,19 @@ export type Action =
   | "extract"
   | "launch"
   | "diagnose";
-export const request = <T>(
-  action: Action,
-  args: Record<string, unknown> = {},
-) => invoke<T>("execute", { action, args });
+// The desktop backend has one foreground job slot. A preference write must
+// finish before the next command (including one from the provider editor).
+let foreground = Promise.resolve();
+export function request<T>(action: Action, args: Record<string, unknown> = {}) {
+  const execute = () => invoke<T>("execute", { action, args });
+  if (action === "ready") return execute();
+  const result = foreground.then(execute);
+  foreground = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
 export type Stats = {
   completed: number;
   total: number;

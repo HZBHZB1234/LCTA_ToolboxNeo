@@ -65,7 +65,12 @@ for (const [width, height] of [
                 ],
               };
             if (params.action === "save")
-              state.config = JSON.parse(JSON.stringify(params.args.config));
+              Object.assign(
+                state.config,
+                JSON.parse(JSON.stringify(params.args.config)),
+              );
+            if (params.action === "save")
+              return { config: structuredClone(state.config) };
             return {};
           },
         },
@@ -131,7 +136,7 @@ for (const [width, height] of [
     await page.getByText("高级设置 · 自定义翻译源").click();
     await page.getByText("试用技能示例").click();
     await expect(page.locator("textarea")).toHaveValue("使本技能的硬币威力+1");
-    await page.getByTitle("切换主题并保存").click();
+    await page.getByTitle("切换主题").click();
     await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
     await page.screenshot({ path: "test-results/workbench-" + width + ".png" });
     expect(errors).toEqual([]);

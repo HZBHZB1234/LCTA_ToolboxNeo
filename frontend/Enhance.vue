@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import {
-  Sparkles,
   MessageSquare,
   BookOpen,
   Check,
   SlidersHorizontal,
 } from "lucide-vue-next";
-import { current, type Config, type Status, type Action } from "./bridge";
-const props = defineProps<{ status: Status; form: Config; busy: boolean }>();
+import { current, type Config, type Status } from "./bridge";
+const props = defineProps<{
+  status: Status;
+  form: Config;
+  applying: boolean;
+  failure: string;
+}>();
 const emit = defineEmits<{
-  act: [a: Action, args?: Record<string, unknown>];
   packages: [];
 }>();
 const a = computed(() => props.form.style);
@@ -31,19 +34,24 @@ const toggles = [
   <div class="flow-page">
     <div class="flow-row">
       <h1 class="grow">文本增强</h1>
-      <button :disabled="busy" @click="emit('act', 'save', { config: form })">
-        保存偏好
+      <button v-if="!status.active" @click="emit('packages')">
+        选择汉化包
       </button>
-      <button
-        v-if="status.active"
-        class="primary"
-        :disabled="busy"
-        @click="emit('act', 'enhance', { config: form })"
-      >
-        <Sparkles />应用到当前汉化</button
-      ><button v-else @click="emit('packages')">选择汉化包</button>
     </div>
-    <p>{{ current(status) }} · 从原始副本重新生成，未选中的效果会移除。</p>
+    <p role="status">
+      {{ current(status) }} ·
+      {{
+        applying
+          ? "正在从原始副本生成…"
+          : failure
+            ? "应用失败，" + failure
+            : status.stylePending
+              ? "等待应用，游戏退出后将自动重试。"
+              : status.active
+                ? "调整后自动应用，原始汉化包会保留。"
+                : "偏好将用于下次安装。"
+      }}
+    </p>
     <div class="flow-note" v-if="report?.changed || report?.warning">
       <Check />上次应用 · {{ report.changed }} 处调整 ·
       {{ report.voices }} 条新增气泡 · {{ report.options }} 项事件说明

@@ -1,19 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import {
-  Play,
-  Link,
-  Copy,
-  RotateCcw,
-  ArrowRight,
-  Check,
-} from "lucide-vue-next";
+import { Play, Link, Copy, RotateCcw, ArrowRight } from "lucide-vue-next";
 import type { Status, Action, Config } from "./bridge";
 const props = defineProps<{ status: Status; form: Config; busy: boolean }>();
 const emit = defineEmits<{
   act: [a: Action, args?: Record<string, unknown>];
   copy: [];
-  save: [];
 }>();
 const wizard = ref(false),
   manual = ref(false);
@@ -39,9 +31,8 @@ const fields = [
   ["crash_logs", "异常退出时打包日志", "仅保存到本机，可在工具页查看。"],
 ] as const;
 function setPreload(on: boolean) {
-  emit("act", "save", {
-    config: { ...props.status.config, preload: on, bundles: on },
-  });
+  props.form.preload = on;
+  props.form.bundles = on;
 }
 </script>
 <template>
@@ -215,11 +206,6 @@ function setPreload(on: boolean) {
           v-model="form[k]"
           :disabled="busy || (k === 'auto_update' && form.source === 'local')"
       /></label>
-      <div>
-        <button :disabled="busy" @click="emit('save')">
-          <Check />保存启动配置
-        </button>
-      </div>
     </section>
   </div>
 </template>
