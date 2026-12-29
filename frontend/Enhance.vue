@@ -130,22 +130,5 @@ const toggles = [
         <input type="checkbox" class="switch" v-model="a.tips"
       /></label>
     </section>
-    <details class="card">
-      <summary>高级设置 · 本地文本替换</summary>
-      <p>可选用自己的 JSON 规则调整用语或沿用旧译。仅处理本地副本。</p>
-      <div class="flow-row">
-        <label class="grow"
-          ><input
-            type="checkbox"
-            :disabled="!status.localRules"
-            v-model="a.custom_rules"
-          />
-          {{ status.localRules || "尚未导入规则" }}</label
-        >
-        <button :disabled="busy" @click="emit('act', 'import_rules')">
-          {{ status.localRules ? "更换规则" : "导入规则" }}
-        </button>
-      </div>
-    </details>
   </div>
 </template>

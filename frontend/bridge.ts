@@ -12,7 +12,6 @@ export interface LocalStyle {
   events: boolean;
   tips: boolean;
   replacements: boolean;
-  custom_rules: boolean;
 }
 export const defaultStyle = (): LocalStyle => ({
   details: false,
@@ -27,7 +26,6 @@ export const defaultStyle = (): LocalStyle => ({
   events: false,
   tips: false,
   replacements: false,
-  custom_rules: false,
 });
 export type Language = {
   id: string;
@@ -191,7 +189,6 @@ export type Status = {
   installed: string[];
   languages?: Language[];
   generated?: string;
-  localRules?: string;
   steamState?: {
     state: "available" | "unknown" | "conflict" | "moved" | "ready";
     account?: string;
@@ -252,7 +249,6 @@ export type Action =
   | "import"
   | "font"
   | "enhance"
-  | "import_rules"
   | "generate"
   | "mobile"
   | "migrate"
@@ -327,7 +323,6 @@ export const titles: Record<Action, string> = {
   font: "应用字体",
   enhance: "应用文本增强",
   generate: "生成完整汉化包",
-  import_rules: "导入本地规则",
   mobile: "转换手机端汉化",
   migrate: "迁移游戏缓存",
   return_cache: "还原游戏缓存",

@@ -137,6 +137,8 @@ test("安装、增量补译与用户确认启用是三个独立阶段", async ({
   expect(calls[2].args.files).toEqual(["KR_Skills.json", "KR_UI.json"]);
   expect(calls[3].args.id).toBe("@generated");
   await go("文本增强");
+  await expect(page.getByText(/本地文本替换|导入规则/)).toHaveCount(0);
+  await expect(page.getByLabel("简写比较符号")).toBeVisible();
   await page.getByLabel("气泡颜色").selectOption("gradient");
   await expect(page.getByText("气泡渐变强度")).toBeVisible();
   await expect(page.getByText(/调爪|蓝奏云/)).toHaveCount(0);

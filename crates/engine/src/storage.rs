@@ -34,7 +34,6 @@ pub struct LocalStyle {
     pub events: bool,
     pub tips: bool,
     pub replacements: bool,
-    pub custom_rules: bool,
 }
 impl Default for LocalStyle {
     fn default() -> Self {
@@ -51,7 +50,6 @@ impl Default for LocalStyle {
             events: false,
             tips: false,
             replacements: false,
-            custom_rules: false,
         }
     }
 }

@@ -371,12 +371,7 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
         _ => format!("package:{id}"),
     };
     fonts::apply(root, tmp.path())?;
-    let custom = if c.style.custom_rules {
-        enhancements::rules::apply(root, tmp.path(), j)?
-    } else {
-        0
-    };
-    let changed = presets::apply(tmp.path(), c, j)? + custom;
+    let changed = presets::apply(tmp.path(), c, j)?;
     let report = enhancements::apply(root, tmp.path(), c, j)?;
     let changed = changed + report["changed"].as_u64().unwrap_or_default() as usize;
     j.check()?;

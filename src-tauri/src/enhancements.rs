@@ -4,7 +4,6 @@ use regex::Regex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 mod events;
-pub(crate) mod rules;
 mod style;
 pub fn validate(c: &Config) -> Result<()> {
     let a = &c.style;
