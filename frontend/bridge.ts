@@ -1,4 +1,54 @@
 import { invoke } from "@tauri-apps/api/core";
+export interface LocalStyle {
+  details: boolean;
+  gifts: boolean;
+  buffs: boolean;
+  ego: boolean;
+  skills: boolean;
+  skill_rate: number;
+  bubble: "original" | "plain" | "color" | "gradient";
+  bubble_rate: number;
+  voices: boolean;
+  events: boolean;
+  tips: boolean;
+  replacements: boolean;
+  custom_rules: boolean;
+}
+export const defaultStyle = (): LocalStyle => ({
+  details: false,
+  gifts: false,
+  buffs: false,
+  ego: false,
+  skills: false,
+  skill_rate: 4,
+  bubble: "original",
+  bubble_rate: 4,
+  voices: false,
+  events: false,
+  tips: false,
+  replacements: false,
+  custom_rules: false,
+});
+export type Language = {
+  id: string;
+  label: string;
+  channel?: string;
+  enhanced?: boolean;
+  managed?: boolean;
+  report?: {
+    changed: number;
+    source: string;
+    warning: string;
+    voices: number;
+    options: number;
+    skipped: number;
+    missingSkills: number;
+  };
+};
+export const current = (s: Status) =>
+  s.languages?.find((x) => x.id === s.active)?.label ||
+  s.active ||
+  "尚未启用汉化";
 export type Config = {
   progress_window: boolean;
   crash_logs: boolean;
@@ -17,8 +67,7 @@ export type Config = {
   auto_update: boolean;
   source: string;
   configured: boolean;
-  presets: number[];
-  sync_presets: boolean;
+  style: LocalStyle;
   optimize_cdn: boolean;
   concurrency: number;
   rpm: number;
@@ -44,6 +93,7 @@ export type Row = {
   hints?: Record<string, string>;
 };
 export type Project = {
+  batchResult?: { generated: boolean; finished: number; issues: number };
   glossary?: Record<string, string>;
   file: string;
   rows: Row[];
@@ -139,7 +189,15 @@ export type Status = {
   config: Config;
   root: string;
   installed: string[];
-  packages: string[];
+  languages?: Language[];
+  generated?: string;
+  localRules?: string;
+  steamState?: {
+    state: "available" | "unknown" | "conflict" | "moved" | "ready";
+    account?: string;
+    existing?: boolean;
+    backup?: boolean;
+  };
   font?: { name: string };
   fonts: string[];
   canUndo: boolean;
@@ -194,7 +252,8 @@ export type Action =
   | "import"
   | "font"
   | "enhance"
-  | "sync_presets"
+  | "import_rules"
+  | "generate"
   | "mobile"
   | "migrate"
   | "return_cache"
@@ -206,6 +265,7 @@ export type Action =
   | "remove"
   | "restore"
   | "fetch"
+  | "prepare_now"
   | "preload"
   | "network"
   | "extract"
@@ -266,7 +326,8 @@ export const titles: Record<Action, string> = {
   import: "导入汉化",
   font: "应用字体",
   enhance: "应用文本增强",
-  sync_presets: "同步文本资源",
+  generate: "生成完整汉化包",
+  import_rules: "导入本地规则",
   mobile: "转换手机端汉化",
   migrate: "迁移游戏缓存",
   return_cache: "还原游戏缓存",
@@ -277,10 +338,19 @@ export const titles: Record<Action, string> = {
   change: "切换语言包",
   remove: "卸载语言包",
   restore: "恢复配置",
-  fetch: "获取汉化",
+  fetch: "下载并启用",
+  prepare_now: "增量预下载",
   preload: "预下载原文",
   network: "网络诊断",
   extract: "提取 TextAsset",
   launch: "启动游戏",
   diagnose: "环境诊断",
 };
+export type FontFaceInfo = {
+  id: string;
+  full?: string;
+  postscript?: string;
+  chinese: boolean;
+};
+export const fontFaces = (ids: string[]) =>
+  invoke<FontFaceInfo[]>("font_faces", { ids });

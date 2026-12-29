@@ -249,31 +249,62 @@ fn switch(root: &Path, c: &Config, new: &str) -> Result<()> {
     settings["lang"] = json!(new);
     save(&cfg, &settings)
 }
+pub fn record(root: &Path, c: &Config, id: &str) -> Option<Value> {
+    let v = read(
+        &root
+            .join("database")
+            .join(format!("{}.json", name(id).ok()?)),
+    )
+    .ok()?;
+    (v["path"] == json!(lang(c).ok()?.join(id))).then_some(v)
+}
+pub fn original(root: &Path, c: &Config) -> Result<PathBuf> {
+    let id = active(c);
+    let dir = lang(c)?;
+    let receipt = record(root, c, &id);
+    let base = receipt
+        .as_ref()
+        .and_then(|r| r["base"].as_str())
+        .unwrap_or(&id);
+    let path = if let Some(pack) = base.strip_prefix("package:") {
+        root.join("packages").join(name(pack)?)
+    } else if let Some(pack) = base.strip_prefix("translated:") {
+        root.join("translations/bases").join(name(pack)?)
+    } else {
+        dir.join(name(base)?)
+    };
+    plain(&path)?;
+    ensure!(path.is_dir(), "原始汉化不存在，请重新安装");
+    Ok(path)
+}
+pub fn describe(root: &Path, c: &Config, id: &str) -> Value {
+    let r = record(root, c, id).unwrap_or_default();
+    let label = r["label"]
+        .as_str()
+        .or_else(|| r["source"].as_str().filter(|n| !n.starts_with('@')))
+        .unwrap_or(id);
+    json!({"id":id,"label":label,"channel":r["channel"],"enhanced":r["enhanced"],"managed":r.is_object(),"report":r["report"]})
+}
 pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
     available()?;
     let dir = lang(c)?;
     plain(&dir)?;
     fs::create_dir_all(&dir)?;
     let current = active(c);
-    let record = if name(&current).is_ok() {
-        read(&root.join(format!("database/{current}.json"))).ok()
-    } else {
-        None
-    };
+    let record = record(root, c, &current);
     let origin = record
         .as_ref()
         .and_then(|v| v["base"].as_str())
         .unwrap_or(&current);
-    let prior = || -> Result<PathBuf> {
-        if let Some(pack) = origin.strip_prefix("package:") {
-            return Ok(root.join("packages").join(name(pack)?));
-        }
-        if let Some(pack) = origin.strip_prefix("translated:") {
-            return Ok(root.join("translations/bases").join(name(pack)?));
-        }
-        Ok(dir.join(name(origin)?))
+    let prior = || original(root, c);
+    let generated = if id == "@generated" {
+        Some(gaps::generated(root, c)?)
+    } else {
+        None
     };
-    let src = if matches!(id, "@translation" | "@enhance") {
+    let src = if let Some(ref pack) = generated {
+        root.join("translations/bases").join(name(pack)?)
+    } else if matches!(id, "@translation" | "@enhance") {
         if id == "@enhance" {
             prior()?
         } else {
@@ -330,6 +361,7 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
     }
     let folder = format!("Neo_{}", stamp());
     let base = match id {
+        "@generated" => format!("translated:{}", generated.as_deref().unwrap()),
         "@enhance" => origin.to_owned(),
         "@translation" => {
             let base = root.join("translations/bases").join(&folder);
@@ -339,8 +371,14 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
         _ => format!("package:{id}"),
     };
     fonts::apply(root, tmp.path())?;
-    let changed = presets::apply(tmp.path(), c, j)?;
-    enhancements::apply(root, tmp.path(), c, j)?;
+    let custom = if c.style.custom_rules {
+        enhancements::rules::apply(root, tmp.path(), j)?
+    } else {
+        0
+    };
+    let changed = presets::apply(tmp.path(), c, j)? + custom;
+    let report = enhancements::apply(root, tmp.path(), c, j)?;
+    let changed = changed + report["changed"].as_u64().unwrap_or_default() as usize;
     j.check()?;
 
     let final_path = dir.join(&folder);
@@ -353,16 +391,45 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
     } else {
         id
     };
+    let prev = record.as_ref();
+    let old = prev.and_then(|r| r["label"].as_str()).unwrap_or(&current);
+    let (label, channel) = match id {
+        "@enhance" => (
+            old.to_owned(),
+            prev.and_then(|r| r["channel"].as_str()).unwrap_or("local"),
+        ),
+        "@translation" | "@generated" => (
+            format!(
+                "{} · 补译 {}",
+                old.split(" · 补译 ").next().unwrap_or(old),
+                folder.trim_start_matches("Neo_")
+            ),
+            "local",
+        ),
+        _ => (
+            id.rsplit_once('-')
+                .filter(|(_, n)| n.len() >= 12 && n.bytes().all(|c| c.is_ascii_digit()))
+                .map_or(id, |v| v.0)
+                .to_owned(),
+            c.source.as_str(),
+        ),
+    };
+    j.set("启用语言包", 97);
     save(
         &receipt,
-        &json!({"path":final_path,"source":source,"base":base}),
+        &json!({"path":final_path,"source":source,"base":base,"label":label,"channel":channel,"enhanced":changed>0,"report":report}),
     )?;
-    fs::rename(tmp.path(), &final_path)?;
+    if let Err(e) = fs::rename(tmp.path(), &final_path) {
+        let _ = fs::remove_file(&receipt);
+        return Err(e.into());
+    }
     if let Err(e) = switch(root, c, &folder) {
         let _ = fs::remove_dir_all(&final_path);
+        let _ = fs::remove_file(&receipt);
         return Err(e);
     }
-    Ok(json!({"message":format!("已启用 {folder}，共 {n} 个文件，增强 {changed} 条")}))
+    let note = report["warning"].as_str().unwrap_or("");
+    Ok(json!({"message":format!("已启用 {label}，共 {n} 个文件，增强 {changed} 条 {note}")}))
 }
 pub fn change(root: &Path, c: &Config, id: &str, remove: bool) -> Result<Value> {
     available()?;

@@ -75,6 +75,39 @@ fn revise(s: &str, cmd: Option<&str>) -> Result<(String, Option<String>)> {
     }
     Ok((result, previous))
 }
+pub fn status(root: &Path) -> Value {
+    let path = config_path();
+    let saved = read(&root.join("backups/steam-option.json")).ok();
+    let Ok(path) = path else {
+        return json!({"state":"unknown","backup":saved.is_some()});
+    };
+    let account = path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|x| x.to_str())
+        .unwrap_or_default();
+    let current = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| revise(&s, None).ok());
+    let Ok(cmd) = steam_arg().and_then(|s| Ok(serde_json::to_string(&s)?)) else {
+        return Value::Null;
+    };
+    let state = match &current {
+        None => "unknown",
+        Some((_, old)) if old.as_deref() == Some(cmd.as_str()) => "ready",
+        Some((_, old))
+            if saved
+                .as_ref()
+                .is_some_and(|s| s["path"] == json!(path) && s["written"] == json!(old)) =>
+        {
+            "moved"
+        }
+        _ if saved.is_some() => "conflict",
+        _ => "available",
+    };
+    json!({"state":state,"account":account,"backup":saved.is_some(),"existing":current.is_some_and(|(_,old)|old.is_some_and(|s|s!="\"\""))})
+}
 pub fn edit(root: &Path, restore: bool) -> Result<Value> {
     let tasklist = PathBuf::from(std::env::var_os("SystemRoot").context("缺少 SystemRoot")?)
         .join("System32/tasklist.exe");

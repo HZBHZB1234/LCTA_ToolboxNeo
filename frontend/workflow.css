@@ -1,0 +1,299 @@
+.flow-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+  align-content: start;
+  container-type: inline-size;
+}
+.flow-page :is(h1, h2, h3, p) {
+  margin: 0;
+}
+.flow-page h2,
+.flow-page h3 {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  letter-spacing: -0.3px;
+  overflow-wrap: anywhere;
+}
+.flow-page h3 {
+  font-size: 19px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.flow-page .card {
+  margin: 0;
+  border-radius: 14px;
+  padding: 20px 22px;
+}
+.flow-row,
+.flow-note,
+.style-preview {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.flow-row > .grow {
+  flex: 1 1 160px;
+}
+.flow-block {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.flow-block p,
+.flow-row p {
+  line-height: 1.6;
+}
+.flow-block b + p {
+  margin-top: 4px;
+}
+.flow-page .split {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.flow-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--hover);
+}
+.flow-icon svg.lucide {
+  width: 23px;
+  height: 23px;
+}
+.flow-page .choices {
+  gap: 8px;
+}
+.choices button[aria-pressed="true"] {
+  border-color: var(--fg);
+  background: var(--hover);
+}
+.installed-list {
+  margin-top: 16px;
+  max-height: 260px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.installed-list .flow-row {
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.pick-pack {
+  border: 0;
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pick-pack:disabled {
+  opacity: 0.78;
+  background: var(--hover);
+}
+.pick-pack small {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.pick-pack > span:last-child {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.flow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(202px, 100%), 1fr));
+  gap: 14px 22px;
+}
+.flow-grid label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.flow-grid input {
+  width: 16px;
+  height: 16px;
+}
+.flow-page label {
+  cursor: pointer;
+}
+.flow-page input[type="range"] {
+  width: min(40%, 216px);
+  margin: 0;
+  padding: 0;
+  accent-color: var(--fg);
+}
+.flow-page select {
+  width: auto;
+  max-width: 100%;
+}
+.flow-note,
+.wizard,
+.style-preview {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 16px;
+}
+.flow-note {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.style-preview {
+  font-size: 14px;
+  gap: 14px;
+  padding: 14px 16px;
+}
+.marked {
+  text-decoration: underline;
+  color: light-dark(#934214, #f6ce98);
+}
+.tinted {
+  background: linear-gradient(to right, var(--fg), #668ff4) 0 0 / var(--rate)
+    100%;
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+}
+.style-preview .bold {
+  font-weight: 800;
+}
+.preflight {
+  background: var(--fg);
+  color: var(--side);
+  border-radius: 15px;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  padding: 23px 26px;
+}
+.preflight .layers {
+  position: absolute;
+  right: 1.5%;
+  top: 0;
+  width: 29%;
+  height: 100%;
+  z-index: -1;
+}
+.preflight small,
+.preflight p {
+  color: inherit;
+}
+.preflight small {
+  font-size: 12px;
+}
+.flow-page .preflight h2 {
+  font-size: 24px;
+  line-height: 1.4;
+  letter-spacing: -0.6px;
+  margin: 7px 0;
+}
+.preflight p {
+  opacity: 0.88;
+  max-width: 72%;
+  line-height: 1.7;
+}
+.preflight button {
+  background: var(--side);
+  color: var(--fg);
+  border-color: transparent;
+  font-weight: 600;
+}
+.preflight .ghost {
+  background: transparent;
+  color: var(--side);
+  border-color: color-mix(in srgb, var(--side) 35%, transparent);
+}
+.preflight button:not(:disabled):hover {
+  opacity: 0.82;
+  background: var(--side);
+  color: var(--fg);
+}
+.preflight .flow-row,
+.actions {
+  margin-top: 16px;
+}
+.wizard p {
+  margin-top: 6px;
+}
+.wizard ol {
+  padding-left: 21px;
+  line-height: 1.9;
+  margin: 10px 0;
+}
+.wizard button,
+.wizard .flow-row {
+  margin-top: 10px;
+}
+.wizard .flow-row button {
+  margin: 0;
+}
+.more-launch label {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.flow-page .gapList {
+  max-height: 220px;
+  margin: 0;
+}
+.work-start {
+  margin-bottom: 16px;
+}
+.dialog-top {
+  margin-bottom: 14px;
+}
+.modal.wide {
+  width: min(640px, 90vw);
+}
+.dialog-top + .filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@container (max-width:680px) {
+  .flow-page .card {
+    padding: 16px;
+  }
+  .preflight {
+    padding: 18px 20px;
+  }
+  .flow-row {
+    gap: 9px;
+  }
+  .flow-block {
+    gap: 13px;
+  }
+  .choices button {
+    padding: 8px 10px;
+  }
+  .preflight .layers {
+    width: 25%;
+  }
+  .flow-page h3 {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-page * {
+    transition: none !important;
+  }
+}
+
+.attribution {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.attribution summary {
+  cursor: pointer;
+}
+.attribution pre {
+  white-space: pre-wrap;
+}

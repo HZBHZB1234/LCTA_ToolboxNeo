@@ -21,14 +21,23 @@ for (const [width, height] of [
           concurrency: 6,
           rpm: 0,
           tpm: 0,
-          presets: [],
+          style: { bubble: "original", skill_rate: 4, bubble_rate: 4 },
           configured: false,
         },
         root: "AppData/LCTA_ToolboxNeo",
         valid: true,
-        installed: ["LLC_zh-CN"],
+        installed: ["LLC_zh-CN", "Neo_demo"],
         active: "LLC_zh-CN",
-        packages: [],
+        languages: [
+          { id: "LLC_zh-CN", label: "零协会 · 20261225", channel: "llc" },
+          {
+            id: "Neo_demo",
+            label: "LCTAAU · 20261224",
+            channel: "au",
+            managed: true,
+          },
+        ],
+        steamState: { state: "available", account: "2401" },
         fonts: ["example.ttf"],
         network: [],
         history: [],
@@ -39,7 +48,7 @@ for (const [width, height] of [
         value: {
           invoke: async (cmd: string, params: any) => {
             if (cmd === "task" || cmd === "dropped") return null;
-            if (params.action === "snapshot") return state;
+            if (params.action === "snapshot") return structuredClone(state);
             if (params.action === "demo")
               return {
                 file: "Skills_Example.json",
@@ -55,7 +64,8 @@ for (const [width, height] of [
                   },
                 ],
               };
-            if (params.action === "save") state.config = params.args.config;
+            if (params.action === "save")
+              state.config = JSON.parse(JSON.stringify(params.args.config));
             return {};
           },
         },
@@ -80,6 +90,9 @@ for (const [width, height] of [
         .filter({ hasText: new RegExp("^" + label + "$") })
         .click();
       await expect(page.locator("h1")).toBeVisible();
+      await page.screenshot({
+        path: "test-results/" + label + "-" + width + ".png",
+      });
       expect(
         await page
           .locator("main")
@@ -87,6 +100,10 @@ for (const [width, height] of [
       ).toBeTruthy();
     }
     await page.locator("nav").getByText("汉化管理").click();
+    await expect(page.getByText("本地库")).toHaveCount(0);
+    await page.getByRole("button", { name: "切换语言包" }).click();
+    await expect(page.getByText("LCTAAU · 20261224")).toBeVisible();
+    await page.getByRole("button", { name: "切换语言包" }).click();
     await page.getByRole("button", { name: /OurPlay 趣味/ }).click();
     await expect(page.getByText("转换手机 ZIP")).toBeVisible();
     await page.screenshot({ path: "test-results/packages-" + width + ".png" });
@@ -94,11 +111,24 @@ for (const [width, height] of [
     await expect(page.getByRole("button", { name: "获取汉化" })).toHaveCount(0);
     await page.locator("nav").getByText("启动器").click();
     await expect(
+      page.getByText(/启动时补齐游戏资源和韩、英、日原文/),
+    ).toBeVisible();
+    await expect(
       page.getByText("启动前更新汉化").locator("../..").locator("input"),
-    ).toBeDisabled();
+    ).toBeEnabled(); // Browsing an offline source must not change the installed online package.
+
+    await expect(page.getByText("首次下载", { exact: false })).toHaveCount(0);
+    await page.getByText("开启预下载", { exact: true }).click();
+    await expect(page.getByText("关闭预下载", { exact: true })).toBeVisible();
+    await page.getByText("设置 Steam 启动项").click();
+    await expect(page.getByText(/确认最近使用的 Steam 账号/)).toBeVisible();
+    await page.getByText("手动设置", { exact: true }).click();
+    await expect(page.getByLabel("启动命令")).toBeVisible();
     await page.keyboard.press("Control+k");
     await page.getByPlaceholder("搜索页面和操作").fill("翻译工作台");
     await page.keyboard.press("Enter");
+    await expect(page.getByText("试用技能示例")).toHaveCount(0);
+    await page.getByText("高级设置 · 自定义翻译源").click();
     await page.getByText("试用技能示例").click();
     await expect(page.locator("textarea")).toHaveValue("使本技能的硬币威力+1");
     await page.getByTitle("切换主题并保存").click();
