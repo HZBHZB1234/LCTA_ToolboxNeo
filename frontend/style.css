@@ -10,6 +10,9 @@
   --dim: #888891;
   --stroke: #3a3a40;
   --rail: 207px;
+  --title-height: 48px;
+  --gutter: clamp(24px, 3.6vw, 54px);
+  --page-width: 1240px;
   font:
     14px/1.55 "Segoe UI Variable",
     "Microsoft YaHei UI",
@@ -35,6 +38,11 @@
   background: var(--bg);
   color: var(--fg);
   height: 100vh;
+}
+#app:has(> aside) {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: var(--title-height) minmax(0, 1fr);
 }
 button,
 input,
@@ -213,29 +221,32 @@ b {
   border-radius: 6px;
   padding: 2px 7px;
 }
-aside {
+aside,
+.brand {
   background: var(--side);
-  width: var(--rail);
-  flex-shrink: 0;
   border-right: 1px solid var(--line);
-  padding: 25px 15px 15px;
+}
+aside {
+  padding: 0 15px 15px;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
 }
-header {
+.brand {
+  height: 100%;
+  width: var(--rail);
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
-  letter-spacing: -0.7px;
-  margin-left: 9px;
+  letter-spacing: -0.6px;
+  padding-left: 24px;
 }
-header svg {
-  margin-right: 5px;
+.brand svg {
+  margin-right: 4px;
 }
-header span {
+.brand span {
   color: var(--muted);
   font-weight: 500;
 }
@@ -285,12 +296,16 @@ main {
   scrollbar-color: var(--stroke) transparent;
 }
 .content {
-  max-width: 1240px;
+  max-width: var(--page-width);
   margin: auto;
-  padding: 0 clamp(24px, 3.6vw, 54px) 94px;
+  padding: 14px var(--gutter) 94px;
 }
 .crumb {
-  height: 75px;
+  flex: 1;
+  /* Align with the centered page, even on wide screens. */
+  padding-left: calc(
+    var(--gutter) + max(0px, (100% - var(--rail) - var(--page-width)) / 2)
+  );
   font-size: 13px;
   gap: 8px;
 }
@@ -301,8 +316,20 @@ main {
 .crumb > svg {
   width: 13px;
 }
-.crumb button {
-  margin-left: 5px;
+.title-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.title-actions::after {
+  content: "";
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 8px;
+}
+body:has(.scrim) .title-actions {
+  visibility: hidden;
 }
 .hero {
   background: #151517;
@@ -574,8 +601,8 @@ progress {
   align-items: flex-start;
   justify-content: center;
   position: fixed;
-  inset: 0;
-  padding-top: 16vh;
+  inset: var(--title-height) 0 0;
+  padding-top: calc(16vh - var(--title-height) / 2);
   z-index: 5;
 }
 .modal {
@@ -659,18 +686,13 @@ progress {
 @media (max-width: 1000px) {
   :root {
     --rail: 173px;
-  }
-  .content {
-    padding-inline: 22px;
+    --gutter: 22px;
   }
   .quick {
     gap: 9px;
   }
   .quick button {
     padding: 14px;
-  }
-  .crumb {
-    height: 57px;
   }
   .heroText {
     padding: 22px;

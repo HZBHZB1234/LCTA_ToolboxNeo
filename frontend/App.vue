@@ -54,6 +54,7 @@ import {
 } from "./bridge";
 import { usePreferences } from "./preferences";
 import Modal from "./Modal.vue";
+import TitleBar from "./TitleBar.vue";
 import Packages from "./Packages.vue";
 import Enhance from "./Enhance.vue";
 import LaunchSettings from "./LaunchSettings.vue";
@@ -479,9 +480,9 @@ watch(
 );
 </script>
 <template>
-  <aside :inert="showUpdate">
-    <header>
-      <svg viewBox="0 0 40 40" width="32" height="32">
+  <TitleBar>
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="27" height="27">
         <rect width="40" height="40" rx="10" fill="currentColor" />
         <path
           d="M10 31V10L30 30V9"
@@ -490,7 +491,25 @@ watch(
           fill="none"
         /></svg
       >LCTA <span>Neo</span>
-    </header>
+    </div>
+    <div class="crumb">
+      <span>LCTA Neo</span><ChevronRight />{{ nav[page][0] }}
+    </div>
+    <div v-if="s && form" class="title-actions">
+      <button
+        class="text"
+        :disabled="!!busy"
+        title="切换主题"
+        @click="toggleTheme"
+      >
+        <Sun v-if="dark" /><Moon v-else />
+      </button>
+      <button class="text" title="刷新" :disabled="!!busy" @click="refresh">
+        <RefreshCcw />
+      </button>
+    </div>
+  </TitleBar>
+  <aside :inert="showUpdate">
     <nav>
       <template v-for="([title, icon], i) in nav" :key="title"
         ><div v-if="i === 6" class="grow"></div>
@@ -510,21 +529,6 @@ watch(
   </aside>
   <main v-if="s && form" :inert="showUpdate">
     <div class="content">
-      <div class="crumb">
-        <span>LCTA Neo</span><ChevronRight />{{ nav[page][0] }}
-        <div class="grow"></div>
-        <button
-          class="text"
-          :disabled="!!busy"
-          title="切换主题"
-          @click="toggleTheme"
-        >
-          <Sun v-if="dark" /><Moon v-else />
-        </button>
-        <button class="text" title="刷新" :disabled="!!busy" @click="refresh">
-          <RefreshCcw />
-        </button>
-      </div>
       <template v-if="page === 0">
         <div class="hero">
           <Skyline />

@@ -721,6 +721,8 @@ fn start() -> Result<()> {
             .visible(!smoke)
             .data_directory(data)
             .title("LCTA Neo")
+            .decorations(false)
+            .shadow(true)
             .inner_size(1160., 770.)
             .min_inner_size(880., 610.)
             .center()

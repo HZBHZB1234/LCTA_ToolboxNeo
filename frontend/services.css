@@ -92,7 +92,7 @@ section.service-dialog {
   outline: none;
   width: min(600px, 95vw);
   padding: 0 24px 22px;
-  max-height: 90vh;
+  max-height: min(90vh, 100%);
   overflow-y: auto;
   overscroll-behavior: contain;
   box-shadow: 0 22px 90px #0005;
