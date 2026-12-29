@@ -154,7 +154,7 @@ test("standalone launcher shows progress and cancellation", async ({
         metadata: { currentWindow: { label: "launcher" } },
         invoke: async (cmd: string) => {
           if (cmd === "launch_session") return new Promise(() => {});
-          if (cmd === "launcher_close") cancel = true;
+          if (cmd === "plugin:window|close") cancel = true;
           if (cmd === "task")
             return { stage: "处理资源 5 / 12", percent: 42, cancel };
         },

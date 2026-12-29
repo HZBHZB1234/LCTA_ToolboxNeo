@@ -3,6 +3,8 @@ import { onMounted, onBeforeUnmount, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { CircleAlert, Check, Play, LoaderCircle } from "lucide-vue-next";
 import { task } from "./bridge";
+import { appWindow } from "./window";
+import TitleBar from "./TitleBar.vue";
 const stage = ref("读取配置"),
   percent = ref(0),
   error = ref(""),
@@ -33,16 +35,17 @@ onBeforeUnmount(() => clearInterval(timer));
 </script>
 <template>
   <section class="launchpanel">
-    <div class="bar">
+    <TitleBar compact>
       <small>LCTA NEO　 /　 LAUNCHER</small>
-      <div class="grow" />
+    </TitleBar>
+    <div class="bar headline">
+      <h1>
+        {{ error ? "启动报告" : percent === 100 ? "游戏运行中" : "准备启动游戏" }}
+      </h1>
       <Check v-if="percent === 100 && !error" /><CircleAlert
         v-else-if="error"
       /><LoaderCircle class="spin" v-else />
     </div>
-    <h1>
-      {{ error ? "启动报告" : percent === 100 ? "游戏运行中" : "准备启动游戏" }}
-    </h1>
     <div class="summary">{{ error || stage }}</div>
     <progress v-if="!error" :value="percent" max="100" />
     <div class="bar end">
@@ -53,7 +56,7 @@ onBeforeUnmount(() => clearInterval(timer));
             ? "已运行 " + seconds + " 秒 · 隐藏后继续监控"
             : "可在游戏启动前取消任务"
       }}</small>
-      <button class="primary" @click="invoke('launcher_close')">
+      <button class="primary" @click="appWindow?.close()">
         {{ error ? "关闭" : percent === 100 ? "隐藏窗口" : "取消启动" }}
       </button>
     </div>
@@ -62,14 +65,20 @@ onBeforeUnmount(() => clearInterval(timer));
 <style scoped>
 .launchpanel {
   width: 100%;
-  padding: 32px;
+  padding: 0 32px 32px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   background: linear-gradient(140deg, #202023, #0c0c0d);
 }
+.launchpanel .titlebar {
+  margin-inline: -32px;
+  padding-left: 32px;
+}
+.launchpanel .headline {
+  margin-top: 14px;
+}
 .launchpanel h1 {
-  margin-top: 15px;
   font-size: 30px;
 }
 .launchpanel .summary {
