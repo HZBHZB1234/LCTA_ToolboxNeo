@@ -161,11 +161,12 @@ test("standalone launcher shows progress and cancellation", async ({
   await page.getByRole("button", { name: "取消启动" }).click();
   await expect(page.getByText("正在取消…")).toBeVisible();
 });
-test("download and update are confirmed separately", async ({ page }) => {
+test("downloads require confirmation and update controls are absent from settings", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const state = {
       version: "0.2.0",
-      pendingVersion: "0.3.0",
       config: { theme: "light", timeout: 90 },
       bundles: {
         total: 16,
@@ -197,6 +198,48 @@ test("download and update are confirmed separately", async ({ page }) => {
   await expect(page.getByRole("dialog")).toContainText("流量");
   await page.getByRole("dialog").getByText("取消").click();
   await page.locator("nav").getByText("设置", { exact: true }).click();
-  await page.getByText("重启安装 0.3.0").click();
-  await expect(page.getByRole("dialog")).toContainText("旧版");
+  await expect(
+    page.getByText(/软件更新|清单地址|导入本地更新|检查并下载/),
+  ).toHaveCount(0);
 });
+
+for (const [choice, expected] of [
+  ["安装", "apply_update"],
+  ["忽略", ""],
+  ["不再提示该版本", "skip_update"],
+]) {
+  test("新版提示 · " + choice, async ({ page }) => {
+    await page.addInitScript(() => {
+      const actions: unknown[] = [];
+      (window as any).actions = actions;
+      (window as any).__TAURI_INTERNALS__ = {
+        invoke: async (cmd: string, { action, args }: any = {}) => {
+          if (cmd !== "execute") return null;
+          if (action === "snapshot")
+            return {
+              version: "0.6.0",
+              config: { theme: "light" },
+              installed: [],
+              history: [],
+              network: [],
+            };
+          if (action === "ready") return { updateVersion: "0.7.0" };
+          actions.push({ action, args });
+          return null;
+        },
+      };
+    });
+    await page.goto("/");
+    const modal = page.getByRole("dialog", { name: "发现新版本" });
+    await expect(modal).toContainText("0.7.0");
+    await expect(modal.getByRole("button")).toHaveCount(3);
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeVisible();
+    await modal.getByRole("button", { name: choice, exact: true }).click();
+    await expect(modal).toBeHidden();
+    await page.locator("nav").getByText("设置", { exact: true }).click();
+    expect(await page.evaluate(() => (window as any).actions)).toEqual(
+      expected ? [{ action: expected, args: { id: "0.7.0" } }] : [],
+    );
+  });
+}

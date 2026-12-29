@@ -66,7 +66,7 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"pendingVersion":update::pending(root),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
     )
 }
 fn steam_arg() -> Result<String> {
@@ -253,10 +253,9 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             }
         }
         "provider" => providers::execute(root, &c, &a),
-        "ready" => Ok(Value::Null),
         "snapshot" => snapshot(root, &c),
-        "check_update" | "local_update" => update::fetch(root, &c, j, action == "local_update"),
-        "apply_update" => update::schedule(root),
+        "skip_update" => update::skip(root, id),
+        "apply_update" => update::schedule(root, id),
         "save" => {
             let mut v: Config = serde_json::from_value(a["config"].clone())?;
             ensure!(
@@ -626,21 +625,29 @@ async fn execute(
 ) -> std::result::Result<Value, String> {
     let j = Arc::new(Job::default());
     let root = state.root.clone();
+    // The release check has its own staging area and never occupies the foreground job slot.
+    if action == "ready" {
+        if std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--ui-smoke")
+        {
+            save(&root.join("logs/ui-ready.json"), &json!({"ready":true}))
+                .map_err(|e| e.to_string())?;
+            app.exit(0);
+            return Ok(Value::Null);
+        }
+        return tauri::async_runtime::spawn_blocking(
+            move || json!({"updateVersion": update::check(&root)}),
+        )
+        .await
+        .map_err(|e| e.to_string());
+    }
     {
         let mut running = state.running.lock().unwrap_or_else(|p| p.into_inner());
         if running.is_some() {
             return Err("另一个任务正在运行".into());
         }
         *running = Some(j.clone());
-    }
-    let test_ready = action == "ready"
-        && std::env::args_os()
-            .nth(1)
-            .is_some_and(|s| s == "--ui-smoke");
-    if test_ready {
-        save(&root.join("logs/ui-ready.json"), &json!({"ready":true}))
-            .map_err(|e| e.to_string())?;
-        app.exit(0);
     }
     let path = if action == "drop" {
         let mut pending = state.dropped.lock().unwrap();
@@ -660,7 +667,14 @@ async fn execute(
         let result = run(&root, &action, args, &j, path).map_err(|e| format!("{e:#}"));
         if !matches!(
             action.as_str(),
-            "snapshot" | "ready" | "provider" | "save" | "folder" | "choose" | "project" | "review"
+            "snapshot"
+                | "skip_update"
+                | "provider"
+                | "save"
+                | "folder"
+                | "choose"
+                | "project"
+                | "review"
         ) {
             let msg = match &result {
                 Ok(v) => v["message"].as_str().unwrap_or("完成"),

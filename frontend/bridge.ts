@@ -51,8 +51,6 @@ export type Config = {
   progress_window: boolean;
   crash_logs: boolean;
   bundles: boolean;
-  auto_check: boolean;
-  update_feed: string;
   game: string;
   theme: string;
   endpoint: string;
@@ -163,7 +161,6 @@ export type Status = {
   };
   byAccount?: Totals[];
   version: string;
-  pendingVersion?: string;
   usage?: Totals;
   bundles?: {
     time: number;
@@ -221,9 +218,8 @@ export type Action =
   | "provider"
   | "bundle_scan"
   | "bundles"
-  | "check_update"
   | "apply_update"
-  | "local_update"
+  | "skip_update"
   | "crash_export"
   | "repack"
   | "clear_cache"
@@ -294,8 +290,7 @@ export const titles: Record<Action, string> = {
   provider: "模型服务",
   bundles: "下载游戏资源",
   bundle_scan: "扫描资源",
-  check_update: "检查更新",
-  local_update: "导入更新",
+  skip_update: "忽略此版本",
   apply_update: "重启并安装",
   crash_export: "打包游戏日志",
   repack: "重打包 Unity 资源",

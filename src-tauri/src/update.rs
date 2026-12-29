@@ -68,75 +68,91 @@ fn validate_binary(file: &Path, m: &Manifest) -> Result<()> {
     );
     Ok(())
 }
-pub fn pending(root: &Path) -> Option<String> {
+const FEED: &str =
+    "https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest/download/latest.json";
+
+fn should_offer(dir: &Path, m: &Manifest) -> Result<bool> {
+    Ok(newer(m)?
+        && read(&dir.join("ignored.json"))
+            .ok()
+            .as_ref()
+            .and_then(Value::as_str)
+            != Some(m.version.as_str()))
+}
+
+pub fn check(root: &Path) -> Option<String> {
     let dir = root.join("updates");
-    let m = verify(&fs::read(dir.join("pending.json")).ok()?, KEY).ok()?;
-    if newer(&m).ok()? && dir.join("next.exe").is_file() {
-        Some(m.version)
-    } else {
-        None
+    plain(&dir).ok()?;
+    match fetch(&dir) {
+        Ok(version) => version,
+        Err(err) => {
+            let _ = write(
+                &root.join("logs/release.log"),
+                format!("{err:#}").as_bytes(),
+            );
+            // A previously verified download is still usable while offline.
+            let cached = verified(&dir).ok()?;
+            should_offer(&dir, &cached).ok()?.then_some(cached.version)
+        }
     }
 }
-pub fn fetch(root: &Path, c: &Config, j: &Job, offline: bool) -> Result<Value> {
-    let dir = root.join("updates");
-    plain(&dir)?;
+
+fn fetch(dir: &Path) -> Result<Option<String>> {
     let http = reqwest::blocking::Client::builder()
         .user_agent("NeoRelease")
+        .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(120))
         .https_only(true)
         .build()?;
-    let mut source = None;
     let mut envelope = vec![];
-    if offline {
-        let file = rfd::FileDialog::new()
-            .add_filter("latest.json", &["json"])
-            .pick_file()
-            .context("已取消选择")?;
-        ensure!(file.metadata()?.len() < 65536, "清单过大");
-        envelope = fs::read(&file)?;
-        source = Some(file.with_file_name("LCTA_ToolboxNeo.exe"));
-    } else {
-        let url =
-            reqwest::Url::parse(&c.update_feed).context("请在设置中填写 HTTPS 更新清单地址")?;
-        ensure!(
-            url.scheme() == "https" && url.username().is_empty() && url.password().is_none(),
-            "仅允许 HTTPS 更新源"
-        );
-        http.get(url)
-            .send()?
-            .error_for_status()?
-            .take(65536)
-            .read_to_end(&mut envelope)?;
-    }
+    http.get(FEED)
+        .timeout(Duration::from_secs(15))
+        .send()?
+        .error_for_status()?
+        .take(65536)
+        .read_to_end(&mut envelope)?;
     let manifest = verify(&envelope, KEY)?;
-    if !newer(&manifest)? {
-        return Ok(json!({"message":"当前已是最新版本"}));
+    if !should_offer(dir, &manifest)? {
+        return Ok(None);
     }
-    j.set("已验证签名，正在获取更新", 15);
-    let work = tempfile::tempdir_in(&dir)?;
-    let stage = work.path().join("next.exe");
-    if let Some(path) = source {
-        validate_binary(&path, &manifest)?;
-        fs::copy(&path, &stage)?;
-    } else {
-        transfer::get(root, &http, &manifest.url, &stage, j, true)?;
+    let binary = dir.join("next.exe");
+    if validate_binary(&binary, &manifest).is_err() {
+        let work = tempfile::tempdir_in(dir)?;
+        let stage = work.path().join("next.exe");
+        transfer::get(dir, &http, &manifest.url, &stage, &Job::default(), false)?;
+        validate_binary(&stage, &manifest)?;
+        fs::rename(stage, binary)?;
     }
-    validate_binary(&stage, &manifest)?;
-    j.check()?;
-    fs::rename(&stage, dir.join("next.exe"))?;
     write(&dir.join("pending.json"), &envelope)?;
-    Ok(json!({"message":format!("版本 {} 已通过校验，可重启安装",manifest.version)}))
+    Ok(Some(manifest.version))
 }
+
 fn verified(dir: &Path) -> Result<Manifest> {
     let m = verify(&fs::read(dir.join("pending.json"))?, KEY)?;
     ensure!(newer(&m)?, "更新版本必须高于当前版本");
     validate_binary(&dir.join("next.exe"), &m)?;
     Ok(m)
 }
-pub fn schedule(root: &Path) -> Result<Value> {
+fn selected(dir: &Path, version: &str) -> Result<Manifest> {
+    let m = verified(dir)?;
+    ensure!(
+        m.version == version && should_offer(dir, &m)?,
+        "待安装版本已变更，请重新启动后检查"
+    );
+    Ok(m)
+}
+
+pub fn skip(root: &Path, version: &str) -> Result<Value> {
+    let dir = root.join("updates");
+    let m = selected(&dir, version)?;
+    save(&dir.join("ignored.json"), &m.version)?;
+    Ok(Value::Null)
+}
+
+pub fn schedule(root: &Path, version: &str) -> Result<Value> {
     let _guard = lock_game(root)?;
     let dir = root.join("updates");
-    verified(&dir)?;
+    let selected = selected(&dir, version)?;
     let exe = std::env::current_exe()?;
     plain(&exe)?;
     ensure!(
@@ -148,7 +164,8 @@ pub fn schedule(root: &Path) -> Result<Value> {
     plain(&helper)?;
     fs::copy(&exe, &helper)?;
     ensure!(hash(&exe)? == hash(&helper)?, "安装器校验失败");
-    let plan = json!({"dest":exe,"at":stamp() as u64});
+    let plan =
+        json!({"dest":exe,"at":stamp() as u64,"version":selected.version,"sha256":selected.sha256});
     write(
         &dir.join("install.bin"),
         &crypt(&serde_json::to_vec(&plan)?, true)?,
@@ -210,7 +227,8 @@ pub fn apply(root: &Path) -> Result<()> {
             && hash(&helper)? == hash(&to)?,
         "原程序不匹配"
     );
-    let m = verified(&dir)?;
+    let m = selected(&dir, plan["version"].as_str().context("缺少安装版本")?)?;
+    ensure!(plan["sha256"] == m.sha256, "待安装文件已变更");
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -293,7 +311,14 @@ mod tests {
         )?;
         assert!(verify(&env, KEY).is_err());
         let m = verify(&env, &public)?;
-        assert!(newer(&m)?);
+        assert!(should_offer(root.path(), &m)?);
+        save(&root.path().join("ignored.json"), &m.version)?;
+        assert!(!should_offer(root.path(), &m)?);
+        let mut later = verify(&env, &public)?;
+        later.version = "9.9.10".into();
+        assert!(should_offer(root.path(), &later)?);
+        later.version = env!("CARGO_PKG_VERSION").into();
+        assert!(!should_offer(root.path(), &later)?);
         assert!(replace_checked(&b, &a, &backup, &m, || bail!("probe failed")).is_err());
         assert_eq!(fs::read(&a)?, b"old");
         replace_checked(&b, &a, &backup, &m, || Ok(()))?;

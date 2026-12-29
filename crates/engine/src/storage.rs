@@ -98,8 +98,6 @@ pub struct Config {
     pub bundles: bool,
     pub progress_window: bool,
     pub crash_logs: bool,
-    pub update_feed: String,
-    pub auto_check: bool,
     pub notice: bool,
     pub timeout: u64,
     pub input_rate: f64,
@@ -141,10 +139,6 @@ impl Default for Config {
             bundles: false,
             progress_window: true,
             crash_logs: true,
-            update_feed:
-                "https://github.com/HZBHZB1234/LCTA_ToolboxNeo/releases/latest/download/latest.json"
-                    .into(),
-            auto_check: false,
             notice: false,
             timeout: 90,
             input_rate: 0.0,

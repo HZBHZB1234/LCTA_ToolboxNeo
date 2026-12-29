@@ -52,6 +52,7 @@ import {
   type Status,
   type Config,
 } from "./bridge";
+import Modal from "./Modal.vue";
 import Packages from "./Packages.vue";
 import Enhance from "./Enhance.vue";
 import LaunchSettings from "./LaunchSettings.vue";
@@ -175,8 +176,6 @@ const found = computed(() =>
 const confirm: Partial<Record<Action, string>> = {
   bundles:
     "本次只补齐缓存缺失的资源。流量以实际下载量为准，已缓存的资源将跳过。",
-  apply_update:
-    "将退出程序，安装已验证的更新并重启。旧版会保存在应用数据的 updates 目录中。请先保存正在编辑的译稿。",
   repack: "请只选择来自可信游戏资源、包含 neo-assets.json 的提取文件夹。",
   clear_cache:
     "将移除下载缓存、未完成的断点、三语预下载和已提取的 Unity 文件（包括编辑过的副本）。已安装的汉化、译稿和备份都会保留。",
@@ -404,8 +403,32 @@ function command() {
   search.value = "";
   nextTick(() => searchEl.value?.focus());
 }
+const updateVersion = ref<string>();
+const updateError = ref("");
+const showUpdate = computed(
+  () =>
+    !!updateVersion.value &&
+    !managing.value &&
+    !dialog.value &&
+    (!busy.value ||
+      busy.value === "apply_update" ||
+      busy.value === "skip_update"),
+);
+async function chooseUpdate(action: "apply_update" | "skip_update") {
+  if (busy.value || !updateVersion.value) return;
+  busy.value = action;
+  updateError.value = "";
+  try {
+    await request(action, { id: updateVersion.value });
+    updateVersion.value = undefined;
+  } catch (e) {
+    updateError.value = String(e);
+  } finally {
+    busy.value = undefined;
+  }
+}
 function hot(e: KeyboardEvent) {
-  if (managing.value) return;
+  if (managing.value || showUpdate.value) return;
   if (e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
     command();
@@ -429,23 +452,20 @@ function copy() {
 onMounted(() => {
   refresh()
     .then(() => nextTick())
-    .then(() => request("ready"))
-    .then(() => {
-      if (
-        s.value?.config.auto_check &&
-        s.value.config.update_feed &&
-        !s.value.pendingVersion
-      )
-        act("check_update");
+    .then(() => request<{ updateVersion?: string } | null>("ready"))
+    .then((r) => {
+      updateVersion.value = r?.updateVersion;
     })
     .catch((e) => toast(String(e), true));
   watchDrop = window.setInterval(async () => {
-    if (managing.value || dialog.value || busy.value) return;
+    if (managing.value || dialog.value || busy.value || showUpdate.value)
+      return;
     try {
       const v = await dropped();
       if (
         !v?.token ||
         lastDrop === v.token ||
+        showUpdate.value ||
         managing.value ||
         dialog.value ||
         busy.value
@@ -475,7 +495,7 @@ watch(
 );
 </script>
 <template>
-  <aside>
+  <aside :inert="showUpdate">
     <header>
       <svg viewBox="0 0 40 40" width="32" height="32">
         <rect width="40" height="40" rx="10" fill="currentColor" />
@@ -507,7 +527,7 @@ watch(
     </nav>
     <footer><span>NEO</span> v{{ s?.version }}</footer>
   </aside>
-  <main v-if="s && form">
+  <main v-if="s && form" :inert="showUpdate">
     <div class="content">
       <div class="crumb">
         <span>LCTA Neo</span><ChevronRight />{{ nav[page][0] }}
@@ -823,42 +843,6 @@ watch(
         <div class="bar">
           <button @click="act('clear_cache')">清理下载与提取缓存</button>
         </div>
-        <h2>
-          软件更新 <small>当前版本 {{ s.version }}</small>
-        </h2>
-        <section class="card settings">
-          <label
-            >清单地址<input
-              v-model.trim="form.update_feed"
-              placeholder="HTTPS 地址 · latest.json"
-          /></label>
-          <label
-            >启动时自动检查<input
-              v-model="form.auto_check"
-              class="switch"
-              type="checkbox"
-          /></label>
-        </section>
-        <p>
-          保存设置后生效。仅接收本项目签名的更新。离线导入时，清单与新版 EXE
-          应放在同一文件夹。
-        </p>
-        <div class="bar" style="margin-top: 12px">
-          <button
-            :disabled="!s.config.update_feed"
-            @click="act('check_update')"
-          >
-            检查并下载
-          </button>
-          <button @click="act('local_update')">导入本地更新</button>
-          <button
-            class="primary"
-            v-if="s.pendingVersion"
-            @click="act('apply_update')"
-          >
-            重启安装 {{ s.pendingVersion }}
-          </button>
-        </div>
         <h2>关于</h2>
         <details class="attribution">
           <summary>加载提示 · Localize Limbus Company</summary>
@@ -875,7 +859,7 @@ watch(
     <LoaderCircle class="spin" />
     <p>正在读取本地数据</p>
   </main>
-  <div class="status" v-if="busy && busy !== 'provider'">
+  <div class="status" v-if="busy && busy !== 'provider' && !showUpdate">
     <LoaderCircle class="spin" />
     <div class="grow">
       <b>{{ stage }}</b>
@@ -891,7 +875,6 @@ watch(
           'bundles',
           'bundle_scan',
           'repack',
-          'check_update',
           'fetch',
           'setup',
           'migrate',
@@ -923,6 +906,34 @@ watch(
     }}</span
     ><button class="text" @click="note = ''"><X /></button>
   </div>
+  <Modal :open="showUpdate" title="发现新版本" locked plain>
+    <h2>发现新版本 {{ updateVersion }}</h2>
+    <p>
+      当前版本 {{ s?.version }}。新版已下载并通过校验。安装会关闭并重启 LCTA
+      Neo，请先保存正在编辑的译稿。
+    </p>
+    <p v-if="updateError" role="alert" class="wrap">{{ updateError }}</p>
+    <div class="bar">
+      <button
+        class="text"
+        :disabled="!!busy"
+        @click="chooseUpdate('skip_update')"
+      >
+        不再提示该版本
+      </button>
+      <span class="grow"></span>
+      <button autofocus :disabled="!!busy" @click="updateVersion = undefined">
+        忽略
+      </button>
+      <button
+        class="primary"
+        :disabled="!!busy"
+        @click="chooseUpdate('apply_update')"
+      >
+        {{ busy === "apply_update" ? "安装中…" : "安装" }}
+      </button>
+    </div>
+  </Modal>
   <div v-if="dialog" class="scrim" @click.self="dialog = ''">
     <section class="modal card" role="dialog">
       <template v-if="dialog === 'search'"
