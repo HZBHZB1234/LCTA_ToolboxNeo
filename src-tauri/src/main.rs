@@ -28,6 +28,8 @@ mod repack;
 mod settings;
 mod steam;
 mod storage;
+#[cfg(windows)]
+mod titlebar;
 mod transfer;
 mod unity;
 mod update;
@@ -713,7 +715,7 @@ fn start() -> Result<()> {
             dropped: Mutex::new(None),
         })
         .setup(move |app| {
-            tauri::WebviewWindowBuilder::new(
+            let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
@@ -727,6 +729,8 @@ fn start() -> Result<()> {
             .min_inner_size(880., 610.)
             .center()
             .build()?;
+            #[cfg(windows)]
+            titlebar::install(&window);
             Ok(())
         })
         .on_window_event(|w, e| {
