@@ -163,6 +163,10 @@ test("standalone launcher shows progress and cancellation", async ({
   });
   await page.goto("/");
   await expect(page.getByText("处理资源 5 / 12")).toBeVisible();
+  const controls = page.getByRole("group", { name: "窗口控制" });
+  await expect(controls.getByRole("button")).toHaveCount(2);
+  await expect(controls.getByTitle("最小化")).toBeVisible();
+  await expect(controls.getByTitle("关闭窗口")).toBeVisible();
   await page.screenshot({ path: "test-results/launcher.png" });
   await page.getByRole("button", { name: "取消启动" }).click();
   await expect(page.getByText("正在取消…")).toBeVisible();
@@ -202,7 +206,8 @@ test("downloads require confirmation and update controls are absent from setting
   await expect(page.getByText(/共 16 个远程包/)).toBeVisible();
   await page.getByRole("button", { name: "预下载", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("流量");
-  await page.getByRole("dialog").getByText("取消").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
   await page.locator("nav").getByText("设置", { exact: true }).click();
   await expect(
     page.getByText(/软件更新|清单地址|导入本地更新|检查并下载/),
@@ -239,6 +244,9 @@ for (const [choice, expected] of [
     const modal = page.getByRole("dialog", { name: "发现新版本" });
     await expect(modal).toContainText("0.7.0");
     await expect(modal.getByRole("button")).toHaveCount(3);
+    await expect(page.getByTitle("切换主题")).toBeHidden();
+    await page.getByTitle("最小化").click({ trial: true });
+    await page.getByTitle("关闭窗口").click({ trial: true });
     await page.keyboard.press("Escape");
     await expect(modal).toBeVisible();
     await modal.getByRole("button", { name: choice, exact: true }).click();
