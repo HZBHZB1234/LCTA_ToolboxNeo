@@ -15,6 +15,7 @@ use crate::runtime::{
     Slot, Type, Value,
 };
 use neo_game_enhancement::{DisplayId, FeatureId};
+use neo_portable_lethe::Readiness;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -177,6 +178,36 @@ fn object_class(api: &Il2CppApi, object: usize) -> Option<usize> {
 // ---------------------------------------------------------------------------
 // Readiness gate and init observation
 // ---------------------------------------------------------------------------
+
+enum InitSource {
+    PortableLetheReady,
+    Observer(Arc<InitState>),
+}
+
+impl InitSource {
+    fn for_process(api: &Il2CppApi, readiness: Readiness) -> Result<Self> {
+        match readiness {
+            // Init has already returned. There will be no second init to observe.
+            Readiness::Ready => Ok(Self::PortableLetheReady),
+            Readiness::Independent => install_init_hooks(api).map(Self::Observer),
+            Readiness::Missing | Readiness::Pending => Err(Error::InitTimeout),
+        }
+    }
+
+    fn observed(&self) -> bool {
+        match self {
+            Self::PortableLetheReady => true,
+            Self::Observer(state) => state.observed.load(Ordering::Acquire),
+        }
+    }
+
+    fn restore(&self) -> Result<()> {
+        match self {
+            Self::PortableLetheReady => Ok(()),
+            Self::Observer(state) => state.restore(),
+        }
+    }
+}
 
 struct InitState {
     observed: AtomicBool,
@@ -496,7 +527,7 @@ pub struct Bound {
     api: Il2CppApi,
     ga_sha256: [u8; 32],
     ga_base: usize,
-    init: Arc<InitState>,
+    init: InitSource,
     readiness: Mutex<Stage>,
     wait_lock: Mutex<()>,
     locator: Locator,
@@ -569,7 +600,7 @@ impl Bound {
     }
 
     fn probe_domain(&self) -> Option<(usize, usize, usize, Vec<usize>)> {
-        // SAFETY: only called after the init observer saw il2cpp_init return.
+        // SAFETY: only called after the ready event or observed init return.
         let domain = unsafe { (self.api.domain_get)() };
         if domain.is_null() {
             return None;
@@ -623,7 +654,7 @@ impl Bound {
             .checked_add(timeout)
             .unwrap_or_else(|| start + Duration::from_secs(24 * 3600));
         loop {
-            if self.init.observed.load(Ordering::Acquire) {
+            if self.init.observed() {
                 break;
             }
             let now = Instant::now();
@@ -2805,7 +2836,11 @@ pub(super) fn bind() -> Result<Arc<dyn Runtime>> {
     if !api.has_callable_init() {
         return Err(Error::RuntimeUnavailable);
     }
-    let init = install_init_hooks(&api)?;
+    let readiness = neo_portable_lethe::current().map_err(|error| {
+        super::record_diagnostic(format!("PortableLethe readiness check failed: {error}"));
+        Error::RuntimeUnavailable
+    })?;
+    let init = InitSource::for_process(&api, readiness)?;
     let ga_sha256 =
         parse_hex32(&resolved.identity.ga_sha256).ok_or(Error::RuntimeUnavailable)?;
     let locator = Locator::new(
@@ -2840,7 +2875,7 @@ pub(super) fn test_unready_bound() -> Bound {
         api,
         ga_sha256: [0u8; 32],
         ga_base: 0,
-        init,
+        init: InitSource::Observer(init),
         readiness: Mutex::new(Stage::Waiting),
         wait_lock: Mutex::new(()),
         locator: Locator::new("unbound".to_string(), None, None),
@@ -2848,4 +2883,20 @@ pub(super) fn test_unready_bound() -> Bound {
         field_lock: Mutex::new(()),
         last_diagnostic: Mutex::new(String::new()),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn portable_lethe_accepts_only_ready_and_still_requires_metadata() {
+    let mut bound = test_unready_bound();
+    for state in [Readiness::Missing, Readiness::Pending] {
+        assert!(matches!(
+            InitSource::for_process(&bound.api, state),
+            Err(Error::InitTimeout)
+        ));
+    }
+    bound.init = InitSource::for_process(&bound.api, Readiness::Ready).unwrap();
+    assert!(bound.init.observed());
+    assert!(bound.ready_info().is_err());
+    assert!(bound.init.restore().is_ok());
 }

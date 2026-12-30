@@ -1,4 +1,5 @@
 use super::Error;
+use neo_portable_lethe::Readiness;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,7 +14,7 @@ use std::{
     time::SystemTime,
 };
 use windows_sys::Win32::{
-    Foundation::{FILETIME, INVALID_HANDLE_VALUE},
+    Foundation::{FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{Diagnostics::ToolHelp::*, Threading::*},
 };
 
@@ -37,6 +38,8 @@ pub(super) struct Environment {
     pub game_dir: String,
     pub game_valid: bool,
     pub game_pid: Option<u32>,
+    #[serde(skip)]
+    pub readiness: Option<Result<Readiness, Error>>,
     pub game_assembly_sha256: Option<String>,
     loaders: Vec<Loader>,
     native_available: bool,
@@ -57,6 +60,7 @@ struct Loader {
 pub(super) struct Probe {
     pub exe: Option<PathBuf>,
     pub game: Option<Game>,
+    requires_lethe: bool,
     hash: Option<(PathBuf, SystemTime, u64, String)>,
 }
 
@@ -112,6 +116,37 @@ pub(super) fn prepare_dll(path: &Path) -> Result<(), Error> {
 }
 
 impl Probe {
+    // A config edit or a disappearing event must not release a pending game.
+    // Forget the requirement only when the game instance changes.
+    fn readiness(&mut self, game: Option<Game>) -> Option<Result<Readiness, Error>> {
+        if self.game != game {
+            self.requires_lethe = false;
+            self.game = game;
+        }
+        let game = self.game.as_ref()?;
+        let dir = game.exe.parent()?;
+        let state = neo_portable_lethe::probe(dir, game.pid, game.created);
+        Some(match state {
+            Ok(Readiness::Independent) if self.requires_lethe => Ok(Readiness::Missing),
+            Ok(Readiness::Independent) => Ok(Readiness::Independent),
+            Ok(state) => {
+                self.requires_lethe = true;
+                Ok(state)
+            }
+            Err(e) => {
+                let code = match e.kind() {
+                    io::ErrorKind::Unsupported => "lethe_protocol",
+                    io::ErrorKind::InvalidData => "lethe_installation",
+                    _ => "lethe_check",
+                };
+                Err(Error::new(
+                    code,
+                    format!("无法确认 PortableLethe 状态：{e}"),
+                ))
+            }
+        })
+    }
+
     pub fn scan(&mut self, root: &Path, database: &Path, force: bool) -> Environment {
         let mut errors = vec![];
         let game_dir = crate::storage::config(root)
@@ -122,7 +157,7 @@ impl Probe {
             });
         let dir = Path::new(&game_dir);
         self.exe = installation(&game_dir);
-        self.game = self.exe.as_deref().and_then(|exe| {
+        let game = self.exe.as_deref().and_then(|exe| {
             find_game(exe).unwrap_or_else(|e| {
                 errors.push(Error::new(
                     "process_check",
@@ -131,6 +166,7 @@ impl Probe {
                 None
             })
         });
+        let readiness = self.readiness(game);
         let modules = self.game.as_ref().and_then(|game| {
             modules(game.pid)
                 .map_err(|e| {
@@ -153,6 +189,9 @@ impl Probe {
             (
                 "PortableLethe",
                 &[
+                    neo_portable_lethe::SHIM,
+                    "BepInEx/plugins/PortableLethe.Redirect.dll",
+                    "PortableLethe/host/PortableLethe.Host.dll",
                     "PortableLethe.dll",
                     "BepInEx/plugins/PortableLethe.dll",
                     "BepInEx/plugins/PortableLethe/PortableLethe.dll",
@@ -202,6 +241,7 @@ impl Probe {
             game_dir,
             game_valid: self.exe.is_some(),
             game_pid: self.game.as_ref().map(|g| g.pid),
+            readiness,
             game_assembly_sha256,
             loaders,
             native_available: native_path.is_some(),
@@ -238,6 +278,30 @@ fn snapshot(flags: u32, pid: u32) -> io::Result<OwnedHandle> {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn portable_lethe_wait_survives_config_edits_but_not_a_new_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::create_dir_all(path.join("BepInEx/core")).unwrap();
+    fs::write(path.join(neo_portable_lethe::SHIM), []).unwrap();
+    fs::write(path.join("winhttp.dll"), []).unwrap();
+    let ini = path.join("doorstop_config.ini");
+    fs::write(&ini, "[PortableLethe]\nil2cpp_ready = event-v1").unwrap();
+    let mut probe = Probe::default();
+    let mut game = Game {
+        pid: 1,
+        created: 3,
+        exe: path.join(GAME),
+    };
+    let mut check = |game: &Game| probe.readiness(Some(game.clone())).unwrap().unwrap();
+    assert_eq!(check(&game), Readiness::Missing);
+    fs::write(&ini, "[General]\nenabled=false").unwrap();
+    assert_eq!(check(&game), Readiness::Missing);
+    game.created += 1;
+    assert_eq!(check(&game), Readiness::Independent);
+}
+
 fn wide(buffer: &[u16]) -> OsString {
     OsString::from_wide(buffer.split(|&c| c == 0).next().unwrap_or_default())
 }
@@ -269,10 +333,14 @@ fn find_game(exe: &Path) -> io::Result<Option<Game>> {
 }
 
 fn identify(pid: u32, exe: &Path) -> io::Result<Option<Game>> {
-    // SAFETY: Only request limited query rights. All outputs are writable locals,
+    // SAFETY: Only request query and wait rights. All outputs are writable locals,
     // the buffer size is in UTF-16 units and the handle has a single owner.
     unsafe {
-        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let raw = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        );
         if raw.is_null() {
             return Err(io::Error::last_os_error());
         }
@@ -298,6 +366,11 @@ fn identify(pid: u32, exe: &Path) -> io::Result<Option<Game>> {
             return Err(io::Error::last_os_error());
         }
         let created = (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime);
+        match WaitForSingleObject(process.as_raw_handle(), 0) {
+            WAIT_TIMEOUT => {}
+            WAIT_OBJECT_0 => return Ok(None),
+            _ => return Err(io::Error::last_os_error()),
+        }
         Ok(Some(Game {
             pid,
             created,

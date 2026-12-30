@@ -24,6 +24,7 @@ use neo_game_enhancement::{
     load_mods, load_security, ApplyRequest, DisplayId, FieldError, ModDescriptor, Options,
     OptionsDraft, SecurityData, SKILL_ZOOM_ON_PERCENT,
 };
+use neo_portable_lethe::Readiness;
 use serde::Serialize;
 use session::{Client, Operation, Phase, Session};
 use settings::{Consent, Preferences};
@@ -187,6 +188,7 @@ impl Manager {
         if !self.enabled() {
             self.disconnect(false).await;
             if self.idle.phase != Phase::Stopped {
+                self.idle.error = None;
                 self.idle.phase = if self.game.is_some() {
                     Phase::WaitingConsent
                 } else {
@@ -195,15 +197,28 @@ impl Manager {
             }
             return;
         }
-        if let Some(game) = &self.game {
-            if self.client.is_none() {
-                if let Some(dll) = &self.env.native_path {
-                    self.client = Some(Client::start(game.clone(), dll.clone()));
-                } else {
-                    self.idle
-                        .fail(Error::new("native_missing", "未找到 neo_game_native.dll"));
-                }
+        let Some(game) = &self.game else { return };
+        if self.client.is_some() {
+            return;
+        }
+        let Some(dll) = &self.env.native_path else {
+            self.idle
+                .fail(Error::new("native_missing", "未找到 neo_game_native.dll"));
+            return;
+        };
+        // Reuse the background monitor. The user can stay on the mode picker
+        // indefinitely without starting a connection deadline or a stop channel.
+        self.idle = Session::default();
+        match &self.env.readiness {
+            Some(Ok(Readiness::Missing)) => self.idle.phase = Phase::WaitingForLoader,
+            Some(Ok(Readiness::Pending)) => self.idle.phase = Phase::WaitingForMode,
+            Some(Ok(Readiness::Ready | Readiness::Independent)) => {
+                self.client = Some(Client::start(game.clone(), dll.clone()));
             }
+            Some(Err(e)) => self.idle.fail(e.clone()),
+            None => self
+                .idle
+                .fail(Error::new("process_check", "无法确认游戏进程")),
         }
     }
 
@@ -260,6 +275,9 @@ impl Manager {
 
     async fn emergency(&mut self) {
         self.revocation += 1;
+        if self.client.is_none() {
+            self.idle.error = None;
+        }
         self.disconnect(true).await;
         self.idle.phase = Phase::Stopped;
         self.idle.active = None;

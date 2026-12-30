@@ -38,6 +38,8 @@ const hotkeyFailed = computed(
 const phases = {
   notRunning: "游戏未运行",
   waitingConsent: "等待允许连接",
+  waitingForLoader: "等待 PortableLethe 启动",
+  waitingForMode: "等待 PortableLethe 就绪",
   connecting: "正在连接游戏",
   connected: "游戏已连接",
   paused: "增强已暂停",
@@ -53,6 +55,10 @@ const subtitle = computed(() => {
       return "Limbus Company";
     case "paused":
       return "恢复后可以继续应用设置。";
+    case "waitingForLoader":
+      return "若已进入游戏，请更新 PortableLethe 后重启游戏。";
+    case "waitingForMode":
+      return "选择启动模式并完成加载后将自动连接。";
     case "connecting":
       return "正在等待游戏就绪…";
     case "stopping":

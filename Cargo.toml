@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/engine","crates/cli","src-tauri", "crates/translation", "crates/game-enhancement", "native/game-enhancement"]
+members = ["crates/engine","crates/cli","src-tauri", "crates/translation", "crates/game-enhancement", "crates/portable-lethe", "native/game-enhancement"]
 resolver = "2"
 
 [workspace.dependencies]

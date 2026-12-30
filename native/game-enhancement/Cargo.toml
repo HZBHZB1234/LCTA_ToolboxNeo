@@ -11,6 +11,7 @@ neo-game-enhancement = { path = "../../crates/game-enhancement" }
 serde_json.workspace = true
 
 [target.'cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))'.dependencies]
+neo-portable-lethe = {path="../../crates/portable-lethe"}
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "block_encoder", "instr_info"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",

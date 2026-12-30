@@ -98,6 +98,59 @@ async fn unlicensed_game_never_creates_a_client() {
 }
 
 #[tokio::test]
+async fn portable_lethe_wait_never_starts_a_client_and_can_be_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    let mut manager = Manager::new(root.path().join("db"));
+    let exe = root.path().join("LimbusCompany.exe");
+    let mut probe = Probe::default();
+    probe.exe = Some(exe.clone());
+    probe.game = Some(Game {
+        pid: u32::MAX,
+        created: 42,
+        exe: exe.clone(),
+    });
+    let mut env = Environment::default();
+    env.native_path = Some(root.path().join("unused.dll"));
+    env.readiness = Some(Ok(Readiness::Missing));
+    manager.reconcile(&probe, env.clone()).await;
+    assert_eq!(manager.session().phase, Phase::WaitingConsent);
+    manager.consent.set(&manager.database, Some(&exe)).unwrap();
+    for (state, phase) in [
+        (Readiness::Missing, Phase::WaitingForLoader),
+        (Readiness::Pending, Phase::WaitingForMode),
+        (Readiness::Pending, Phase::WaitingForMode),
+    ] {
+        env.readiness = Some(Ok(state));
+        manager.reconcile(&probe, env.clone()).await;
+        assert_eq!(manager.session().phase, phase);
+        assert!(manager.session().active.is_none());
+        assert!(manager.client.is_none());
+    }
+    manager.revoke().await.unwrap();
+    env.readiness = Some(Ok(Readiness::Ready));
+    manager.reconcile(&probe, env.clone()).await;
+    assert_eq!(manager.session().phase, Phase::WaitingConsent);
+    assert!(manager.client.is_none());
+
+    manager.consent.set(&manager.database, Some(&exe)).unwrap();
+    env.readiness = Some(Err(Error::new("lethe_check", "test")));
+    manager.reconcile(&probe, env.clone()).await;
+    assert_eq!(manager.session().phase, Phase::Failed);
+    assert!(manager.client.is_none());
+    env.readiness = Some(Ok(Readiness::Pending));
+    manager.reconcile(&probe, env.clone()).await;
+    assert!(manager.session().error.is_none());
+    manager.emergency().await;
+    env.readiness = Some(Ok(Readiness::Ready));
+    manager.reconcile(&probe, env).await;
+    assert_eq!(manager.session().phase, Phase::Stopped);
+    assert!(manager.session().stop_errors.is_empty());
+    assert!(manager.client.is_none());
+    assert!(!manager.enabled());
+    assert!(!root.path().join("unused.dll").exists());
+}
+
+#[tokio::test]
 async fn page_wire_keys_and_catalog_are_available_without_game() {
     let dir = tempfile::tempdir().unwrap();
     let desktop = Desktop::new(dir.path().to_owned(), false);
@@ -143,6 +196,8 @@ fn preflight_hashes_a_file_and_distinguishes_disk_from_live_modules() {
     let game = root.path().join("game");
     fs::create_dir_all(game.join("BepInEx/plugins")).unwrap();
     fs::write(game.join("BepInEx/plugins/CommonLib.dll"), []).unwrap();
+    fs::create_dir_all(game.join("BepInEx/core")).unwrap();
+    fs::write(game.join(neo_portable_lethe::SHIM), []).unwrap();
     fs::write(game.join("GameAssembly.dll"), b"abc").unwrap();
     let config = crate::Config {
         game: game.display().to_string(),
@@ -170,6 +225,15 @@ fn preflight_hashes_a_file_and_distinguishes_disk_from_live_modules() {
         .unwrap();
     assert_eq!(common["exists"], true);
     assert!(common["loaded"].is_null());
+    let lethe = value["loaders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "PortableLethe")
+        .unwrap();
+    assert_eq!(lethe["exists"], true);
+    assert!(lethe["loaded"].is_null());
+    assert!(value.get("readiness").is_none());
     assert!(!root.path().join("database/game-enhancement").exists());
 }
 

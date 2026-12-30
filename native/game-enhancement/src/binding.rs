@@ -3,9 +3,9 @@
 //! `bind()` only succeeds inside a process where both `GameAssembly.dll` and
 //! `UnityPlayer.dll` are already loaded and match an audited build. Binding
 //! never calls any `il2cpp_*` API: it parses the on-disk images, validates the
-//! ordered export pairing against the audited digests, installs an observer on
-//! `il2cpp_init` by patching the entry bytes, and only then exposes a runtime
-//! whose `wait_ready` probes metadata after init has returned.
+//! ordered export pairing against the audited digests and checks the current
+//! process's PortableLethe ready event or observes init on independent startup.
+//! Only then may `wait_ready` probe metadata.
 //!
 //! Handle contract: `Object` is the raw managed object address
 //! (`Object.0.get()` is the pointer, so hook callbacks can wrap raw arguments

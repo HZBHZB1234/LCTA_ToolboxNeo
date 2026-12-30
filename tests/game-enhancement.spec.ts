@@ -436,6 +436,30 @@ test("面板快捷键仅在页面激活且没有弹窗和输入焦点时响应",
   expect(await calls(page, "stop")).toHaveLength(1);
 });
 
+test("等待 PortableLethe 期间可以取消连接，页面不显示事件细节", async ({
+  page,
+}) => {
+  const data = snapshot();
+  data.session.phase = "waitingForLoader";
+  data.session.active = null;
+  await open(page, data);
+  const panel = page.getByRole("region", { name: "游戏连接" });
+  await expect(panel).toContainText("等待 PortableLethe 启动");
+  await expect(panel).toContainText("更新 PortableLethe 后重启游戏");
+  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await page.evaluate(() => {
+    (window as any).data.session.phase = "waitingForMode";
+  });
+  await page.getByTitle("刷新", { exact: true }).click();
+  await expect(panel).toContainText("等待 PortableLethe 就绪");
+  await expect(panel).toContainText("选择启动模式");
+  await expect(panel).not.toContainText(/event-v1|IL2CPP|PortableLethe\.Ready/);
+  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await page.getByRole("switch", { name: "允许连接游戏" }).uncheck();
+  expect(await calls(page, "save")).toEqual([{ realEnabled: false }]);
+  expect(await calls(page, "apply")).toEqual([]);
+});
+
 test("许可预检、标题刷新、热键以及空安全数据", async ({ page }) => {
   const data = snapshot();
   data.realEnabled = false;

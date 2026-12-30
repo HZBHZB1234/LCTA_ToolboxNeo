@@ -2,7 +2,13 @@
 
 Windows x64 MSVC 原生宿主。构建命令为 `cargo build -p neo-game-native --release`，产物为 `neo_game_native.dll` 和 rlib。测试命令为 `cargo test -p neo-game-native`。其他平台仅保留可编译接口，Attach 及安装钩子返回不支持。
 
-当前的 `binding::bind()` 返回 `runtime_unavailable`。因此参数有效的 Attach 返回 6，释放已创建的停止事件，不启动控制线程。管道循环、事件、功能和 CPU 测试都只使用单测进程自己的资源。
+## PortableLethe 启动兼容
+
+桌面端从游戏目录的 `doorstop_config.ini` 识别启用的 PortableLethe，支持 `[PortableLethe] il2cpp_ready = event-v1` 和指向 `BepInEx\core\PortableLethe.Shim.dll` 的旧配置。未启用且本次进程没有事件时，沿用原有初始化观察流程。
+
+桌面端在后台只读检查 `Local\PortableLethe.Ready.v1.<pid>.<created>`。PID 使用十进制，创建时间使用原始 FILETIME 的 16 位小写十六进制。模式选择期间没有连接超时，撤销许可、紧急关闭或游戏退出会结束等待。旧版框架如果始终没有发出事件，请更新 PortableLethe 后重启游戏。单独修改配置无法提供该事件。
+
+事件置位后，原生组件用自身进程身份再次检查，随后仍需通过游戏版本和程序集稳定性检查。就绪事件不代表场景或所有插件均已加载。
 
 ## 给桌面端的 V1 约定
 

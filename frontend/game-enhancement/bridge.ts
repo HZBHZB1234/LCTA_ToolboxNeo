@@ -170,6 +170,8 @@ export type Page = {
     phase:
       | "notRunning"
       | "waitingConsent"
+      | "waitingForLoader"
+      | "waitingForMode"
       | "connecting"
       | "connected"
       | "paused"

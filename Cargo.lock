@@ -2305,6 +2305,7 @@ dependencies = [
  "md-5",
  "neo-engine",
  "neo-game-enhancement",
+ "neo-portable-lethe",
  "neo-translation",
  "regex",
  "reqwest 0.12.28",
@@ -2717,7 +2718,16 @@ version = "0.1.0"
 dependencies = [
  "iced-x86",
  "neo-game-enhancement",
+ "neo-portable-lethe",
  "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "neo-portable-lethe"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

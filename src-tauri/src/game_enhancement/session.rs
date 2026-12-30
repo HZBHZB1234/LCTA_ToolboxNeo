@@ -26,6 +26,8 @@ pub(super) enum Phase {
     #[default]
     NotRunning,
     WaitingConsent,
+    WaitingForLoader,
+    WaitingForMode,
     Connecting,
     Connected,
     Paused,
