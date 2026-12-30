@@ -49,6 +49,31 @@ for (const [width, height] of [
           invoke: async (cmd: string, params: any) => {
             if (cmd === "task" || cmd === "dropped") return null;
             if (cmd === "mirror") return { phase: "login", settings: {}, game: {} };
+            if (cmd === "game_enhancement_state")
+              return {
+                environment: {
+                  gameDir: state.config.game, gameValid: true, gamePid: null,
+                  gameAssemblySha256: null, loaders: [], nativeAvailable: false,
+                  nativeEmbedded: false, nativePath: null, errors: [],
+                },
+                realEnabled: false,
+                saved: {
+                  display: { E01: false, E02: 100, E03: false, E04: null,
+                    E07: { hud: false, status: false, clash: false, total_damage: false, presentation_frame: false },
+                    E08: false, M01: false },
+                  mods: {}, security: { X01: { mode: "off" } },
+                },
+                session: {
+                  phase: "notRunning", active: null, error: null, stopErrors: [], restoreReceived: false,
+                  feedback: {
+                    receipts: {}, targets: { selected: null, allies: 0, enemies: 0 },
+                    security: { counts: null, window_ms: null, jitter_ms: null },
+                  },
+                },
+                hotkey: { enabled: false, registered: false, combination: "Ctrl+Alt+Backspace", reason: null, lastTriggeredAt: null },
+                mods: [], security: { domains: [], rows: [] }, enhancements: [],
+                skillZoomOnPercent: 60, hints: [], errors: [],
+              };
             if (params.action === "snapshot") return structuredClone(state);
             if (params.action === "demo")
               return {
@@ -90,6 +115,7 @@ for (const [width, height] of [
       "镜之种",
       "任务中心",
       "设置",
+      "游戏增强",
     ]) {
       await page
         .locator("nav button")

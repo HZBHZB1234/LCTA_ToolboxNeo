@@ -41,6 +41,7 @@ import {
   Terminal,
   ShieldCheck,
   Gem,
+  Gamepad2,
 } from "lucide-vue-next";
 import {
   request,
@@ -66,7 +67,9 @@ import Skyline from "./Skyline.vue";
 import Workbench from "./Workbench.vue";
 import Providers from "./Providers.vue";
 import MirrorPage from "./mirror/MirrorPage.vue";
+import GameEnhancementPage from "./game-enhancement/GameEnhancementPage.vue";
 const mirrorPage = ref<InstanceType<typeof MirrorPage>>();
+const enhancementPage = ref<InstanceType<typeof GameEnhancementPage>>();
 const nav = [
   ["首页", Home],
   ["汉化管理", Package],
@@ -77,6 +80,7 @@ const nav = [
   ["任务中心", History],
   ["设置", Settings],
   ["工具", Wrench],
+  ["游戏增强", Gamepad2],
 ] as const;
 const page = ref<number>(location.hash === "#mirror" ? 5 : 0),
   s = ref<Status>(),
@@ -228,6 +232,11 @@ function theme(v: string) {
     v === "dark" ||
     (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.mode = dark.value ? "dark" : "light";
+}
+function refreshCurrentPage() {
+  if (page.value === 5) return mirrorPage.value?.refresh();
+  if (page.value === 9) return enhancementPage.value?.refresh();
+  return refresh();
 }
 async function refresh() {
   const latest = await request<Status>("snapshot");
@@ -512,7 +521,7 @@ watch(
         class="text"
         title="刷新"
         :disabled="!!busy"
-        @click="page === 5 ? mirrorPage?.refresh() : refresh()"
+        @click="refreshCurrentPage"
       >
         <RefreshCcw />
       </button>
@@ -539,8 +548,13 @@ watch(
   <main v-if="s && form" :inert="showUpdate">
     <KeepAlive>
       <MirrorPage v-if="page === 5" ref="mirrorPage" :dark="dark" />
+      <GameEnhancementPage
+        v-else-if="page === 9"
+        ref="enhancementPage"
+        @modal="managing = $event"
+      />
     </KeepAlive>
-    <div v-if="page !== 5" class="content">
+    <div v-if="page !== 5 && page !== 9" class="content">
       <template v-if="page === 0">
         <div class="hero">
           <Skyline />
