@@ -9,6 +9,7 @@ mod feedback;
 mod ids;
 mod options;
 mod protocol;
+mod sanitize;
 
 pub use actions::*;
 pub use data::*;
@@ -16,3 +17,4 @@ pub use feedback::*;
 pub use ids::*;
 pub use options::*;
 pub use protocol::*;
+pub use sanitize::*;
