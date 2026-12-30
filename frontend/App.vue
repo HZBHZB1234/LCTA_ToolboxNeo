@@ -40,6 +40,7 @@ import {
   Copy,
   Terminal,
   ShieldCheck,
+  Gem,
 } from "lucide-vue-next";
 import {
   request,
@@ -64,17 +65,20 @@ import loadingLicense from "../src-tauri/resources/llc/LICENSE?raw";
 import Skyline from "./Skyline.vue";
 import Workbench from "./Workbench.vue";
 import Providers from "./Providers.vue";
+import MirrorPage from "./mirror/MirrorPage.vue";
+const mirrorPage = ref<InstanceType<typeof MirrorPage>>();
 const nav = [
   ["首页", Home],
   ["汉化管理", Package],
   ["翻译工作台", Languages],
   ["文本增强", SlidersHorizontal],
   ["启动器", Play],
-  ["工具", Wrench],
+  ["镜之种", Gem],
   ["任务中心", History],
   ["设置", Settings],
+  ["工具", Wrench],
 ] as const;
-const page = ref(0),
+const page = ref<number>(location.hash === "#mirror" ? 5 : 0),
   s = ref<Status>(),
   form = ref<Config>(),
   project = ref<Project>(),
@@ -504,7 +508,12 @@ watch(
       >
         <Sun v-if="dark" /><Moon v-else />
       </button>
-      <button class="text" title="刷新" :disabled="!!busy" @click="refresh">
+      <button
+        class="text"
+        title="刷新"
+        :disabled="!!busy"
+        @click="page === 5 ? mirrorPage?.refresh() : refresh()"
+      >
         <RefreshCcw />
       </button>
     </div>
@@ -517,8 +526,8 @@ watch(
           i === 0 ? "工作区" : "管理"
         }}</small>
         <button
-          v-if="i !== 5"
-          :class="{ on: i === page || (page === 5 && i === 7) }"
+          v-if="i !== 8"
+          :class="{ on: i === page || (page === 8 && i === 7) }"
           @click="go(i)"
         >
           <component :is="icon" />{{ title
@@ -528,7 +537,10 @@ watch(
     <footer><span>NEO</span> v{{ s?.version }}</footer>
   </aside>
   <main v-if="s && form" :inert="showUpdate">
-    <div class="content">
+    <KeepAlive>
+      <MirrorPage v-if="page === 5" ref="mirrorPage" :dark="dark" />
+    </KeepAlive>
+    <div v-if="page !== 5" class="content">
       <template v-if="page === 0">
         <div class="hero">
           <Skyline />
@@ -664,7 +676,7 @@ watch(
         @copy="copy"
         @act="act"
       />
-      <template v-if="page === 5"
+      <template v-if="page === 8"
         ><h1>工具</h1>
         <section class="card">
           <div class="bar">
@@ -773,7 +785,7 @@ watch(
           >
         </section>
         <div class="bar">
-          <button @click="go(5)"><Wrench />资源与其他工具<ArrowRight /></button>
+          <button @click="go(8)"><Wrench />资源与其他工具<ArrowRight /></button>
         </div>
         <Providers
           :status="s"

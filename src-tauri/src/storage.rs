@@ -4,6 +4,14 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
 
 pub fn crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
+    crypt_with_entropy(data, encrypt, None)
+}
+pub fn crypt_with_entropy(data: &[u8], encrypt: bool, entropy: Option<&[u8]>) -> Result<Vec<u8>> {
+    let extra = entropy.map(|bytes| CRYPT_INTEGER_BLOB {
+        cbData: bytes.len() as u32,
+        pbData: bytes.as_ptr() as *mut _,
+    });
+    let optional = extra.as_ref().map_or(null(), std::ptr::from_ref);
     let input = CRYPT_INTEGER_BLOB {
         cbData: data.len().try_into()?,
         pbData: data.as_ptr() as *mut _,
@@ -15,15 +23,19 @@ pub fn crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     // Both DPAPI functions allocate the result with LocalAlloc. No plaintext ever enters settings.
     unsafe {
         let ok = if encrypt {
-            CryptProtectData(&input, null(), null(), null(), null(), 1, &mut output)
+            CryptProtectData(&input, null(), optional, null(), null(), 1, &mut output)
         } else {
-            CryptUnprotectData(&input, null_mut(), null(), null(), null(), 1, &mut output)
+            CryptUnprotectData(&input, null_mut(), optional, null(), null(), 1, &mut output)
         };
         ensure!(
             ok != 0 && !output.pbData.is_null(),
             "无法使用当前 Windows 用户凭据"
         );
         let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        if !encrypt {
+            use zeroize::Zeroize;
+            std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize).zeroize();
+        }
         LocalFree(output.pbData.cast());
         Ok(result)
     }

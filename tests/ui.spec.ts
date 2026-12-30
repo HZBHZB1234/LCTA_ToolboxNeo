@@ -48,6 +48,7 @@ for (const [width, height] of [
         value: {
           invoke: async (cmd: string, params: any) => {
             if (cmd === "task" || cmd === "dropped") return null;
+            if (cmd === "mirror") return { phase: "login", settings: {}, game: {} };
             if (params.action === "snapshot") return structuredClone(state);
             if (params.action === "demo")
               return {
@@ -86,7 +87,7 @@ for (const [width, height] of [
       "翻译工作台",
       "文本增强",
       "启动器",
-
+      "镜之种",
       "任务中心",
       "设置",
     ]) {

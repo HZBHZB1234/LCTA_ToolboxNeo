@@ -18,6 +18,7 @@ mod gaps;
 mod historical;
 mod launcher;
 mod migration;
+mod mirror;
 mod network;
 mod notices;
 mod ourplay;
@@ -708,6 +709,7 @@ fn start() -> Result<()> {
     _instance.try_lock().context("LCTA Neo 主窗口已在运行")?;
     let data = root.join("cache/webview");
     let smoke = args.first().is_some_and(|s| s == "--ui-smoke");
+    let background = args.first().is_some_and(|s| s == "--mirror-background");
     tauri::Builder::default()
         .manage(App {
             root,
@@ -718,9 +720,16 @@ fn start() -> Result<()> {
             let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
-                tauri::WebviewUrl::App("index.html".into()),
+                tauri::WebviewUrl::App(
+                    if background {
+                        "index.html#mirror"
+                    } else {
+                        "index.html"
+                    }
+                    .into(),
+                ),
             )
-            .visible(!smoke)
+            .visible(!smoke && !background)
             .data_directory(data)
             .title("LCTA Neo")
             .decorations(false)
@@ -731,10 +740,14 @@ fn start() -> Result<()> {
             .build()?;
             #[cfg(windows)]
             titlebar::install(&window);
+            mirror::desktop::setup(app, background)?;
             Ok(())
         })
         .on_window_event(|w, e| {
             use tauri::Manager;
+            if matches!(e, tauri::WindowEvent::Resized(_)) {
+                mirror::desktop::minimized(w);
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = e {
                 if let [p] = paths.as_slice() {
                     *w.state::<App>().dropped.lock().unwrap() =
@@ -743,6 +756,8 @@ fn start() -> Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            mirror::desktop::mirror,
+            mirror::desktop::mirror_hide,
             execute,
             task,
             dropped,
@@ -752,6 +767,14 @@ fn start() -> Result<()> {
     Ok(())
 }
 fn main() {
+    // Never initialize a webview, claim the main instance, or run a launcher
+    // in the process Steam counts as the game.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--mirror-steam")
+    {
+        std::process::exit(mirror::child_main());
+    }
     if let Err(e) = start() {
         if std::env::args_os()
             .nth(1)

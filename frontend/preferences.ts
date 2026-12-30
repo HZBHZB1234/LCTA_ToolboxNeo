@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { appWindow } from "./window";
+import { invoke } from "@tauri-apps/api/core";
 import {
   defaultStyle,
   request,
@@ -168,6 +169,7 @@ export function usePreferences(
       // and can be completed by the next launcher or desktop session.
       clearTimeout(retry);
       if (deploying) await deploying.catch(() => {});
+      if (await invoke<boolean>("mirror_hide").catch(() => false)) return;
       await win.destroy();
     });
   });
