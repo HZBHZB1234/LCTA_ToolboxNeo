@@ -9,3 +9,5 @@
 *.local
 /.vs/
 /playwright-report/
+
+/native/game-enhancement/target/
