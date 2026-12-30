@@ -1,34 +1,36 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { CircleAlert } from "lucide-vue-next";
 import type { FeatureId } from "./bridge";
 import { reason, type RowInfo } from "./options";
-defineProps<{ id: FeatureId; title: string; hint: string; info: RowInfo }>();
+
+const props = defineProps<{
+  id: FeatureId;
+  title: string;
+  hint?: string;
+  info: RowInfo;
+}>();
+const issues = computed(() => {
+  const { errors, receipt } = props.info;
+  return [
+    ...new Set(receipt?.error ? [...errors, reason(receipt.error)] : errors),
+  ];
+});
 </script>
 <template>
   <div class="ge-row" :data-feature="id">
     <div class="ge-label">
-      <b>{{ title }}</b> <small class="mono">{{ id }}</small>
-      <p>{{ hint }}</p>
+      <b>{{ title }}</b>
+      <p v-if="hint">{{ hint }}</p>
       <small v-if="info.saved || info.active" class="ge-difference">
-        <span v-if="info.saved">已保存 {{ info.saved }}</span>
-        <span v-if="info.active">会话 {{ info.active }}</span>
+        <span v-if="info.saved" :title="'上次保存为' + info.saved">未保存</span>
+        <span v-if="info.active" :title="'游戏中为' + info.active">待应用</span>
       </small>
     </div>
     <div class="ge-controls"><slot /></div>
-    <div v-if="info.receipt || info.errors.length" class="ge-feedback">
-      <p v-for="message of info.errors" :key="message" class="ge-error">
-        {{ message }}
-      </p>
-      <p v-if="info.receipt" :class="{ 'ge-error': info.receipt.error }">
-        回执 ·
-        {{ info.receipt.error ? reason(info.receipt.error) : "无错误" }} · 命中
-        {{ info.receipt.hits }} 次
-        <template v-if="info.receipt.value != null">
-          · 返回值 {{ JSON.stringify(info.receipt.value) }}</template
-        >
-        <template v-if="info.receipt.message">
-          · {{ info.receipt.message }}</template
-        >
-      </p>
-    </div>
+    <slot name="extra" />
+    <p v-for="issue in issues" :key="issue" class="ge-error ge-feedback">
+      <CircleAlert />{{ issue }}
+    </p>
   </div>
 </template>

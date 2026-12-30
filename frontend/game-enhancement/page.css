@@ -1,263 +1,819 @@
-.ge-page {
-  --danger: light-dark(#af3026, #ff938a);
-  --accent: light-dark(#116b5d, #86d9be);
-  --warning: light-dark(#885713, #ecc179);
+.content.ge-page {
+  --success: light-dark(#14705b, #75deb5);
+  --danger: light-dark(#aa322e, #ff938e);
+  --pad: clamp(15px, 1.7vw, 24px);
+  --space: 16px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
   padding-bottom: 0;
-}
-.ge-page header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--bg);
-  padding: 6px 0 13px;
-  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
 }
 .ge-page button {
+  font-size: 13px;
   padding: 7px 12px;
+}
+.ge-page :is(input, select, button) {
+  scroll-margin: 90px 0 110px;
+}
+.ge-page label {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
   font-size: 13px;
 }
-.ge-phase {
+.ge-page input:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.ge-page input.switch:before {
+  transition: left 0.15s;
+}
+.ge-page
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select) {
+  width: auto;
+  max-width: 100%;
   font-size: 13px;
-  color: var(--muted);
-  margin-right: 8px;
+  padding: 6px 9px;
+  background: var(--bg);
+  border-color: var(--stroke);
 }
-.ge-phase i {
-  margin-right: 8px;
-  vertical-align: 2px;
-  box-shadow: none;
+.ge-page select {
+  cursor: pointer;
 }
-.ge-online,
-.ge-enabled b {
-  color: var(--accent);
+.ge-page input[type="number"] {
+  width: 102px;
+}
+.ge-page input[type="text"] {
+  width: 145px;
+}
+.ge-heading {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg);
+  padding: 2px 0 15px;
+}
+.ge-heading button.text {
+  padding-inline: 9px;
 }
 .ge-page .ge-stop,
 .ge-page .ge-error {
   color: var(--danger);
 }
 .ge-page .ge-stop {
-  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
-  background: color-mix(in srgb, var(--danger) 7%, var(--bg));
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg));
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--bg));
 }
-.ge-page .ge-stop:enabled:hover {
+.ge-page .ge-stop:not(:disabled):hover {
   border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 13%, var(--bg));
+}
+.ge-alert,
+.ge-key-error,
+.ge-risk,
+.ge-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
 }
 .ge-alert {
-  color: var(--warning);
-  align-items: flex-start;
-  padding: 10px 14px;
-  margin: 12px 0;
-  border-left: 2px solid currentColor;
-  background: color-mix(in srgb, currentColor 5%, transparent);
-  font-size: 13px;
+  color: var(--fg);
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 7%, var(--bg));
+  padding: 11px 14px;
+  margin-bottom: var(--space);
 }
-.ge-alert svg {
-  margin-top: 3px;
+:is(.ge-alert, .ge-key-error, .ge-risk, .ge-feedback) svg.lucide {
+  margin-top: 0.2em;
+  width: 15px;
+  height: 15px;
 }
-.ge-alert p {
-  margin: 0;
-  color: inherit;
-  line-height: 1.7;
-}
-.ge-page fieldset {
-  min-width: 0;
-  padding: 0;
-  margin: 0 0 24px;
-  border: 0;
-}
-.ge-page section {
-  scroll-margin-top: 70px;
-}
-.ge-page h2 {
-  font-size: 18px;
-  margin: 26px 0 10px;
-}
-.ge-page h2 small,
-.ge-page summary small {
-  font-weight: 400;
-}
-.ge-page details {
-  margin: 14px 0 0;
-}
-.ge-page summary {
+
+/* Connection and permissions */
+.ge-connection {
+  --signal: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 13px;
   background: var(--card);
-  padding: 8px 12px;
-  cursor: pointer;
-  font-weight: 600;
-  border-block: 1px solid var(--line);
-  font-size: 13px;
+  overflow: hidden;
 }
-.ge-page summary:hover {
-  background: var(--hover);
+.ge-connection[data-phase="connected"] {
+  --signal: var(--success);
 }
-.ge-page summary small,
-.ge-label b + small {
-  margin-left: 6px;
+.ge-connection[data-phase="failed"] {
+  --signal: var(--danger);
 }
-.ge-page label,
-.ge-controls,
-.ge-loaders,
-.ge-row,
-.ge-difference {
+.ge-overview {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
+  gap: 15px;
+  min-height: 92px;
+  padding: 16px var(--pad);
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(110deg, var(--hover), transparent 70%);
 }
-.ge-page label {
+.ge-overview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: var(--muted);
+  opacity: 0.19;
+  background:
+    radial-gradient(circle, currentColor 0.75px, transparent 1px) center / 7px
+      7px,
+    repeating-radial-gradient(
+      ellipse 170px 134px at 36% 182%,
+      transparent 0 8px,
+      currentColor 8.5px 9px,
+      transparent 9.5px 14px
+    );
+  mask-image: linear-gradient(
+    105deg,
+    transparent 24%,
+    black 50%,
+    transparent 75%
+  );
+}
+.ge-signal {
+  display: grid;
+  place-items: center;
+  width: 49px;
+  height: 49px;
+  border-radius: 14px;
+  color: var(--fg);
+  border: 1px solid var(--stroke);
+  background: var(--card);
+}
+.ge-signal svg.lucide {
+  width: 28px;
+  height: 28px;
+}
+.ge-overview strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.ge-overview i {
+  color: var(--signal);
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 9%, transparent);
+  order: 1;
+  width: 7px;
+  height: 7px;
+}
+.ge-overview p {
+  margin-top: 2px;
+}
+.ge-overview label {
+  font-weight: 500;
+  gap: 13px;
+}
+.ge-connection .ge-toggle {
+  color: var(--fg);
+  padding: 7px;
+  margin-right: -6px;
+}
+.ge-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+#ge-connection-more {
+  padding: 10px var(--pad) 14px;
+  border-top: 1px solid var(--line);
+}
+#ge-connection-more .bar {
+  min-height: 40px;
+  gap: 14px;
   font-size: 13px;
 }
-.ge-row {
-  border-bottom: 1px solid var(--line);
-  padding: 13px 2px;
-  gap: 8px 20px;
-  scroll-margin: 80px 0 130px;
+#ge-connection-more :is(svg, span) {
+  color: var(--muted);
 }
-.ge-row:focus-within {
-  background: color-mix(in srgb, var(--hover) 30%, transparent);
+#ge-connection-more p {
+  font-size: 12px;
+}
+.ge-key-error {
+  color: var(--danger);
+  padding: 8px var(--pad);
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+.ge-connection kbd {
+  font:
+    12px/1.6 "Segoe UI",
+    sans-serif;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 7px;
+}
+
+/* Section navigation */
+.ge-tabs {
+  display: flex;
+  gap: 30px;
+  margin: 6px 0 var(--space);
+  border-bottom: 1px solid var(--line);
+}
+.ge-tabs button,
+.ge-tabs button:not(:disabled):hover {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0 1px;
+  height: 52px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.ge-tabs button:not(:disabled):hover {
+  color: var(--fg);
+}
+.ge-tabs button[aria-selected="true"] {
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 2px var(--fg);
+}
+.ge-tabs i {
+  color: var(--fg);
+  box-shadow: none;
+}
+.ge-tabs .ge-error {
+  width: 14px;
+  height: 14px;
+}
+.ge-panels {
+  flex: 1;
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--space);
+  min-width: 0;
+}
+.ge-surface {
+  min-width: 0;
+  padding: 0 var(--pad);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.ge-page h2 {
+  justify-content: flex-start;
+  gap: 9px;
+  margin: 0;
+  height: 49px;
+  font-size: 15px;
+}
+.ge-page h2 svg,
+.ge-page .ge-eye {
+  color: var(--muted);
+}
+.ge-row {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding-block: 14px;
+  min-width: 0;
+  scroll-margin: 80px 0 105px;
+}
+.ge-row + .ge-row,
+.ge-surface h2 + .ge-row {
+  border-top: 1px solid var(--line);
 }
 .ge-label {
+  flex: 1 1 125px;
   min-width: 0;
-  flex: 1 1 200px;
+}
+.ge-label b {
+  font-weight: 500;
 }
 .ge-label p {
   margin-top: 2px;
-}
-.ge-loaders {
-  gap: 2px 18px;
-}
-.ge-loaders span {
   font-size: 12px;
 }
-.ge-feedback {
-  flex-basis: 100%;
-}
-.ge-feedback p {
-  margin: 0;
-  font-size: 12px;
+.ge-controls,
+.ge-difference {
+  display: flex;
+  gap: 8px 12px;
+  align-items: center;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 .ge-controls {
   justify-content: flex-end;
-  max-width: 62%;
+  max-width: 100%;
+}
+.ge-controls:empty {
+  display: none;
+}
+.ge-difference {
+  color: var(--muted);
+  margin-top: 3px;
+  gap: 0 8px;
+}
+.ge-feedback {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+}
+.ge-page .ge-number {
+  padding: 0 9px 0 0;
+  position: relative;
+  color: var(--muted);
+  border: 1px solid var(--stroke);
+  border-radius: 7px;
+  background: var(--bg);
+  gap: 4px;
+}
+.ge-number:focus-within {
+  outline: 2px solid var(--muted);
+  outline-offset: 1px;
+}
+.ge-page .ge-number input[type="number"] {
+  width: 82px;
+  padding: 5px 3px 5px 8px;
+  border: 0;
+  outline: none;
+  text-align: right;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.ge-number input::-webkit-inner-spin-button {
+  appearance: none;
+}
+/* Display controls */
+.ge-display {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space);
+}
+.ge-camera .ge-number input[type="number"] {
+  width: 49px;
+}
+.ge-general {
+  display: flex;
+  flex-direction: column;
+}
+.ge-general .ge-row {
+  flex: 1;
+}
+.ge-slider {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px;
+}
+.ge-slider input {
+  grid-column: 1/-1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  accent-color: var(--fg);
+  cursor: pointer;
+}
+.ge-modes,
+.ge-presets,
+.ge-choices {
+  display: flex;
+  flex-basis: 100%;
+  gap: 7px;
+}
+.ge-modes {
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  gap: 3px;
+}
+.ge-modes label,
+.ge-choices label {
+  position: relative;
+  flex: 1;
+  justify-content: center;
+  padding: 7px 4px;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ge-modes label:last-child {
+  flex-grow: 1.4;
+}
+.ge-modes label:has(:checked) {
+  background: var(--hover);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0001;
+}
+.ge-modes input,
+.ge-choices input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ge-modes label:has(:focus-visible),
+.ge-choices label:has(:focus-visible) {
+  outline: 2px solid var(--muted);
+}
+.ge-modes label:hover,
+.ge-choices label:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.ge-visibility {
+  grid-column: 1/-1;
+}
+.ge-visibility .ge-row {
+  position: relative;
+  padding: 16px 0 18px;
+  row-gap: 14px;
+}
+.ge-visibility .ge-label {
+  padding-left: 26px;
+}
+.ge-visibility .ge-label b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ge-visibility .ge-eye {
+  position: absolute;
+  left: 0;
+  top: 19px;
+}
+.ge-visibility .text {
+  padding: 0;
+}
+.ge-choices label {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 10px 4px;
+  gap: 7px;
+  border-radius: 8px;
+}
+.ge-choices span {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--stroke);
+}
+.ge-choices svg.lucide {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+.ge-choices input:checked + span {
+  color: var(--bg);
+  background: var(--fg);
+  border-color: transparent;
+}
+.ge-choices label:has(:checked),
+.ge-presets button[aria-pressed="true"] {
+  border-color: var(--muted);
+  color: var(--fg);
+  background: var(--hover);
+}
+
+/* Mod categories and actions */
+.ge-search {
+  margin-bottom: var(--space);
+}
+.ge-search label {
+  position: relative;
+}
+.ge-search svg {
+  position: absolute;
+  left: 12px;
+  color: var(--dim);
+  pointer-events: none;
+}
+.ge-page .ge-search input[type="search"],
+.ge-page .ge-search select {
+  background: var(--card);
+  height: 38px;
+  border-color: var(--line);
+}
+.ge-page .ge-search input[type="search"] {
+  padding-left: 38px;
+  width: 100%;
+}
+.ge-page .ge-search select {
+  min-width: 135px;
+}
+.ge-catalog {
+  display: grid;
+  scroll-margin-top: 65px;
+  grid-template-columns: clamp(145px, 15vw, 205px) minmax(0, 1fr);
+  gap: var(--space);
+  align-items: start;
+}
+.ge-categories {
+  display: grid;
+  gap: 4px;
+  position: sticky;
+  top: 65px;
+}
+.ge-categories button {
+  justify-content: flex-start;
+  gap: 10px;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 8px;
+  padding: 11px;
+}
+.ge-categories button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--fg);
+  font-weight: 600;
+}
+.ge-categories button small {
+  margin-left: auto;
+  font-weight: 400;
+  color: inherit;
+}
+.ge-categories .ge-error {
+  width: 14px;
+  height: 14px;
+}
+.ge-results .ge-row {
+  border: 0;
+  min-height: 55px;
+}
+.ge-results .ge-row[hidden] {
+  display: none;
+}
+.ge-results .ge-row:not([hidden]) ~ .ge-row {
+  border-top: 1px solid var(--line);
+}
+.ge-presets {
+  gap: 5px;
+}
+.ge-presets button {
+  flex: 1;
+  font-weight: 600;
+  padding: 6px 3px;
+  background: var(--bg);
+}
+.ge-action .ge-controls {
+  flex-basis: 100%;
+  justify-content: flex-start;
+}
+.ge-action .ge-controls button {
+  margin-left: auto;
+}
+.ge-results .ge-controls button {
+  padding: 5px 12px;
 }
 .ge-explain {
   flex-basis: 100%;
-  text-align: right;
 }
-.ge-difference {
-  color: var(--warning);
-  margin-top: 3px;
+.ge-controls .ge-number + .switch {
+  margin-left: 1px;
 }
-.ge-page input:not([type="checkbox"]),
-.ge-page select {
-  width: auto;
-  max-width: 100%;
-  padding: 6px 8px;
-  font-size: 13px;
-  background: var(--card);
-}
-.ge-page input[type="number"] {
-  width: 105px;
-}
-.ge-page input[type="text"] {
-  width: 142px;
-}
-.ge-page :is(input, select, button, summary) {
-  scroll-margin: 75px 0 140px;
-}
-.ge-page input:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.ge-page select {
-  cursor: pointer;
-}
-.ge-jumps {
-  margin: 16px 0 8px;
-}
-.ge-jumps .text {
-  color: var(--fg);
-  background: var(--card);
-}
-.ge-jumps small {
-  margin-left: auto;
-}
-.ge-search {
-  margin-bottom: 16px;
-}
-.ge-table {
-  overflow: auto;
-}
-.ge-page table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 13px;
-  table-layout: fixed;
-}
-.ge-page th,
-.ge-page td {
-  padding: 10px 8px;
+
+/* Safety */
+.ge-section-top {
   border-bottom: 1px solid var(--line);
-  vertical-align: top;
 }
-.ge-page td {
+.ge-domains,
+.ge-manual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+}
+.ge-domains .ge-row:nth-child(2) {
+  border: 0;
+}
+.ge-security .ge-surface + .ge-surface {
+  margin-top: var(--space);
+}
+.ge-unavailable {
+  padding: 18px 0;
+}
+.ge-manual {
+  flex-basis: 100%;
+  row-gap: 10px;
+  padding-block: 4px;
+}
+.ge-manual label {
+  justify-content: space-between;
   color: var(--muted);
 }
-.ge-enabled {
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
+.ge-manual input[type="number"] {
+  width: 125px;
 }
-.ge-enabled b {
-  display: block;
-  font-size: 12px;
-}
+
+/* Saving and applying are independent. */
 .ge-dock {
   position: sticky;
   bottom: 0;
-  z-index: 1;
+  z-index: 2;
   padding: 12px 0 14px;
   background: var(--bg);
-  border-top: 1px solid var(--stroke);
-  box-shadow: 0 -10px 10px var(--bg);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 12px var(--bg);
+}
+.ge-dock b {
+  font-size: 13px;
+  font-weight: 500;
 }
 .ge-dock p {
+  margin: 0;
   font-size: 12px;
-  margin-top: 2px;
 }
-.ge-dock > p {
-  max-height: 12vh;
-  overflow: auto;
+.ge-dock .ge-changed {
+  font-weight: 600;
+}
+.ge-dock .ge-error {
+  padding-left: 0;
+}
+.ge-dock button.primary {
+  padding-inline: 18px;
 }
 .ge-review {
-  margin: 12px 0;
-  padding: 0;
   list-style: none;
+  padding: 0;
+  margin: 8px 0 16px;
+  max-height: 38vh;
+  overflow: auto;
 }
 .ge-review li {
-  padding: 10px 0;
   border-top: 1px solid var(--line);
+  padding: 10px 0;
 }
 .ge-review li div {
   font-size: 13px;
 }
-.ge-review small {
-  color: light-dark(#885713, #ecc179);
+.ge-risk svg {
+  color: light-dark(#aa322e, #ff938e);
 }
-@media (max-width: 960px) {
-  .ge-controls {
-    max-width: 57%;
+.ge-risk svg.lucide {
+  margin-top: 0.4em;
+}
+
+@media (max-width: 1000px), (max-height: 680px) {
+  .content.ge-page {
+    --pad: 15px;
+    --space: 12px;
   }
-  .ge-page button {
-    padding: 7px 9px;
-    gap: 5px;
+  .ge-heading {
+    padding: 0 0 10px;
   }
-  .ge-jumps small {
-    max-width: 55%;
+  .ge-overview {
+    gap: 10px;
+    min-height: 74px;
+    padding-block: 12px;
+  }
+  .ge-overview strong {
+    font-size: 16px;
+  }
+  .ge-overview p {
+    font-size: 12px;
+  }
+  .ge-signal {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+  }
+  .ge-tabs {
+    margin-top: 3px;
+  }
+  .ge-tabs button,
+  .ge-tabs button:not(:disabled):hover {
+    height: 43px;
+  }
+  .ge-page h2 {
+    height: 41px;
   }
   .ge-row {
-    column-gap: 10px;
+    padding-block: 10px;
+    gap: 8px;
   }
-  .ge-dock button svg {
+  .ge-controls {
+    gap: 7px;
+  }
+  .ge-visibility .ge-row {
+    padding: 11px 0 13px;
+    row-gap: 10px;
+  }
+  .ge-visibility .ge-eye {
+    top: 14px;
+  }
+  .ge-choices label {
+    padding: 8px 3px;
+  }
+  .ge-dock {
+    padding: 9px 0;
+  }
+  .ge-dock button {
+    gap: 6px;
+    padding: 7px 10px;
+  }
+  .ge-categories button {
+    gap: 8px;
+  }
+}
+@media (max-height: 680px) {
+  .content.ge-page {
+    --space: 10px;
+    padding-top: 7px;
+  }
+  .ge-heading {
+    padding-bottom: 7px;
+  }
+  .ge-overview {
+    min-height: 64px;
+    padding-block: 9px;
+  }
+  .ge-tabs button,
+  .ge-tabs button:not(:disabled):hover {
+    height: 39px;
+  }
+  .ge-page h2 {
+    height: 36px;
+  }
+  .ge-camera .ge-row {
+    gap: 5px;
+    padding-block: 8px;
+  }
+  .ge-general .ge-row {
+    padding-block: 7px;
+  }
+  .ge-modes label {
+    padding-block: 5px;
+  }
+  .ge-visibility .ge-row {
+    row-gap: 7px;
+    padding: 9px 0 11px;
+  }
+  .ge-visibility .ge-eye {
+    top: 12px;
+  }
+  .ge-dock {
+    padding: 8px 0;
+  }
+  .ge-search {
+    margin-bottom: 8px;
+  }
+  .ge-page .ge-search input[type="search"],
+  .ge-page .ge-search select {
+    height: 33px;
+  }
+  .ge-results .ge-row {
+    min-height: 42px;
+    padding-block: 8px;
+  }
+  .ge-categories button {
+    padding-block: 9px;
+  }
+}
+@media (max-width: 800px) {
+  .ge-display,
+  .ge-domains,
+  .ge-manual {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ge-overview,
+  .ge-choices,
+  .ge-dock {
+    flex-wrap: wrap;
+  }
+  .ge-dock button svg,
+  .ge-signal {
     display: none;
+  }
+  .ge-choices label {
+    flex: 1 1 115px;
+  }
+  .ge-dock .grow {
+    flex-basis: 130px;
+  }
+  .ge-overview .grow {
+    flex-basis: 155px;
+  }
+  .ge-catalog {
+    display: block;
+  }
+  .ge-categories {
+    display: flex;
+    flex-wrap: wrap;
+    position: static;
+    margin-bottom: var(--space);
+  }
+  .ge-categories button {
+    padding: 6px;
+  }
+  .ge-domains .ge-row:nth-child(2) {
+    border-top: 1px solid var(--line);
   }
 }

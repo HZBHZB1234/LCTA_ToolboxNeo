@@ -21,6 +21,8 @@ import {
   commandError,
   compare,
   errorText,
+  fieldMessage,
+  localError,
   reason,
   validate,
   type Change,
@@ -53,8 +55,12 @@ export function useEnhancement() {
     action?: Action["id"];
   }>();
   const pollError = ref<CommandError>();
-  const responded = ref(0),
-    ignored = ref(0);
+  let noticeTimer = 0;
+  function notify(message: string) {
+    window.clearTimeout(noticeTimer);
+    note.value = message;
+    if (message) noticeTimer = window.setTimeout(() => (note.value = ""), 4000);
+  }
   let timer = 0,
     visible = false,
     epoch = 0,
@@ -68,12 +74,9 @@ export function useEnhancement() {
       : null;
   });
   const blocked = computed(() => {
-    if (pollError.value) return "状态刷新失败，请刷新后再试。";
-    if (page.value?.session.phase === "paused")
-      return "会话已暂停，请恢复后再应用。";
-    return active.value && page.value?.realEnabled
-      ? ""
-      : "尚未连接游戏，连接后才能应用和执行动作。";
+    if (pollError.value) return "请刷新后重试";
+    if (page.value?.session.phase === "paused") return "恢复后可应用";
+    return active.value && page.value?.realEnabled ? "" : "连接游戏后可应用";
   });
   const unsaved = computed(
     () =>
@@ -102,9 +105,14 @@ export function useEnhancement() {
       ...(p?.session.stopErrors ?? []),
     ].filter((e): e is CommandError => !!e);
   });
+  const fields = computed(() => [
+    ...invalid.value,
+    ...errors.value.flatMap((e) =>
+      e.fields.map((f) => ({ field: f.field, message: fieldMessage(f) })),
+    ),
+  ]);
   function row(id: FeatureId): RowInfo {
-    const fields = [...invalid.value, ...errors.value.flatMap((e) => e.fields)];
-    const messages = fields
+    const messages = fields.value
       .filter(
         (f) =>
           f.field.split(".")[1] === id ||
@@ -125,7 +133,7 @@ export function useEnhancement() {
     if (!page.value) return;
     draft.value = structuredClone(page.value.saved);
     failure.value = undefined;
-    note.value = "草稿已重置为已保存值，当前会话未改变。";
+    notify("");
   }
   function receive(next: Page, operation?: Operation) {
     const previous = page.value;
@@ -143,7 +151,7 @@ export function useEnhancement() {
               next.session.feedback.targets.enemies)))
     ) {
       review.value = undefined;
-      note.value = "会话或目标已变化，请重新核对后再确认。";
+      notify("游戏状态或目标已变化，请重新确认。");
     }
     if (
       !draft.value ||
@@ -173,7 +181,7 @@ export function useEnhancement() {
         pollError.value = commandError(e);
         if (review.value?.kind === "apply") {
           review.value = undefined;
-          note.value = "状态读取失败，本次应用已取消。";
+          notify("无法读取游戏状态，已取消应用。");
         }
       }
     } finally {
@@ -193,31 +201,25 @@ export function useEnhancement() {
     busy.value = operation;
     review.value = undefined;
     failure.value = undefined;
-    note.value = "";
+    notify("");
     try {
       const next = await command(token);
       if (token !== epoch) return;
       receive(next, operation);
       const receipt = action && next.session.feedback.receipts[action];
-      if (action)
-        note.value =
-          action +
-          " · " +
-          (receipt?.error
-            ? reason(receipt.error)
-            : receipt
-              ? "已收到动作回执"
-              : "已提交，请查看动作回执。");
-      else if (operation === "应用")
-        note.value = "已提交本次应用，请核对会话与各项回执。";
-      else if (operation === "保存") note.value = "已保存，当前会话未改变。";
-      else if (operation === "急停")
-        note.value = next.session.stopErrors.length
-          ? "急停出现错误，请查看停止错误。"
-          : "已请求紧急关闭，请检查还原回执。";
-      else if (operation === "热键" && next.hotkey.reason)
-        note.value = next.hotkey.reason;
-      else note.value = operation + "完成";
+      if (action) {
+        const title =
+          next.mods.find((item) => item.id === action)?.title ?? "操作";
+        notify(
+          title +
+            (receipt?.error
+              ? " · " + reason(receipt.error)
+              : receipt
+                ? "已执行"
+                : "已提交"),
+        );
+      } else if (operation === "清除") notify("已清除安全设置");
+      else if (operation === "预检") notify("已刷新状态");
     } catch (e) {
       if (token === epoch)
         failure.value = { operation, error: commandError(e), action };
@@ -236,13 +238,11 @@ export function useEnhancement() {
     return run("许可", async (token) => {
       if (!enabled) return enhancement.save({ realEnabled: false });
       const checked = await enhancement.preflight();
-      if (token !== epoch || !visible) throw new Error("已取消授权");
+      if (token !== epoch || !visible) throw localError("grant_cancelled");
       receive(checked);
       const { gameDir, gameValid } = checked.environment;
-      if (!gameValid || !gameDir)
-        throw new Error("游戏目录无效，请在设置中检查游戏目录。");
-      if (gameDir !== dir)
-        throw new Error("游戏目录已变更，请核对目录并重新开启许可。");
+      if (!gameValid || !gameDir) throw localError("invalid_directory");
+      if (gameDir !== dir) throw localError("installation_changed");
       return enhancement.save({ realEnabled: true, gameDir });
     });
   }
@@ -316,11 +316,9 @@ export function useEnhancement() {
       e.repeat ||
       busy.value === "急停"
     ) {
-      ignored.value++;
       return;
     }
     e.preventDefault();
-    responded.value++;
     void stop();
   }
   onActivated(() => {
@@ -336,6 +334,7 @@ export function useEnhancement() {
       polling = false;
     }
     window.clearInterval(timer);
+    notify("");
     window.removeEventListener("keydown", shortcut);
     review.value = undefined;
   }
@@ -354,8 +353,6 @@ export function useEnhancement() {
     unsaved,
     unapplied,
     invalid,
-    responded,
-    ignored,
     row,
     refresh,
     consent,

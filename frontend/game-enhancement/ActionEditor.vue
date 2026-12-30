@@ -38,7 +38,7 @@ const issue = computed(() => {
   if (props.item.target && !selected.value)
     return choices.value.length
       ? "所选目标已离场，请重新选择。"
-      : "暂无可选目标，请等待游戏回传单位信息。";
+      : "暂无可选目标";
   for (const p of props.item.params) {
     const value = values[p.key];
     if (p.kind === "text" && !p.allow_empty && !String(value).trim())
@@ -130,5 +130,5 @@ function execute() {
   >
     执行
   </button>
-  <small v-if="issue" class="ge-explain">{{ issue }}</small>
+  <small v-if="issue && !blocked" class="ge-explain">{{ issue }}</small>
 </template>

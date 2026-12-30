@@ -2,6 +2,7 @@ import { toRaw } from "vue";
 import type {
   Action,
   CommandError,
+  DomainId,
   FeatureId,
   FieldError,
   HiddenGroups,
@@ -23,45 +24,77 @@ export const hiddenLabels: Record<keyof HiddenGroups, string> = {
   presentation_frame: "演出边框",
 };
 export const modeLabels = { off: "关", auto: "自动", manual: "手动" };
-export const safetyHint =
-  "更改计数与时间参数可能影响游戏记录，无法保证消除账号风险。";
+export const recordLabels: Record<DomainId, string> = {
+  "X02-in": "输入统计",
+  "X02-battle": "战斗记录",
+  "X02-settle": "镜牢结算",
+  "X02-stage": "关卡、剧情与铁道结算",
+  "X02-rpg": "RPG 存档",
+  "X02-other": "其他上报数据",
+};
+export const safetyHint = "更改计数和时间可能影响游戏记录。";
+export const recordWarning =
+  "开启后会改动提交给游戏服务的记录，可能影响账号和存档。";
 
 const reasons: Record<string, string> = {
-  class_not_found: "未找到类",
-  method_not_found: "未找到方法",
-  field_not_found: "未找到字段",
-  class_ambiguous: "匹配到多个类",
-  method_ambiguous: "匹配到多个方法",
-  structural_unavailable: "结构信息不可用",
-  structural_limit: "结构查找超出限制",
-  abi_unsupported: "不支持当前调用约定",
-  field_type: "字段类型不匹配",
-  instance_type: "实例类型不匹配",
-  target_missing: "未找到目标",
-  invalid_target: "目标无效",
-  unavailable: "功能不可用",
-  unsupported: "暂不支持",
-  hook_conflict: "功能冲突",
-  not_ready: "会话尚未就绪",
-  restore_failed: "还原失败",
-  request_timeout: "请求超时",
-  stop_timeout: "停止超时",
-  native_missing: "缺少原生库",
-  validation: "参数校验失败",
-  storage: "设置读写失败",
+  target_missing: "未找到目标，请重新选择。",
+  invalid_target: "目标已失效，请重新选择。",
+  unavailable: "此功能暂时不可用。",
+  hook_conflict: "与其他功能冲突，暂时无法启用。",
+  not_ready: "请等游戏连接成功后重试。",
+  session_busy: "游戏暂时没有响应，请刷新后重试。",
+  session_stopped: "已断开连接，请重新连接游戏。",
+  restore_failed: "部分设置未能还原，请重启游戏。",
+  restore_incomplete: "上次还原未完成，请重启游戏。",
+  request_timeout: "游戏响应超时，请刷新状态。",
+  stop_timeout: "还原超时，请重启游戏以恢复原设置。",
+  native_missing: "缺少增强组件，请重新安装工具箱。",
+  native_invalid: "增强组件已损坏，请重新安装工具箱。",
+  validation: "请检查标记的设置，再重试。",
+  storage: "无法读写设置，请检查磁盘空间和文件权限。",
+  config: "无法读取游戏目录，请检查设置。",
+  invalid_directory: "游戏目录无效，请在设置中重新选择。",
+  installation_changed: "游戏目录已变更，请核对目录后重新允许连接。",
+  grant_cancelled: "已取消连接。",
+  attach_cancelled: "已取消连接。",
+  process_check: "无法确认游戏是否在运行，请刷新后重试。",
+  assembly_read: "无法读取游戏文件，请检查游戏目录。",
+  module_check: "无法读取游戏状态，请刷新后重试。",
+  hotkey_thread: "无法启用全局快捷键，请使用紧急关闭按钮。",
+  pipe_closed: "与游戏的连接已中断。",
+  heartbeat_timeout: "游戏长时间未响应，请刷新状态。",
+  pipe_timeout: "游戏响应超时，请刷新状态。",
+  attach_timeout: "连接超时，请等游戏启动后重试。",
+  init_timeout: "连接超时，请等游戏启动后重试。",
+  runtime_failed: "连接失败，请重启游戏后再试。",
 };
 export function reason(code: string) {
-  return (reasons[code] ?? "操作失败") + "（" + code + "）";
+  if (
+    /^(class_|method_|field_|structural_|abi_|instance_type|unsupported|version_mismatch)/.test(
+      code,
+    )
+  )
+    return "当前游戏版本暂不支持此功能。";
+  return Object.hasOwn(reasons, code)
+    ? reasons[code]
+    : "操作失败，请刷新后重试。";
 }
 export function errorText(error: CommandError) {
-  return [
-    reason(error.code),
-    error.message,
-    error.status == null ? "" : "状态码 " + error.status,
-    ...error.fields.map((f) => f.field + " · " + f.message),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  if (error.fields.some((f) => f.field === "generation"))
+    return "游戏状态已变化，请重新确认。";
+  return reason(error.code);
+}
+// Only display known validation messages. Other backend messages can contain
+// paths, internal identifiers or serialized parameters.
+export function fieldMessage({ message }: FieldError) {
+  return /^(请输入 -?\d+ 至 -?\d+ 之间的整数|倍率超出范围|暂不支持护甲层，请选择自动或生命结算)$/.test(
+    message,
+  )
+    ? message
+    : "请检查此项的取值。";
+}
+export function localError(code: string): CommandError {
+  return { code, fields: [], message: "", status: null };
 }
 export function commandError(e: unknown): CommandError {
   if (
@@ -123,9 +156,11 @@ function describe(value: OptionValue, setting?: Setting) {
     return setting?.kind === "select"
       ? (setting.choices.find((c) => c.value === value)?.title ?? String(value))
       : value + "%";
+  // Number inputs can temporarily be empty while the user is typing.
+  if (typeof value !== "object") return "未填写";
   if ("enabled" in value)
     return (
-      (value.enabled ? "开启 " : "关闭 · 保留 ") +
+      (value.enabled ? "开启 " : "关闭，保留 ") +
       value.value +
       (setting?.kind === "number" ? (setting.unit ?? "") : "")
     );
@@ -209,7 +244,7 @@ export function compare(page: Page, draft: Options, baseline: Options) {
   }
   security.add("X01", "计数模式", safetyHint);
   for (const item of page.security.domains)
-    security.add(item.id, item.title, item.description);
+    security.add(item.id, recordLabels[item.id], "");
   if (Object.keys(display.delta).length) patch.display = display.delta;
   if (Object.keys(mods.delta).length) patch.mods = mods.delta;
   if (Object.keys(security.delta).length) patch.security = security.delta;

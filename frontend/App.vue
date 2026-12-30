@@ -77,11 +77,15 @@ const nav = [
   ["文本增强", SlidersHorizontal],
   ["启动器", Play],
   ["镜之种", Gem],
+  ["游戏增强", Gamepad2],
   ["任务中心", History],
   ["设置", Settings],
   ["工具", Wrench],
-  ["游戏增强", Gamepad2],
 ] as const;
+const gamePage = 6,
+  historyPage = 7,
+  settingsPage = 8,
+  toolsPage = 9;
 const page = ref<number>(location.hash === "#mirror" ? 5 : 0),
   s = ref<Status>(),
   form = ref<Config>(),
@@ -166,9 +170,9 @@ const tools = [
 const checks = computed(
   () =>
     [
-      ["游戏目录", s.value?.valid ? "已识别" : "需要配置", 7],
+      ["游戏目录", s.value?.valid ? "已识别" : "需要配置", settingsPage],
       ["当前语言", s.value ? current(s.value) : "未选用", 1],
-      ["模型服务", s.value?.config.model || "未配置", 7],
+      ["模型服务", s.value?.config.model || "未配置", settingsPage],
     ] as const,
 );
 const confirm: Partial<Record<Action, string>> = {
@@ -216,7 +220,7 @@ function providerLock(value: boolean) {
   else if (busy.value === "provider") busy.value = undefined;
 }
 function serviceSettings() {
-  go(7);
+  go(settingsPage);
   nextTick(() =>
     document.querySelector("#services")?.scrollIntoView({ block: "start" }),
   );
@@ -235,7 +239,7 @@ function theme(v: string) {
 }
 function refreshCurrentPage() {
   if (page.value === 5) return mirrorPage.value?.refresh();
-  if (page.value === 9) return enhancementPage.value?.refresh();
+  if (page.value === gamePage) return enhancementPage.value?.refresh();
   return refresh();
 }
 async function refresh() {
@@ -530,17 +534,19 @@ watch(
   <aside :inert="showUpdate">
     <nav>
       <template v-for="([title, icon], i) in nav" :key="title"
-        ><div v-if="i === 6" class="grow"></div>
+        ><div v-if="i === historyPage" class="grow"></div>
         <small v-if="i === 0 || i === 4">{{
           i === 0 ? "工作区" : "管理"
         }}</small>
         <button
-          v-if="i !== 8"
-          :class="{ on: i === page || (page === 8 && i === 7) }"
+          v-if="i !== toolsPage"
+          :class="{
+            on: i === page || (page === toolsPage && i === settingsPage),
+          }"
           @click="go(i)"
         >
           <component :is="icon" />{{ title
-          }}<i v-if="busy && i === 6"></i></button
+          }}<i v-if="busy && i === historyPage"></i></button
       ></template>
     </nav>
     <footer><span>NEO</span> v{{ s?.version }}</footer>
@@ -549,12 +555,13 @@ watch(
     <KeepAlive>
       <MirrorPage v-if="page === 5" ref="mirrorPage" :dark="dark" />
       <GameEnhancementPage
-        v-else-if="page === 9"
+        v-else-if="page === gamePage"
         ref="enhancementPage"
+        @settings="go(settingsPage)"
         @modal="managing = $event"
       />
     </KeepAlive>
-    <div v-if="page !== 5 && page !== 9" class="content">
+    <div v-if="page !== 5 && page !== gamePage" class="content">
       <template v-if="page === 0">
         <div class="hero">
           <Skyline />
@@ -567,7 +574,10 @@ watch(
             <p>
               {{ s.valid ? current(s) : "选择游戏安装目录，开始配置汉化。" }}
             </p>
-            <button class="launch" @click="s.valid ? act('launch') : go(7)">
+            <button
+              class="launch"
+              @click="s.valid ? act('launch') : go(settingsPage)"
+            >
               <Play v-if="s.valid" fill="currentColor" /><FolderOpen v-else />{{
                 s.valid ? "启动游戏" : "选择游戏目录"
               }}
@@ -630,7 +640,7 @@ watch(
           <section>
             <h2>
               最近活动
-              <button class="text" @click="go(6)">
+              <button class="text" @click="go(historyPage)">
                 查看全部<ArrowRight />
               </button>
             </h2>
@@ -639,7 +649,10 @@ watch(
                 <History />
                 <p>完成的任务会显示在这里</p>
               </div>
-              <button v-for="t in s.history.slice(0, 3)" @click="go(6)">
+              <button
+                v-for="t in s.history.slice(0, 3)"
+                @click="go(historyPage)"
+              >
                 <Check v-if="t.ok" /><CircleAlert v-else />{{
                   titles[t.name as Action]
                 }}<small>{{ time(t.at) }}</small>
@@ -654,7 +667,7 @@ watch(
         :busy="busy"
         @act="act"
         @modal="managing = $event"
-        @settings="go(7)"
+        @settings="go(settingsPage)"
       />
       <Workbench
         @packages="go(1)"
@@ -690,7 +703,7 @@ watch(
         @copy="copy"
         @act="act"
       />
-      <template v-if="page === 8"
+      <template v-if="page === toolsPage"
         ><h1>工具</h1>
         <section class="card">
           <div class="bar">
@@ -751,7 +764,7 @@ watch(
           ><button @click="act('folder', { id: 'logs' })">诊断目录</button>
         </div></template
       >
-      <template v-if="page === 6"
+      <template v-if="page === historyPage"
         ><h1>任务中心</h1>
         <section class="card rows">
           <div class="line" v-if="!s.history.length">暂无历史记录</div>
@@ -765,7 +778,7 @@ watch(
           </div>
         </section></template
       >
-      <template v-if="page === 7"
+      <template v-if="page === settingsPage"
         ><div class="bar">
           <h1>设置</h1>
         </div>
@@ -799,7 +812,9 @@ watch(
           >
         </section>
         <div class="bar">
-          <button @click="go(8)"><Wrench />资源与其他工具<ArrowRight /></button>
+          <button @click="go(toolsPage)">
+            <Wrench />资源与其他工具<ArrowRight />
+          </button>
         </div>
         <Providers
           :status="s"
