@@ -13,6 +13,7 @@ mod acceptance;
 mod bundles;
 mod enhancements;
 mod fonts;
+mod game_enhancement;
 mod gaps;
 #[cfg(test)]
 mod historical;
@@ -711,6 +712,7 @@ fn start() -> Result<()> {
     let smoke = args.first().is_some_and(|s| s == "--ui-smoke");
     let background = args.first().is_some_and(|s| s == "--mirror-background");
     tauri::Builder::default()
+        .manage(game_enhancement::Desktop::new(root.clone(), !smoke))
         .manage(App {
             root,
             running: Mutex::new(None),
@@ -756,6 +758,14 @@ fn start() -> Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            game_enhancement::game_enhancement_state,
+            game_enhancement::game_enhancement_preflight,
+            game_enhancement::game_enhancement_save,
+            game_enhancement::game_enhancement_apply,
+            game_enhancement::game_enhancement_pause,
+            game_enhancement::game_enhancement_stop,
+            game_enhancement::game_enhancement_clear_safety,
+            game_enhancement::game_enhancement_hotkey,
             mirror::desktop::mirror,
             mirror::desktop::mirror_hide,
             execute,

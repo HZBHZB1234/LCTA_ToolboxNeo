@@ -1,0 +1,329 @@
+use super::Error;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::OsString,
+    fs, io,
+    mem::size_of,
+    os::windows::{
+        ffi::OsStringExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+use windows_sys::Win32::{
+    Foundation::{FILETIME, INVALID_HANDLE_VALUE},
+    System::{Diagnostics::ToolHelp::*, Threading::*},
+};
+
+const GAME: &str = "LimbusCompany.exe";
+const DLL: &str = "neo_game_native.dll";
+#[cfg(embedded_game_native)]
+const EMBEDDED: &[u8] = include_bytes!(env!("NEO_GAME_NATIVE_DLL"));
+#[cfg(not(embedded_game_native))]
+const EMBEDDED: &[u8] = &[];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Game {
+    pub pid: u32,
+    pub created: u64,
+    pub exe: PathBuf,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Environment {
+    pub game_dir: String,
+    pub game_valid: bool,
+    pub game_pid: Option<u32>,
+    pub game_assembly_sha256: Option<String>,
+    loaders: Vec<Loader>,
+    native_available: bool,
+    native_embedded: bool,
+    pub native_path: Option<PathBuf>,
+    pub errors: Vec<Error>,
+}
+
+#[derive(Clone, Serialize)]
+struct Loader {
+    name: &'static str,
+    exists: bool,
+    // Null means there is no matching game or module enumeration failed.
+    loaded: Option<bool>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Probe {
+    pub exe: Option<PathBuf>,
+    pub game: Option<Game>,
+    hash: Option<(PathBuf, SystemTime, u64, String)>,
+}
+
+pub(super) fn installation(dir: &str) -> Option<PathBuf> {
+    let dir = Path::new(dir);
+    if !dir.is_absolute() {
+        return None;
+    }
+    let dir = dir.canonicalize().ok()?;
+    let exe = dir.join(GAME).canonicalize().ok()?;
+    (exe.is_file() && exe.parent() == Some(&dir) && exe.file_name()?.eq_ignore_ascii_case(GAME))
+        .then_some(exe)
+}
+
+fn digest(file: &Path) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(file)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn native_path(database: &Path) -> Option<PathBuf> {
+    if !EMBEDDED.is_empty() {
+        static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let key = HASH.get_or_init(|| format!("{:x}", Sha256::digest(EMBEDDED)));
+        return Some(database.join("native").join(key).join(DLL));
+    }
+    // Prefer a sidecar. A development build may use the sibling release/debug output.
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
+    [
+        dir.to_owned(),
+        dir.join("../release"),
+        dir.join("../debug"),
+        target.join("release"),
+        target.join("debug"),
+    ]
+    .into_iter()
+    .map(|d| d.join(DLL))
+    .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+    .and_then(|p| p.canonicalize().ok())
+}
+
+// Only materialize embedded bytes after consent, never in the game installation.
+pub(super) fn prepare_dll(path: &Path) -> Result<(), Error> {
+    if !EMBEDDED.is_empty() && !fs::read(path).is_ok_and(|bytes| bytes == EMBEDDED) {
+        crate::storage::write(path, EMBEDDED).map_err(Error::storage)?;
+        if fs::read(path).map_err(Error::storage)? != EMBEDDED {
+            return Err(Error::new("native_invalid", "内嵌原生库校验失败"));
+        }
+    }
+    Ok(())
+}
+
+impl Probe {
+    pub fn scan(&mut self, root: &Path, database: &Path, force: bool) -> Environment {
+        let mut errors = vec![];
+        let game_dir = crate::storage::config(root)
+            .map(|c| c.game)
+            .unwrap_or_else(|e| {
+                errors.push(Error::new("config", format!("无法读取游戏目录：{e}")));
+                String::new()
+            });
+        let dir = Path::new(&game_dir);
+        self.exe = installation(&game_dir);
+        self.game = self.exe.as_deref().and_then(|exe| {
+            find_game(exe).unwrap_or_else(|e| {
+                errors.push(Error::new(
+                    "process_check",
+                    format!("无法确认游戏进程：{e}"),
+                ));
+                None
+            })
+        });
+        let modules = self.game.as_ref().and_then(|game| {
+            modules(game.pid)
+                .map_err(|e| {
+                    errors.push(Error::new(
+                        "module_check",
+                        format!("无法读取已加载模块：{e}"),
+                    ));
+                })
+                .ok()
+        });
+        let loaders = [
+            (
+                "BepInEx",
+                &[
+                    "BepInEx",
+                    "BepInEx/core/BepInEx.dll",
+                    "BepInEx/core/BepInEx.Core.dll",
+                ][..],
+            ),
+            (
+                "PortableLethe",
+                &[
+                    "PortableLethe.dll",
+                    "BepInEx/plugins/PortableLethe.dll",
+                    "BepInEx/plugins/PortableLethe/PortableLethe.dll",
+                ],
+            ),
+            (
+                "CommonLib",
+                &[
+                    "CommonLib.dll",
+                    "BepInEx/plugins/CommonLib.dll",
+                    "BepInEx/plugins/CommonLib/CommonLib.dll",
+                ],
+            ),
+            ("winhttp.dll", &["winhttp.dll"]),
+            ("doorstop_config.ini", &["doorstop_config.ini"]),
+        ]
+        .into_iter()
+        .map(|(name, files)| Loader {
+            name,
+            exists: dir.is_absolute() && files.iter().any(|p| dir.join(p).exists()),
+            loaded: modules.as_ref().and_then(|list| {
+                if name.ends_with(".ini") {
+                    return None;
+                }
+                Some(files.iter().any(|p| {
+                    list.iter()
+                        .any(|m| m.eq_ignore_ascii_case(p.rsplit('/').next().unwrap()))
+                }))
+            }),
+        })
+        .collect();
+        let game_assembly_sha256 = dir
+            .is_absolute()
+            .then(|| {
+                self.assembly(&dir.join("GameAssembly.dll"), force)
+                    .map_err(|e| {
+                        errors.push(Error::new(
+                            "assembly_read",
+                            format!("无法读取 GameAssembly.dll：{e}"),
+                        ));
+                    })
+                    .ok()
+            })
+            .flatten();
+        let native_path = native_path(database);
+        Environment {
+            game_dir,
+            game_valid: self.exe.is_some(),
+            game_pid: self.game.as_ref().map(|g| g.pid),
+            game_assembly_sha256,
+            loaders,
+            native_available: native_path.is_some(),
+            native_embedded: !EMBEDDED.is_empty(),
+            native_path,
+            errors,
+        }
+    }
+
+    fn assembly(&mut self, path: &Path, force: bool) -> io::Result<String> {
+        let meta = path.metadata()?;
+        let modified = meta.modified()?;
+        if !force {
+            if let Some((p, t, len, hash)) = &self.hash {
+                if p == path && *t == modified && *len == meta.len() {
+                    return Ok(hash.clone());
+                }
+            }
+        }
+        let hash = digest(path)?;
+        self.hash = Some((path.to_owned(), modified, meta.len(), hash.clone()));
+        Ok(hash)
+    }
+}
+
+fn snapshot(flags: u32, pid: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: Toolhelp returns a new owned snapshot handle or INVALID_HANDLE_VALUE.
+    unsafe {
+        let handle = CreateToolhelp32Snapshot(flags, pid);
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(handle))
+    }
+}
+
+fn wide(buffer: &[u16]) -> OsString {
+    OsString::from_wide(buffer.split(|&c| c == 0).next().unwrap_or_default())
+}
+
+fn find_game(exe: &Path) -> io::Result<Option<Game>> {
+    let list = snapshot(TH32CS_SNAPPROCESS, 0)?;
+    let mut matches = None;
+    // SAFETY: The initialized record has the API size. The snapshot stays open
+    // throughout enumeration. Only image names matching GAME are queried.
+    unsafe {
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(list.as_raw_handle(), &mut entry);
+        while ok != 0 {
+            if wide(&entry.szExeFile).eq_ignore_ascii_case(GAME) {
+                if let Some(game) = identify(entry.th32ProcessID, exe)? {
+                    if matches.is_some() {
+                        return Err(io::Error::other("同一目录有多个游戏进程"));
+                    }
+                    matches = Some(game);
+                }
+            }
+            ok = Process32NextW(list.as_raw_handle(), &mut entry);
+        }
+    }
+    Ok(matches)
+}
+
+fn identify(pid: u32, exe: &Path) -> io::Result<Option<Game>> {
+    // SAFETY: Only request limited query rights. All outputs are writable locals,
+    // the buffer size is in UTF-16 units and the handle has a single owner.
+    unsafe {
+        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process = OwnedHandle::from_raw_handle(raw);
+        let mut path = vec![0u16; 32768];
+        let mut len = path.len() as u32;
+        if QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &mut len) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if PathBuf::from(OsString::from_wide(&path[..len as usize])).canonicalize()? != exe {
+            return Ok(None);
+        }
+        let [mut start, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+        if GetProcessTimes(
+            process.as_raw_handle(),
+            &mut start,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let created = (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime);
+        Ok(Some(Game {
+            pid,
+            created,
+            exe: exe.to_owned(),
+        }))
+    }
+}
+
+fn modules(pid: u32) -> io::Result<Vec<String>> {
+    let list = snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)?;
+    let mut names = vec![];
+    // SAFETY: The snapshot remains owned and entry is correctly sized and writable.
+    unsafe {
+        let mut entry = MODULEENTRY32W {
+            dwSize: size_of::<MODULEENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Module32FirstW(list.as_raw_handle(), &mut entry) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        loop {
+            names.push(wide(&entry.szModule).to_string_lossy().into_owned());
+            if Module32NextW(list.as_raw_handle(), &mut entry) == 0 {
+                break;
+            }
+        }
+    }
+    Ok(names)
+}
