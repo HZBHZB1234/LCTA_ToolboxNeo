@@ -21,6 +21,14 @@ const report = computed(
   () =>
     props.status.languages?.find((p) => p.id === props.status.active)?.report,
 );
+const eventSummary = computed(() => {
+  if (!report.value) return "";
+  const { options, labelsOnly, skipped } = report.value;
+  // Older reports include label changes in the option count.
+  if (labelsOnly == null) return options ? ` · ${options} 项事件处理` : "";
+  if (!options && !labelsOnly && !skipped) return "";
+  return ` · 新增 ${options} 项事件说明 · ${labelsOnly} 项仅上色 · ${skipped} 项未改动`;
+});
 const toggles = [
   ["details", "技能、硬币与被动"],
   ["gifts", "E.G.O 饰品描述"],
@@ -52,9 +60,12 @@ const toggles = [
                 : "偏好将用于下次安装。"
       }}
     </p>
-    <div class="flow-note" v-if="report?.changed || report?.warning">
+    <div
+      class="flow-note"
+      v-if="report?.changed || report?.warning || report?.skipped"
+    >
       <Check />上次应用 · {{ report.changed }} 处调整 ·
-      {{ report.voices }} 条新增气泡 · {{ report.options }} 项事件说明
+      {{ report.voices }} 条新增气泡{{ eventSummary }}
       {{ report.warning }}
     </div>
     <section class="card flow-block">
@@ -126,7 +137,7 @@ const toggles = [
       <label class="flow-row"
         ><div class="grow">
           <b>事件判定与奖励说明</b>
-          <p>读取本机游戏静态表。无法核实的结果保留原说明。</p>
+          <p>结合游戏静态表与当前汉化包补充说明，无法核实的结果保留原文。</p>
         </div>
         <input type="checkbox" class="switch" v-model="a.events"
       /></label>

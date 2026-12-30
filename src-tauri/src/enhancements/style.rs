@@ -15,7 +15,6 @@ fn sin(key: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</?color(?:=[^<>]+)?>").unwrap());
 static ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|[^0-9])([0-9]{5,6})(?:$|[^0-9])").unwrap());
 static TERMS: LazyLock<Regex> = LazyLock::new(|| {

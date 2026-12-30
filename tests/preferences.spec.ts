@@ -5,6 +5,19 @@ async function openApp(page: Page, active = "Original") {
     const state = {
       version: "0.6.0",
       installed: active ? [active] : [],
+      languages: [
+        {
+          id: "Neo_1",
+          label: "Neo_1",
+          report: {
+            changed: 9,
+            voices: 0,
+            options: 7,
+            labelsOnly: 2,
+            skipped: 3,
+          },
+        },
+      ],
       active,
       network: [],
       history: [],
@@ -129,6 +142,9 @@ test("连续调整只生成一次增强副本", async ({ page }) => {
     .toBe(1);
   await go("文本增强");
   await expect(page.getByText(/Neo_1/)).toBeVisible();
+  await expect(
+    page.getByText(/新增 7 项事件说明 · 2 项仅上色 · 3 项未改动/),
+  ).toBeVisible();
   await expect(slider).toHaveValue("9");
   const config = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("config")!),

@@ -3,8 +3,10 @@ use super::*;
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
+mod event_text;
 mod events;
 mod style;
+static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</?color(?:=[^<>]+)?>").unwrap());
 pub fn validate(c: &Config) -> Result<()> {
     let a = &c.style;
     ensure!(
@@ -23,9 +25,8 @@ struct Index {
     conflicts: HashSet<i64>,
     skills: HashMap<i64, BTreeMap<i64, String>>,
     people: HashMap<i64, usize>,
-    names: HashMap<i64, String>,
-    gift_keys: HashMap<i64, (i64, String)>,
-    gifts: HashMap<i64, String>,
+    labels: event_text::Language,
+    gift_keys: HashMap<i64, i64>,
     voices: BTreeMap<String, String>,
     ambiguous: HashSet<String>,
     bubbles: HashSet<String>,
@@ -51,7 +52,10 @@ impl Index {
                 continue;
             };
             if n.contains("choice-event") {
-                if row.get("eventType").is_none() {
+                // Battle tables can omit eventType but still provide the actual roll.
+                if row.get("eventType").is_none()
+                    && !row["personalityEvent"]["judgement"].is_object()
+                {
                     continue;
                 }
                 if self
@@ -79,8 +83,7 @@ impl Index {
                     .and_then(|x| x["localizeID"].as_i64())
                     .unwrap_or(id);
                 if n.contains("mirror") || !self.gift_keys.contains_key(&id) {
-                    self.gift_keys
-                        .insert(id, (local, text(row, "attributeType").to_owned()));
+                    self.gift_keys.insert(id, local);
                 }
             }
         }
@@ -123,36 +126,29 @@ impl Index {
         );
         Ok("本地解包目录".into())
     }
-    fn language(&mut self, dir: &Path, j: &Job) -> Result<()> {
+    fn language(&mut self, dir: &Path, j: &Job, a: &LocalStyle) -> Result<()> {
         for e in packages::files(dir) {
             j.check()?;
             let p = e.path();
             let n = e.file_name().to_string_lossy();
+            if !n.ends_with(".json") {
+                continue;
+            }
+            if a.events && self.labels.load(&n, p)? {
+                continue;
+            }
+            if !a.voices {
+                continue;
+            }
             let voice = p
                 .parent()
                 .and_then(Path::file_name)
                 .is_some_and(|s| s.eq_ignore_ascii_case("PersonalityVoiceDlg"));
-            if !n.ends_with(".json")
-                || !(voice
-                    || n.starts_with("BattleSpeechBubbleDlg")
-                    || n.starts_with("Personalities")
-                    || n.to_lowercase().starts_with("egogift"))
-            {
+            if !voice && !n.starts_with("BattleSpeechBubbleDlg") {
                 continue;
             }
             for r in rows(&read(p)?) {
-                if let Some(id) = r["id"].as_i64() {
-                    if n.starts_with("Personalities") {
-                        self.names.insert(
-                            id,
-                            format!("{} {}", text(r, "title"), text(r, "name"))
-                                .trim()
-                                .to_string(),
-                        );
-                    } else if !text(r, "name").is_empty() {
-                        self.gifts.insert(id, text(r, "name").to_string());
-                    }
-                } else if let Some(id) = r["id"].as_str() {
+                if let Some(id) = r["id"].as_str() {
                     if voice {
                         let dlg = text(r, "dlg");
                         if !dlg.trim().is_empty()
@@ -190,12 +186,11 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
         }
     }
     if a.events || a.voices {
-        idx.language(dir, j)?;
+        idx.language(dir, j, a)?;
     }
     let mut count = 0usize;
     let mut added = 0;
-    let mut skipped = 0;
-    let mut checks = 0;
+    let mut event_counts = events::Counts::default();
     let mut missing = HashSet::new();
 
     let mut main_bubbles = false;
@@ -270,10 +265,7 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
             }
         } else if n.starts_with("ActionEvents") {
             for r in items {
-                let (done, pass) = events::annotate(r, &idx);
-                count += done;
-                checks += done;
-                skipped += pass;
+                count += events::annotate(r, &idx, &mut event_counts);
             }
         } else if n == "BattleHint.json" {
             count += style::tips(items)?;
@@ -311,13 +303,19 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
             )?;
         }
     }
-    if skipped > 0 {
-        warnings.push(format!("{skipped} 个选项保留原说明"))
-    }
+    let events::Counts {
+        descriptions,
+        labels_only,
+        skipped,
+    } = event_counts;
     if !missing.is_empty() {
         warnings.push(format!("{} 个技能缺少属性", missing.len()))
     }
-    let report = json!({"changed":count,"source":source,"options":checks,"skipped":skipped,"voices":added,"missingSkills":missing.len(),"warning":warnings.join(" · ")});
+    let report = json!({
+        "changed": count, "source": source, "options": descriptions,
+        "labelsOnly": labels_only, "skipped": skipped, "voices": added,
+        "missingSkills": missing.len(), "warning": warnings.join(" · ")
+    });
     Ok(report)
 }
 #[cfg(test)]

@@ -39,6 +39,7 @@ export type Language = {
     warning: string;
     voices: number;
     options: number;
+    labelsOnly?: number;
     skipped: number;
     missingSkills: number;
   };
