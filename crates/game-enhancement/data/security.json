@@ -1,4 +1,324 @@
 {
-  "domains": [],
-  "rows": []
+  "domains": [
+    {
+      "id": "X02-in",
+      "title": "输入统计净化",
+      "description": "MirrorDungeonInputAnalytics 八个字段：duration 取有限非负、真实计数非负、合成计数归零、比例按最终计数重算 synthetic/(real+synthetic)、platform 归一为 windows/proton。"
+    },
+    {
+      "id": "X02-battle",
+      "title": "战报净化",
+      "description": "ReqPacket_SubAccountLog..ctor：Before 读取 args[2] 的 BattleLogSet JSON，净化/伪造字段后 new_string 写回，原构造器与五条上传链路照常执行；解析失败保留原日志并记错误码；净化摘要存入会话供结算同源。"
+    },
+    {
+      "id": "X02-settle",
+      "title": "镜牢结算净化",
+      "description": "挂 ReqPacket_ExitMirrorDungeonMapNode(17 参) 与 UpdateMirrorDungeonMapNode/Units 构造器：clearTurn 归 0、usedDanteAbilityCount 与日志一致、statistics 与战报同源、missionConditionContexts(80001) 同源、battlePassParameters/单位/礼物/异常日志/EGO 库存/noderesult/节点/inputAnalytics 有界。"
+    },
+    {
+      "id": "X02-stage",
+      "title": "关卡/剧情/铁道结算净化",
+      "description": "挂 ReqPacket_ExitStageBattle、ExitStoryDungeonMapNode、ExitRailwayDungeonNode 构造器：turn/clearTurn 有界、统计与战报同源、击杀/单位/任务条件/树苗日志/EGO 库存/礼物/节点字段净化。"
+    },
+    {
+      "id": "X02-rpg",
+      "title": "RPG 存档行净化",
+      "description": "挂 RPG 存档上传命令构造器（SendAsync 返回 16 字节 UniTask 的隐藏返回 ABI 不受新钩子框架支持，改挂共同上传命令构造）：items[].count/enabled、player[].mp（保留 int.MinValue 哨兵）、egoStocks[].count/attributeType、fieldDrops[].count、npcKills[].killed 有界。"
+    },
+    {
+      "id": "X02-other",
+      "title": "其它出网净化与上报审计",
+      "description": "platform 去 -modded 后缀并归一为 windows/proton；Security.SpeedHackHandler.SendReportIfNotReported 按新规则处理：净化 scene 字段后照常发送并累计审计计数，不再短路或跳过上报；仅当 X02-in 关闭时由本域单独归一 platform。"
+    }
+  ],
+  "rows": [
+    {
+      "mod_id": "M02",
+      "mod_title": "全局变速",
+      "fields": ["战报/结算无时间戳字段", "结算 turn/clearTurn", "SpeedHack 检测上报 scene"],
+      "sanitize": "turn 0..999、剧情/铁道 clearTurn 0..9999、镜牢 clearTurn 恒 0；SpeedHack 上报净化 scene 后照常发送并审计（不再跳过）",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage/X02-other；战报与结算包不含时间戳，SpeedHack 上报不再抑制（如实保留检测上报）；服务端时间/耗时校验本地不可覆盖（R2、R12）；待真机验收"
+    },
+    {
+      "mod_id": "M04",
+      "mod_title": "己方伤害倍率",
+      "fields": ["战报 ba[].hp/mp/bf、dam.val、按玩家累计伤害", "statistics/damageStatistics gd/rd", "missionConditionContexts 80001 value", "battlePassParameters 击杀数"],
+      "sanitize": "v=0；dam.val 0..9999；按玩家累计伤害超 99999 等比向下取整缩放；统计与战报同源；80001=max_hit；击杀数≤99",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage + 共享 sanitize_battle_log/sanitize_statistics/sanitize_mission_condition_contexts；逐回合血量轨迹与整场胜负/奖励未重建（R3、R4、R12）；待真机验收"
+    },
+    {
+      "mod_id": "M05",
+      "mod_title": "己方承伤倍率",
+      "fields": ["战报 dam.val 与玩家累计承受 rd", "statistics/damageStatistics rd", "单位 ch/mhos/cm"],
+      "sanitize": "承伤 rd 与战报同源并限 0..99999；dam.val 有界；单位生命/理智有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；承伤轨迹未逐回合重算，失败判定由游戏/服务端决定（R3、R4）；待真机验收"
+    },
+    {
+      "mod_id": "M06",
+      "mod_title": "伤害结算层",
+      "fields": ["生命层复用 M04/M05 字段", "护甲层无出网字段"],
+      "sanitize": "仅生命结算层按 M04/M05 净化；护甲层尚未实现，不产生额外伪造字段",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage 同 M04；护甲/技能专用层未实现，拼点与状态合法性服务端判定（R5）；待真机验收"
+    },
+    {
+      "mod_id": "M07",
+      "mod_title": "我方生命保护",
+      "fields": ["战报 ba[].hp、before.un[].hp", "结算单位 ch/mhos", "noderesult"],
+      "sanitize": "HP 0..99999、ch 0..max(10000,mhos)、noderesult 限 0/1；不翻转胜负",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；存活/失败结果仍由游戏上报，未伪造阵亡或失败（R3、R4）；待真机验收"
+    },
+    {
+      "mod_id": "M08",
+      "mod_title": "己方全体回血",
+      "fields": ["战报 ba[].hp、before.un[].hp", "结算单位 mhos/ch"],
+      "sanitize": "HP 与 ch 有界并受 mhos 约束",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；治疗量与最终生命轨迹未伪造为未治疗（R3）；待真机验收"
+    },
+    {
+      "mod_id": "M09",
+      "mod_title": "SP 消耗保护",
+      "fields": ["战报 ba[].mp", "结算单位 cm", "关卡单位等级/ego 状态"],
+      "sanitize": "mp/cm 限 -45..45；v=0；战报 SP 与结算单位同规则",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；SP 消耗轨迹未伪造为逐步下降，状态合法性服务端判定（R3、R5）；待真机验收"
+    },
+    {
+      "mod_id": "M10",
+      "mod_title": "指定理智",
+      "fields": ["战报 ba[].mp", "结算单位 cm", "RPG player[].mp"],
+      "sanitize": "mp/cm 限 -45..45；RPG player[].mp 同规则并保留 int.MinValue",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage/X02-rpg；理智值本身在合法范围内，是否异常由服务端判定（R3、R12）；待真机验收"
+    },
+    {
+      "mod_id": "M11",
+      "mod_title": "拼点加值",
+      "fields": ["拼点明细不在战报/结算字段", "伤害统计与战报"],
+      "sanitize": "拼点结果无字段可净化；其造成的伤害/统计按 M04 规则有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage 覆盖结果字段；拼点数值与可达性不在出网协议（R5）；待真机验收"
+    },
+    {
+      "mod_id": "M12",
+      "mod_title": "硬币威力加值",
+      "fields": ["硬币明细不在战报/结算字段", "伤害统计与战报"],
+      "sanitize": "同 M11：结果字段按 M04 规则有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；战报不含硬币明细（R5）；待真机验收"
+    },
+    {
+      "mod_id": "M13",
+      "mod_title": "敌方单次削血",
+      "fields": ["战报 dam.val/累计伤害", "statistics/damageStatistics", "missionConditionContexts 80001", "battlePassParameters 击杀数", "clearTurn"],
+      "sanitize": "dam.val≤9999 且累计缩放；统计/任务条件/击杀数有界；镜牢 clearTurn 恒 0",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；敌方单回合血量跳变与少回合通关属真实结算结果，回合轨迹未伪造（R3、R4）；待真机验收"
+    },
+    {
+      "mod_id": "M14",
+      "mod_title": "后续伤害必杀",
+      "fields": ["同 M13", "首领阶段/波次字段不在结算包"],
+      "sanitize": "同 M13；不伪造波次数量或首领阶段",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；首领锁血/阶段与波次结果由服务端与游戏判定（R4）；待真机验收"
+    },
+    {
+      "mod_id": "M15",
+      "mod_title": "敌方登场即死",
+      "fields": ["战报 ba[].hp/bf 与击杀统计", "结算单位与统计"],
+      "sanitize": "同 M13；ba 状态条数与数值有界，击杀数有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；ba 中敌方存活/消失轨迹未重建（R3、R4）；待真机验收"
+    },
+    {
+      "mod_id": "M16",
+      "mod_title": "树苗不消耗",
+      "fields": ["danteAbilityUsageLogs[].count", "usedDanteAbilityCount", "战报与结算统计"],
+      "sanitize": "count 0..99、总和≤999 并缩放补余；usedDanteAbilityCount 对齐总和；战报/结算同规则",
+      "status": "partial",
+      "evidence": "实现：X02-settle/X02-stage/X02-battle；树苗剩余次数不在结算包内，服务端资源校验不可见（R6）；待真机验收"
+    },
+    {
+      "mod_id": "M17",
+      "mod_title": "指定树苗次数",
+      "fields": ["danteAbilityUsageLogs[].count", "usedDanteAbilityCount"],
+      "sanitize": "同 M16；不使用计数与总数一致有界",
+      "status": "partial",
+      "evidence": "实现：X02-settle/X02-stage/X02-battle；写入的剩余次数仅本地生效，后续服务端校验不可见（R6）；待真机验收"
+    },
+    {
+      "mod_id": "M18",
+      "mod_title": "胜率自动战斗",
+      "fields": ["战报与结算字段", "操作来源/耗时无出网字段"],
+      "sanitize": "自动提交不经过 SendInput（X01 不受影响）；战报/结算按既有规则净化",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；操作来源与回合耗时不在出网协议（R7）；待真机验收"
+    },
+    {
+      "mod_id": "M19",
+      "mod_title": "RPG 全队恢复",
+      "fields": ["无适用出网字段"],
+      "sanitize": "RPG 存档同步行不含 HP；仅本地运行时变更",
+      "status": "na",
+      "evidence": "RPG 出网请求只含 player.mp/items/货币等行，无 HP 字段可净化（R8）"
+    },
+    {
+      "mod_id": "M20",
+      "mod_title": "RPG 指定生命",
+      "fields": ["无适用出网字段"],
+      "sanitize": "同 M19：HP 变更仅本地，不在存档同步行",
+      "status": "na",
+      "evidence": "同 M19（R8）"
+    },
+    {
+      "mod_id": "M21",
+      "mod_title": "RPG 攻击加成",
+      "fields": ["无适用出网字段"],
+      "sanitize": "探索战斗无独立结果出网请求，仅存档同步",
+      "status": "na",
+      "evidence": "RPG 探索战斗伤害/加成不在 Chapter10 存档同步协议（R8）"
+    },
+    {
+      "mod_id": "M22",
+      "mod_title": "RPG 攻击覆盖",
+      "fields": ["无适用出网字段"],
+      "sanitize": "同 M21",
+      "status": "na",
+      "evidence": "同 M21（R8）"
+    },
+    {
+      "mod_id": "M23",
+      "mod_title": "RPG 物品叠满",
+      "fields": ["items[].count/enabled"],
+      "sanitize": "count 0..9999、enabled 0/1；X02-rpg 行净化",
+      "status": "partial",
+      "evidence": "实现：X02-rpg 挂存档上传命令构造器；补齐到 maxStack 在合法范围内，来源链路与服务端差值检测不可见（R9）；待真机验收"
+    },
+    {
+      "mod_id": "M24",
+      "mod_title": "RPG 探索移速",
+      "fields": ["无适用出网字段"],
+      "sanitize": "探索移动/耗时仅本地，无出网字段",
+      "status": "na",
+      "evidence": "存档同步行不含移动统计，仅本地调试倍率（R8）"
+    },
+    {
+      "mod_id": "M25",
+      "mod_title": "全部皮肤解锁",
+      "fields": ["编队/皮肤请求中的 skinId（未接入 X02）"],
+      "sanitize": "未覆盖：当前构建 UserUISkinData 缺失未生效；生效后未拥有皮肤不被 X02 六域处理",
+      "status": "uncovered",
+      "evidence": "当前构建类型缺失；若后续生效，未拥有 skinId 由服务端校验，本地无净化挂点（R10）"
+    },
+    {
+      "mod_id": "A07",
+      "mod_title": "当场清敌",
+      "fields": ["战报 ba/hp/伤害", "结算统计/击杀/回合"],
+      "sanitize": "伤害/统计/任务条件/击杀数/单位列表/clearTurn 有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；清敌后的回合与波次轨迹未伪造（R3、R4）；待真机验收"
+    },
+    {
+      "mod_id": "A11",
+      "mod_title": "硬币正反面控制",
+      "fields": ["战报无硬币明细", "伤害/统计字段"],
+      "sanitize": "同 M12：结果字段按 M04 规则有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；硬币结果与状态合法性不在出网协议（R5）；待真机验收"
+    },
+    {
+      "mod_id": "A12",
+      "mod_title": "理智锁满",
+      "fields": ["战报 ba[].mp", "结算单位 cm"],
+      "sanitize": "mp/cm 限 -45..45",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage 同 M09；SP 轨迹与最大/最小理智上限由服务端规则判定（R3、R5）；待真机验收"
+    },
+    {
+      "mod_id": "A17",
+      "mod_title": "单体及全体回满",
+      "fields": ["战报 ba[].hp/mp", "结算单位 ch/mhos/cm"],
+      "sanitize": "HP 0..99999、ch 受 mhos 约束、mp/cm 限 -45..45",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；回满轨迹未伪造（R3）；待真机验收"
+    },
+    {
+      "mod_id": "A18",
+      "mod_title": "护盾 +100",
+      "fields": ["护盾不在战报/结算字段", "承伤统计"],
+      "sanitize": "护盾数值无字段；其影响下的承伤统计按 M05 规则有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage 覆盖统计；护盾/状态合法性服务端判定（R5）；待真机验收"
+    },
+    {
+      "mod_id": "A19",
+      "mod_title": "单位加速 +3",
+      "fields": ["行动顺序/速度不在出网字段", "结果统计"],
+      "sanitize": "行动顺序无字段；伤害/统计按 M04 规则净化",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；速度与行动顺序可达性服务端判定（R5）；待真机验收"
+    },
+    {
+      "mod_id": "A20",
+      "mod_title": "解混乱",
+      "fields": ["战报 ba[].bf 状态列表"],
+      "sanitize": "bf 条数≤64、id≥0、va -9999..9999",
+      "status": "partial",
+      "evidence": "实现：X02-battle 净化状态列表；状态解除合法性由服务端判定（R5）；待真机验收"
+    },
+    {
+      "mod_id": "A21",
+      "mod_title": "单体击杀",
+      "fields": ["战报 ba/hp/伤害", "结算统计/击杀/回合"],
+      "sanitize": "同 A07：结果字段有界、clearTurn 归 0",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；回合轨迹与胜负由游戏/服务端决定（R3、R4）；待真机验收"
+    },
+    {
+      "mod_id": "A24",
+      "mod_title": "添加状态",
+      "fields": ["战报 ba[].bf"],
+      "sanitize": "bf 条数≤64、层数 -9999..9999、id≥0；不校验状态是否可达",
+      "status": "partial",
+      "evidence": "实现：X02-battle；添加状态的来源与可达性服务端/规则判定（R5）；待真机验收"
+    },
+    {
+      "mod_id": "A25",
+      "mod_title": "移除/清空状态",
+      "fields": ["战报 ba[].bf"],
+      "sanitize": "同 A24：状态列表有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle；状态缺失本身不产生异常字段，合法性服务端判定（R5）；待真机验收"
+    },
+    {
+      "mod_id": "A29",
+      "mod_title": "自动提交与延迟",
+      "fields": ["战报/结算字段", "操作来源/延迟无字段"],
+      "sanitize": "战报/结算按既有规则净化；不伪造操作来源或耗时",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；自动提交未经 SendInput，来源与延迟不在出网协议（R7）；待真机验收"
+    },
+    {
+      "mod_id": "A30",
+      "mod_title": "自动指定目标",
+      "fields": ["目标选择不在出网字段", "伤害/统计结果"],
+      "sanitize": "结果字段按 M04 规则有界",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；目标选择逻辑不在出网协议（R7）；待真机验收"
+    },
+    {
+      "mod_id": "A31",
+      "mod_title": "手动提交",
+      "fields": ["提交次数/时间无字段", "战报/结算字段"],
+      "sanitize": "战报/结算按既有规则净化",
+      "status": "partial",
+      "evidence": "实现：X02-battle/X02-settle/X02-stage；提交次数/时间不在出网字段（R7）；待真机验收"
+    }
+  ]
 }
