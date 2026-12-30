@@ -1,0 +1,19 @@
+[package]
+name = "neo-game-native"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+neo-game-enhancement = { path = "../../crates/game-enhancement" }
+serde_json.workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))'.dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "block_encoder", "instr_info"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Memory",
+    "Win32_System_Pipes", "Win32_System_Threading",
+] }
