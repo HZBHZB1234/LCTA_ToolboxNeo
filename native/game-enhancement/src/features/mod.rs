@@ -1,5 +1,6 @@
 //! Feature lifecycle runs serially on the control thread. Only lightweight,
 //! thread-safe event and hook callbacks may run concurrently.
+mod command;
 mod control;
 mod enhance;
 mod mods;
@@ -298,5 +299,6 @@ pub fn register(features: &mut Features) -> Result<()> {
     mods::register(features)?;
     control::register(features)?;
     units::register(features)?;
-    rpg::register(features)
+    rpg::register(features)?;
+    command::register(features)
 }
