@@ -70,6 +70,7 @@ function snapshot(): EnhancementPage {
     },
     saved,
     realEnabled: true,
+    revocation: 0,
     session: {
       phase: "connected",
       active: { generation: 7, options: structuredClone(saved) },
@@ -132,96 +133,142 @@ function snapshot(): EnhancementPage {
   };
 }
 async function open(page: Page, state = snapshot()) {
-  await page.addInitScript((data) => {
-    const calls: { command: string; params: any }[] = [];
-    Object.assign(window, {
-      calls,
-      data,
-      __TAURI_INTERNALS__: {
-        invoke: async (command: string, params: any = {}) => {
-          if (command === "execute" && params.action === "snapshot")
-            return {
-              version: "0.6.0",
-              config: { theme: "dark" },
-              history: [],
-              installed: [],
-              network: [],
-            };
-          if (command === "execute" && params.action === "save")
-            return { config: { theme: "dark", ...params.config } };
-          if (!command.startsWith("game_enhancement_")) return null;
-          calls.push({ command, params: JSON.parse(JSON.stringify(params)) });
-          const merge = (target: any, draft: any) => {
-            for (const group of Object.keys(draft))
-              Object.assign(
-                target[group],
-                structuredClone(JSON.parse(JSON.stringify(draft[group]))),
-              );
-          };
-          switch (command) {
-            case "game_enhancement_save":
-              if (params.draft) merge(data.saved, params.draft);
-              if (params.realEnabled != null)
-                data.realEnabled = params.realEnabled;
-              break;
-            case "game_enhancement_apply": {
-              const req: ApplyRequest = params.request;
-              if ((window as any).rejectApply)
-                throw {
-                  code: "validation",
-                  message: "输入无效",
-                  fields: [
-                    { field: "mods.M02.value", message: "倍率超出范围" },
-                  ],
-                  status: 42,
-                };
-              if ((window as any).stallApply) return new Promise(() => {});
-              const active = data.session.active!;
-              active.generation = req.generation;
-              merge(active.options, req.draft);
-              for (const action of req.actions)
-                data.session.feedback.receipts[action.id] = {
-                  error: null,
-                  hits: 1,
-                  message: "已执行动作",
-                  value: 100,
-                };
-              break;
+  await page.addInitScript(
+    ({ data, defaults }) => {
+      const calls: { command: string; params: any }[] = [];
+      let closeWindow: () => Promise<void>;
+      Object.assign(window, {
+        calls,
+        data,
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: "main" } },
+          transformCallback: (callback: unknown) => callback,
+          invoke: async (command: string, params: any = {}) => {
+            if (
+              command === "plugin:event|listen" &&
+              params.event === "tauri://close-requested"
+            ) {
+              closeWindow = () => params.handler({ event: params.event });
+              return 1;
             }
-            case "game_enhancement_pause":
-              data.session.phase = params.paused ? "paused" : "connected";
-              break;
-            case "game_enhancement_stop":
-              data.realEnabled = false;
-              data.session.phase = "stopped";
-              data.session.active = null;
-              data.session.restoreReceived = true;
-              data.session.stopErrors = [
-                {
-                  code: "stop_timeout",
-                  message: "等待还原超时",
-                  status: null,
-                  fields: [],
-                },
-              ];
-              break;
-            case "game_enhancement_hotkey":
-              data.hotkey.enabled = params.enabled;
-              break;
-            case "game_enhancement_clear_safety":
-              data.saved.security.X01 = { mode: "off" };
-              break;
-            case "game_enhancement_state":
-            case "game_enhancement_preflight":
-              break;
-            default:
-              throw Error("Unexpected command: " + command);
-          }
-          return structuredClone(data);
+            if (command === "plugin:window|close") return closeWindow();
+            if (command === "plugin:window|destroy") {
+              (window as any).atClose = structuredClone(data);
+              return;
+            }
+            if (command === "execute" && params.action === "snapshot")
+              return {
+                version: "0.6.0",
+                config: { theme: "dark" },
+                history: [],
+                installed: [],
+                network: [],
+              };
+            if (command === "execute" && params.action === "save")
+              return { config: { theme: "dark", ...params.config } };
+            if (!command.startsWith("game_enhancement_")) return null;
+            calls.push({ command, params: JSON.parse(JSON.stringify(params)) });
+            const merge = (target: any, draft: any) => {
+              for (const group of Object.keys(draft))
+                Object.assign(
+                  target[group],
+                  structuredClone(JSON.parse(JSON.stringify(draft[group]))),
+                );
+            };
+            switch (command) {
+              case "game_enhancement_save":
+                if (params.draft) {
+                  if ((window as any).rejectSave)
+                    throw { code: "storage", fields: [], message: "test" };
+                  if (
+                    params.revocation !== data.revocation ||
+                    params.gameDir !== data.environment.gameDir
+                  )
+                    throw {
+                      code: "edits_cancelled",
+                      fields: [],
+                      message: "test",
+                    };
+                  merge(data.saved, params.draft);
+                }
+                if (params.realEnabled === false) data.revocation++;
+                if (params.realEnabled != null)
+                  data.realEnabled = params.realEnabled;
+                break;
+              case "game_enhancement_apply": {
+                const req: ApplyRequest = params.request;
+                if ((window as any).rejectApply)
+                  throw {
+                    code: "validation",
+                    message: "输入无效",
+                    fields: [
+                      { field: "mods.M02.value", message: "倍率超出范围" },
+                    ],
+                    status: 42,
+                  };
+                if ((window as any).stallApply) {
+                  await new Promise<void>((resolve) => {
+                    (window as any).releaseApply = resolve;
+                  });
+                  if (!data.session.active) return structuredClone(data);
+                }
+                const active = data.session.active!;
+                active.generation = req.generation;
+                merge(active.options, req.draft);
+                for (const action of req.actions)
+                  data.session.feedback.receipts[action.id] = {
+                    error: null,
+                    hits: 1,
+                    message: "已执行动作",
+                    value: 100,
+                  };
+                break;
+              }
+              case "game_enhancement_pause":
+                data.session.phase = params.paused ? "paused" : "connected";
+                break;
+              case "game_enhancement_stop":
+                data.revocation++;
+                data.saved.mods = structuredClone(defaults.mods);
+                data.saved.security = structuredClone(defaults.security);
+                data.realEnabled = false;
+                data.session.phase = "stopped";
+                data.session.active = null;
+                data.session.restoreReceived = true;
+                data.session.stopErrors = [
+                  {
+                    code: "stop_timeout",
+                    message: "等待还原超时",
+                    status: null,
+                    fields: [],
+                  },
+                ];
+                break;
+              case "game_enhancement_hotkey":
+                data.hotkey.enabled = params.enabled;
+                break;
+              case "game_enhancement_clear_safety":
+                data.saved.security = structuredClone(defaults.security);
+                if (data.session.active) {
+                  data.session.active.options.security = structuredClone(
+                    defaults.security,
+                  );
+                  data.session.active.generation++;
+                }
+                break;
+              case "game_enhancement_state":
+              case "game_enhancement_preflight":
+                break;
+              default:
+                throw Error("Unexpected command: " + command);
+            }
+            return structuredClone(data);
+          },
         },
-      },
-    });
-  }, state);
+      });
+    },
+    { data: state, defaults: snapshot().saved },
+  );
   await page.goto("/");
   await page.locator("nav").getByText("游戏增强").click();
   await expect(
@@ -252,7 +299,7 @@ async function battle(page: Page) {
   await tab(page, "游戏修改");
   await category(page, "战斗");
 }
-test("分页隐藏内部信息，跨页确认保留风险说明，取消后不提交", async ({
+test("切换修改和安全开关自动生效，保留风险说明并隐藏内部信息", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 880, height: 610 });
@@ -284,21 +331,14 @@ test("分页隐藏内部信息，跨页确认保留风险说明，取消后不�
     await page.locator("main").evaluate((e) => e.scrollWidth <= e.clientWidth),
   ).toBeTruthy();
   await row(page, "M07").getByRole("switch").check();
-  await expect(row(page, "M07")).toContainText("未保存");
+  await expect(row(page, "M07")).toContainText("影响我方生命结算");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await tab(page, "安全设置");
   await expect(page.locator("#ge-security").getByRole("switch")).toHaveCount(6);
+  await expect(page.locator("#ge-security")).toContainText(
+    "可能影响账号和存档",
+  );
   await row(page, "X02-battle").getByRole("switch").check();
-  await button(page, "应用到游戏").click();
-  const modal = page.getByRole("dialog");
-  await expect(modal).toContainText("影响我方生命结算");
-  await expect(modal).toContainText("战斗记录");
-  await expect(modal).toContainText("可能影响账号和存档");
-  await expect(modal).not.toContainText(/M07|X02|域风险/);
-  await button(page, "取消").click();
-  await expect(modal).toBeHidden();
-  expect(await calls(page, "apply")).toEqual([]);
-  await button(page, "应用到游戏").click();
-  await button(page, "确认应用").click();
   await expect
     .poll(() => calls(page, "apply"))
     .toEqual([
@@ -307,64 +347,65 @@ test("分页隐藏内部信息，跨页确认保留风险说明，取消后不�
           generation: 8,
           confirmed: true,
           actions: [],
-          draft: { mods: { M07: true }, security: { "X02-battle": true } },
+          draft: { mods: { M07: true } },
+        },
+      },
+      {
+        request: {
+          generation: 9,
+          confirmed: true,
+          actions: [],
+          draft: { security: { "X02-battle": true } },
         },
       },
     ]);
-  await expect(button(page, "应用到游戏")).toBeDisabled();
-  await expect(button(page, "保存")).toBeEnabled();
+  expect((await calls(page, "save")).map((p) => p.draft)).toEqual([
+    { mods: { M07: true } },
+    { security: { "X02-battle": true } },
+  ]);
+  await expect(page.locator("main")).not.toContainText(
+    /未保存|待应用|撤销更改|应用到游戏|确认应用/,
+  );
+  await expect(button(page, "保存")).toHaveCount(0);
   await button(page, "紧急关闭").click();
   expect(await calls(page, "stop")).toHaveLength(1);
   await expect(page.getByRole("alert")).toContainText("还原超时");
   await expect(page.locator("main")).not.toContainText(/stop_timeout|回执/);
 });
 
-test("轮询保留草稿，保存与应用分离，镜头互斥和显式 null", async ({ page }) => {
-  await open(page);
+test("镜头互斥，零值和显式 null 均即时生效，刷新不重复应用", async ({
+  page,
+}) => {
+  const data = snapshot();
+  data.saved.mods.M07 = true;
+  data.saved.security["X02-battle"] = true;
+  await open(page, data);
   const zoom = page.getByRole("radio", { name: "自定义缩放" });
   await zoom.check();
   await expect(page.getByLabel("缩放比例")).toHaveValue("65");
   await page.getByLabel("缩放比例").fill("0");
-  const count = (await calls(page, "state")).length;
-  await expect
-    .poll(async () => (await calls(page, "state")).length)
-    .toBeGreaterThan(count);
-  await button(page, "保存").click();
-  expect(await calls(page, "save")).toEqual([
-    { draft: { display: { E04: 0 } } },
-  ]);
-  expect(await calls(page, "apply")).toEqual([]);
-  await button(page, "应用到游戏").click();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(2);
   await page.getByRole("radio", { name: "锁定" }).check();
   await expect(zoom).not.toBeChecked();
-  await button(page, "应用到游戏").click();
-  expect(await calls(page, "apply")).toEqual([
-    {
-      request: {
-        generation: 8,
-        confirmed: false,
-        actions: [],
-        draft: { display: { E04: 0 } },
-      },
-    },
-    {
-      request: {
-        generation: 9,
-        confirmed: false,
-        actions: [],
-        draft: { display: { E03: true, E04: null } },
-      },
-    },
-  ]);
-  await button(page, "撤销更改").click();
-  await expect(page.getByLabel("缩放比例")).toHaveValue("0");
-  await expect(button(page, "应用到游戏")).toBeEnabled();
+  await button(page, "刷新状态").click();
+  const patches = [
+    { display: { E04: 65 } },
+    { display: { E04: 0 } },
+    { display: { E03: true, E04: null } },
+  ];
+  expect(await calls(page, "apply")).toEqual(
+    patches.map((draft, i) => ({
+      request: { generation: 8 + i, confirmed: false, actions: [], draft },
+    })),
+  );
+  expect((await calls(page, "save")).map((p) => p.draft)).toEqual(patches);
+  await battle(page);
+  await expect(row(page, "M07").getByRole("switch")).not.toBeChecked();
 });
 
 test("动作只提交所选参数，支持单体、全体与敌方目标", async ({ page }) => {
   await open(page);
   await battle(page);
-  await row(page, "M07").getByRole("switch").check();
   await category(page, "单位操作");
   const run = async (id: string) => {
     await row(page, id).getByRole("button", { name: "执行" }).click();
@@ -421,8 +462,8 @@ test("面板快捷键仅在页面激活且没有弹窗和输入焦点时响应",
   await page.keyboard.press(shortcut);
   await search.fill("M07");
   await expect(row(page, "M02")).toBeHidden();
-  await row(page, "M07").getByRole("switch").check();
-  await button(page, "应用到游戏").click();
+  await search.fill("M08");
+  await row(page, "M08").getByRole("button", { name: "执行" }).click();
   await page.keyboard.press(shortcut);
   await button(page, "取消").click();
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -446,7 +487,7 @@ test("等待 PortableLethe 期间可以取消连接，页面不显示事件细�
   const panel = page.getByRole("region", { name: "游戏连接" });
   await expect(panel).toContainText("等待 PortableLethe 启动");
   await expect(panel).toContainText("更新 PortableLethe 后重启游戏");
-  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await expect(button(page, "应用到游戏")).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).data.session.phase = "waitingForMode";
   });
@@ -454,7 +495,7 @@ test("等待 PortableLethe 期间可以取消连接，页面不显示事件细�
   await expect(panel).toContainText("等待 PortableLethe 就绪");
   await expect(panel).toContainText("选择启动模式");
   await expect(panel).not.toContainText(/event-v1|IL2CPP|PortableLethe\.Ready/);
-  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await expect(button(page, "应用到游戏")).toHaveCount(0);
   await page.getByRole("switch", { name: "允许连接游戏" }).uncheck();
   expect(await calls(page, "save")).toEqual([{ realEnabled: false }]);
   expect(await calls(page, "apply")).toEqual([]);
@@ -467,7 +508,7 @@ test("许可预检、标题刷新、热键以及空安全数据", async ({ page 
   data.session.active = null;
   data.security = { domains: [], rows: [] };
   await open(page, data);
-  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await expect(button(page, "应用到游戏")).toHaveCount(0);
   await tab(page, "安全设置");
   await expect(page.getByText("暂无可用的记录设置")).toBeVisible();
   await page.getByTitle("刷新", { exact: true }).click();
@@ -492,8 +533,15 @@ test("目标缺失、暂停恢复、手动安全参数与清除确认", async ({
   await expect(row(page, "A18")).toContainText("暂无可选目标");
   await expect(row(page, "A18").getByRole("button")).toBeDisabled();
   await button(page, "暂停").click();
-  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await tab(page, "画面与体验");
+  await page.getByRole("switch", { name: "精确胜率" }).check();
+  await expect.poll(() => calls(page, "save")).toHaveLength(1);
+  expect(await calls(page, "apply")).toHaveLength(0);
   await button(page, "恢复").click();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(1);
+  expect((await calls(page, "apply"))[0].request.draft).toEqual({
+    display: { E01: true },
+  });
   expect(await calls(page, "pause")).toEqual([
     { paused: true },
     { paused: false },
@@ -502,15 +550,17 @@ test("目标缺失、暂停恢复、手动安全参数与清除确认", async ({
   await page.getByLabel("计数模式").selectOption("manual");
   await page.getByLabel("计数 1").fill("7");
   await page.getByLabel("窗口（毫秒）").fill("500");
-  await button(page, "应用到游戏").click();
-  await expect(page.getByRole("dialog")).toContainText("窗口 500");
-  await button(page, "确认应用").click();
-  expect((await calls(page, "apply"))[0].request.draft.security.X01).toEqual({
-    mode: "manual",
-    counts: [7, 0, 0, 0],
-    window_ms: 500,
-    jitter_ms: 0,
-  });
+  await expect
+    .poll(
+      async () =>
+        (await calls(page, "apply")).at(-1)?.request.draft.security?.X01,
+    )
+    .toEqual({
+      mode: "manual",
+      counts: [7, 0, 0, 0],
+      window_ms: 500,
+      jitter_ms: 0,
+    });
   await button(page, "清除安全设置").click();
   await button(page, "取消").click();
   expect(await calls(page, "clear_safety")).toEqual([]);
@@ -520,46 +570,54 @@ test("目标缺失、暂停恢复、手动安全参数与清除确认", async ({
   expect(await calls(page, "clear_safety")).toHaveLength(1);
 });
 
-test("保留字段错误，应用阻塞时允许急停", async ({ page }) => {
+test("保留字段错误，重试阻塞时允许急停，旧回执不再触发同步", async ({
+  page,
+}) => {
   await open(page);
   await tab(page, "游戏修改");
-  await row(page, "M02").getByRole("switch").check();
-  await button(page, "2×").click();
   await page.evaluate(() => {
     (window as any).rejectApply = true;
   });
-  await button(page, "应用到游戏").click();
-  await button(page, "确认应用").click();
+  await row(page, "M02").getByRole("switch").check();
   await expect(row(page, "M02")).toContainText("倍率超出范围");
   await expect(page.getByRole("alert")).toContainText("请检查");
   await expect(page.locator("main")).not.toContainText(
     /状态码 42|mods\.M02|validation/,
   );
+  await button(page, "刷新状态").click();
+  expect(await calls(page, "apply")).toHaveLength(1);
   await page.evaluate(() => {
     Object.assign(window, { rejectApply: false, stallApply: true });
   });
-  await button(page, "应用到游戏").click();
-  await button(page, "确认应用").click();
-  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await button(page, "重试").click();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(2);
+  await button(page, "2×").click();
   await button(page, "紧急关闭").click();
+  await page.evaluate(() => (window as any).releaseApply());
+  await expect(row(page, "M02").getByRole("switch")).not.toBeChecked();
+  await button(page, "刷新状态").click();
   expect(await calls(page, "stop")).toHaveLength(1);
+  expect(await calls(page, "save")).toHaveLength(1);
+  expect(await calls(page, "apply")).toHaveLength(2);
 });
 
-test("会话版本变化撤销旧确认，保留草稿并按新版本应用", async ({ page }) => {
+test("会话版本变化撤销一次性操作的确认，重新执行使用新版本", async ({
+  page,
+}) => {
   await open(page);
   await battle(page);
-  await row(page, "M07").getByRole("switch").check();
-  await button(page, "应用到游戏").click();
+  const run = row(page, "M08").getByRole("button", { name: "执行" });
+  await run.click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.evaluate(() => {
     (window as any).data.session.active.generation = 12;
   });
   await expect(page.getByRole("dialog")).toBeHidden();
   expect(await calls(page, "apply")).toEqual([]);
-  await expect(row(page, "M07").getByRole("switch")).toBeChecked();
-  await button(page, "应用到游戏").click();
-  await button(page, "确认应用").click();
+  await run.click();
+  await button(page, "确认执行").click();
   expect((await calls(page, "apply"))[0].request.generation).toBe(13);
+  expect(await calls(page, "save")).toEqual([]);
 });
 
 test("预检若发现目录变更则不授权，显示原因并允许重新核对", async ({ page }) => {
@@ -605,11 +663,10 @@ test("未连接时可保存画面偏好，滑杆和数值同步，隐藏选项�
   await button(page, "全部显示").click();
   await expect(hud).not.toBeChecked();
   await expect(clash).not.toBeChecked();
-  await expect(button(page, "应用到游戏")).toBeDisabled();
-  await button(page, "保存").click();
-  expect(await calls(page, "save")).toEqual([
-    { draft: { display: { E02: 39 } } },
-  ]);
+  await expect(button(page, "应用到游戏")).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).data.saved.display))
+    .toMatchObject({ E02: 39, E07: { hud: false, clash: false } });
   expect(await calls(page, "apply")).toEqual([]);
 });
 
@@ -629,8 +686,9 @@ test("切换分类保留输入，校验提示能定位筛选之外的无效设�
   await category(page, "战斗");
   const input = row(page, "M04").getByRole("spinbutton");
   await input.fill("");
-  await expect(button(page, "保存")).toBeDisabled();
-  await expect(button(page, "应用到游戏")).toBeDisabled();
+  await expect(input).toHaveValue("");
+  expect(await calls(page, "save")).toEqual([]);
+  expect(await calls(page, "apply")).toEqual([]);
   await search.fill("添加状态");
   await expect(row(page, "A24").getByRole("textbox")).toHaveValue("保留内容");
   await display.click();
@@ -638,14 +696,177 @@ test("切换分类保留输入，校验提示能定位筛选之外的无效设�
   await expect(search).toHaveValue("");
   await expect(input).toBeFocused();
   await input.fill("150");
-  await expect(button(page, "保存")).toBeEnabled();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(1);
   await tab(page, "画面与体验");
   const shake = page.getByRole("spinbutton", { name: "画面震动" });
   await shake.fill("");
   await expect(button(page, "请检查画面震动")).toBeVisible();
-  await button(page, "撤销更改").click();
-  await expect(shake).toHaveValue("100");
+  await page.getByRole("switch", { name: "精确胜率" }).check();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(2);
+  expect((await calls(page, "apply"))[1].request.draft).toEqual({
+    display: { E01: true },
+  });
+  await expect(shake).toHaveValue("");
+  await shake.fill("100");
+  await expect(button(page, "请检查画面震动")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("连续输入合并，应用期间仍能修改，最终以最新输入为准", async ({ page }) => {
+  await open(page);
+  const shake = page.getByRole("spinbutton", { name: "画面震动" });
+  await page.evaluate(() => {
+    (window as any).stallApply = true;
+  });
+  await shake.fill("30");
+  await expect.poll(() => calls(page, "apply")).toHaveLength(1);
+  await expect(shake).toBeEnabled();
+  await shake.fill("31");
+  await shake.fill("32");
+  await shake.fill("100");
+  await page.getByRole("switch", { name: "精确胜率" }).check();
+  await page.evaluate(() => {
+    (window as any).stallApply = false;
+    (window as any).releaseApply();
+  });
+  await expect
+    .poll(() => calls(page, "apply"))
+    .toEqual([
+      {
+        request: {
+          generation: 8,
+          confirmed: false,
+          actions: [],
+          draft: { display: { E02: 30 } },
+        },
+      },
+      {
+        request: {
+          generation: 9,
+          confirmed: false,
+          actions: [],
+          draft: { display: { E02: 100, E01: true } },
+        },
+      },
+    ]);
+  await expect(shake).toHaveValue("100");
+  expect((await calls(page, "save")).map((p) => p.draft)).toEqual([
+    { display: { E02: 30 } },
+    { display: { E02: 100, E01: true } },
+  ]);
+});
+
+test("等待启动时切页也能同步新设置，只应用用户改动的项目", async ({ page }) => {
+  const data = snapshot();
+  const active = data.session.active;
+  data.session.phase = "waitingForMode";
+  data.session.active = null;
+  data.saved.mods.M07 = true;
+  await open(page, data);
+  await page.getByRole("spinbutton", { name: "画面震动" }).fill("45");
+  await page.locator("nav").getByText("任务中心").click();
+  await expect
+    .poll(() => calls(page, "save"))
+    .toEqual([
+      {
+        draft: { display: { E02: 45 } },
+        revocation: 0,
+        gameDir: data.environment.gameDir,
+      },
+    ]);
+  expect(await calls(page, "apply")).toHaveLength(0);
+  await page.evaluate((active) => {
+    Object.assign((window as any).data.session, { active, phase: "connected" });
+  }, active);
+  await expect
+    .poll(() => calls(page, "apply"))
+    .toEqual([
+      {
+        request: {
+          generation: 8,
+          confirmed: false,
+          draft: { display: { E02: 45 } },
+          actions: [],
+        },
+      },
+    ]);
+  await page.locator("nav").getByText("游戏增强").click();
+  await expect(page.getByRole("spinbutton", { name: "画面震动" })).toHaveValue(
+    "45",
+  );
+  await button(page, "刷新状态").click();
+  expect(await calls(page, "apply")).toHaveLength(1);
+});
+
+test("写入失败保留输入，重试成功后才应用", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    (window as any).rejectSave = true;
+  });
+  const toggle = page.getByRole("switch", { name: "精确胜率" });
+  await toggle.check();
+  await expect(page.getByRole("alert")).toContainText("无法读写设置");
+  await expect(toggle).toBeChecked();
+  expect(await calls(page, "apply")).toEqual([]);
+  await page.evaluate(() => {
+    (window as any).rejectSave = false;
+  });
+  await button(page, "重试").click();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(1);
+  await expect(button(page, "重试")).toHaveCount(0);
+});
+
+test("立即关窗也写入并应用最后一次数值", async ({ page }) => {
+  await open(page);
+  await page.getByRole("spinbutton", { name: "画面震动" }).evaluate((input) => {
+    const shake = input as HTMLInputElement;
+    shake.focus();
+    shake.value = "57";
+    shake.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[title="关闭窗口"]')!.click();
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as any).atClose?.saved.display.E02))
+    .toBe(57);
+  expect(await calls(page, "apply")).toEqual([
+    {
+      request: {
+        generation: 8,
+        confirmed: false,
+        draft: { display: { E02: 57 } },
+        actions: [],
+      },
+    },
+  ]);
+});
+
+test("全局急停取消排队中的修改，之后恢复连接也不重放", async ({ page }) => {
+  const data = snapshot();
+  data.session.phase = "paused";
+  await open(page, data);
+  await battle(page);
+  const toggle = row(page, "M07").getByRole("switch");
+  await toggle.check();
+  await expect.poll(() => calls(page, "save")).toHaveLength(1);
+  await page.evaluate(() => {
+    const d = (window as any).data;
+    d.revocation++;
+    d.saved.mods.M07 = false;
+    d.hotkey.lastTriggeredAt++;
+    d.realEnabled = false;
+    d.session.active = null;
+    d.session.phase = "stopped";
+  });
+  await button(page, "刷新状态").click();
+  await expect(toggle).not.toBeChecked();
+  await page.evaluate((active) => {
+    const d = (window as any).data;
+    d.realEnabled = true;
+    Object.assign(d.session, { phase: "connected", active });
+  }, data.session.active);
+  await button(page, "刷新状态").click();
+  expect(await calls(page, "save")).toHaveLength(1);
+  expect(await calls(page, "apply")).toEqual([]);
 });
 
 test("未找到游戏时可直接前往设置，未知错误和路径不进入提示", async ({
@@ -718,11 +939,11 @@ for (const [width, height, theme] of [
         const content = el.querySelector(".ge-panels")!.getBoundingClientRect();
         const controls = el.querySelector(".ge-dock")!.getBoundingClientRect();
         return (
-          content.bottom <= controls.top + 1 &&
-          controls.bottom <= window.innerHeight + 1
+          controls.bottom <= content.top + 1 &&
+          content.bottom <= window.innerHeight + 1
         );
       });
-      expect(fits, name + " 的默认内容应完整显示在操作栏上方").toBeTruthy();
+      expect(fits, name + " 的默认内容应完整显示在状态栏下方").toBeTruthy();
       expect(
         await page
           .locator("main")

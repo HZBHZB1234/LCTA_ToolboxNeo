@@ -238,11 +238,24 @@ fn preflight_hashes_a_file_and_distinguishes_disk_from_live_modules() {
 }
 
 #[tokio::test]
-async fn stop_invalidates_an_inflight_grant() {
+async fn stop_invalidates_an_inflight_grant_and_queued_edits() {
     let root = tempfile::tempdir().unwrap();
     let mut manager = Manager::new(root.path().to_owned());
     let started = manager.revocation;
+    manager.env.game_dir = "current".into();
+    manager.check_edit(Some(started), Some("current")).unwrap();
+    assert!(manager.check_edit(Some(started), Some("other")).is_err());
     manager.emergency().await;
+    assert_eq!(
+        manager
+            .check_edit(Some(started), Some("current"))
+            .unwrap_err()
+            .code,
+        "edits_cancelled"
+    );
+    manager
+        .check_edit(Some(manager.revocation), Some("current"))
+        .unwrap();
     assert_eq!(
         manager.check_grant(started).unwrap_err().code,
         "grant_cancelled"

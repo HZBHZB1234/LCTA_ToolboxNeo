@@ -7,8 +7,6 @@ import {
   Monitor,
   OctagonX,
   RefreshCw,
-  RotateCcw,
-  Save,
   Shield,
   SlidersHorizontal,
   TriangleAlert,
@@ -19,7 +17,7 @@ import DisplayPanel from "./DisplayPanel.vue";
 import ModList from "./ModList.vue";
 import SecurityPanel from "./SecurityPanel.vue";
 import type { FeatureId, Options } from "./bridge";
-import { errorText, recordWarning } from "./options";
+import { errorText } from "./options";
 import { useEnhancement } from "./useEnhancement";
 import "./page.css";
 
@@ -33,21 +31,20 @@ const {
   failure,
   errors,
   blocked,
-  unsaved,
-  unapplied,
+  syncError,
+  beforeClose,
+  retry,
   invalid,
   row,
   refresh,
   consent,
-  reset,
-  save,
-  apply,
+  execute,
   confirm,
   stop,
   pause,
   hotkey,
 } = useEnhancement();
-defineExpose({ refresh });
+defineExpose({ refresh, beforeClose });
 watch(review, (v) => emit("modal", !!v));
 
 const tabs = [
@@ -60,11 +57,12 @@ const tab = ref<Tab>("display");
 const modList = ref<InstanceType<typeof ModList>>();
 const root = ref<HTMLElement>();
 const alerts = computed(() => [...new Set(errors.value.map(errorText))]);
-const dirty = computed(() => unsaved.value?.changes.length ?? 0);
-const pending = computed(() => unapplied.value?.changes.length ?? 0);
 const status = computed(() => {
-  if (dirty.value) return dirty.value + " 项未保存";
-  return "设置已保存";
+  if (page.value?.session.phase === "paused") return "恢复后自动应用";
+  if (blocked.value) return "连接后自动应用";
+  return tab.value === "mods"
+    ? "更改立即生效，可能影响账号和存档"
+    : "更改立即生效";
 });
 const operations = {
   许可: "更新连接设置",
@@ -72,15 +70,11 @@ const operations = {
   热键: "设置快捷键",
   暂停: "暂停",
   恢复: "恢复",
-  保存: "保存",
-  应用: "应用",
+  同步: "同步设置",
+  执行: "执行",
   清除: "清除设置",
   急停: "关闭增强",
 };
-const action = computed(
-  () =>
-    review.value?.kind === "apply" && review.value.request.actions.length > 0,
-);
 const firstInvalid = computed(() => {
   if (!invalid.value.length || !page.value) return;
   const [area, id] = invalid.value[0].field.split(".") as [Tab, FeatureId];
@@ -180,35 +174,55 @@ async function showInvalid() {
         @pause="pause"
         @settings="emit('settings')"
       />
-      <div
-        role="tablist"
-        aria-label="游戏增强分类"
-        class="ge-tabs"
-        @keydown="navigate"
-      >
-        <button
-          v-for="item of tabs"
-          :key="item.id"
-          :id="'ge-tab-' + item.id"
-          role="tab"
-          :aria-selected="tab === item.id"
-          :aria-controls="'ge-' + item.id"
-          :tabindex="tab === item.id ? 0 : -1"
-          @click="pickTab(item.id)"
+      <div class="ge-toolbar">
+        <div
+          role="tablist"
+          aria-label="游戏增强分类"
+          class="ge-tabs"
+          @keydown="navigate"
         >
-          <component :is="item.icon" />{{ item.title }}
-          <CircleAlert
-            v-if="issues.has(item.id)"
-            class="ge-error"
-            aria-label="有异常"
-          />
-          <i
-            v-else-if="unsaved?.patch[item.id] || unapplied?.patch[item.id]"
-            title="有更改"
-          />
-        </button>
+          <button
+            v-for="item of tabs"
+            :key="item.id"
+            :id="'ge-tab-' + item.id"
+            role="tab"
+            :aria-selected="tab === item.id"
+            :aria-controls="'ge-' + item.id"
+            :tabindex="tab === item.id ? 0 : -1"
+            @click="pickTab(item.id)"
+          >
+            <component :is="item.icon" />{{ item.title }}
+            <CircleAlert
+              v-if="issues.has(item.id)"
+              class="ge-error"
+              aria-label="有异常"
+            />
+          </button>
+        </div>
+        <div class="ge-dock" role="status">
+          <button
+            v-if="firstInvalid"
+            class="text ge-error"
+            @click="showInvalid"
+          >
+            <CircleAlert />请检查{{ firstInvalid.title }}<ChevronRight />
+          </button>
+          <button
+            v-else-if="syncError"
+            class="text ge-error"
+            :disabled="!!busy"
+            @click="retry"
+          >
+            <RefreshCw />重试
+          </button>
+          <span v-else-if="busy">正在{{ operations[busy] }}…</span>
+          <span v-else-if="note">{{ note }}</span>
+          <span v-else-if="!failure"
+            ><Check v-if="!blocked" />{{ status }}</span
+          >
+        </div>
       </div>
-      <fieldset :disabled="!!busy" class="ge-panels">
+      <fieldset :disabled="!!busy && busy !== '同步'" class="ge-panels">
         <div
           id="ge-display"
           role="tabpanel"
@@ -228,8 +242,8 @@ async function showInvalid() {
             v-model="draft"
             :page="page"
             :row="row"
-            :blocked="blocked"
-            @execute="apply"
+            :blocked="busy ? '正在同步设置' : blocked"
+            @execute="execute"
           />
         </div>
         <div
@@ -242,100 +256,34 @@ async function showInvalid() {
             v-model="draft"
             :page="page"
             :row="row"
+            :busy="!!busy"
             @clear="review = { kind: 'clear' }"
           />
         </div>
       </fieldset>
-      <div class="bar ge-dock">
-        <div class="grow" role="status">
-          <button
-            v-if="firstInvalid"
-            class="text ge-error"
-            @click="showInvalid"
-          >
-            <CircleAlert />请检查{{ firstInvalid.title }}<ChevronRight />
-          </button>
-          <template v-else>
-            <b :class="{ 'ge-changed': dirty }">{{ status }}</b>
-            <p v-if="busy">正在{{ operations[busy] }}…</p>
-            <p v-else-if="failure" class="ge-error">
-              {{ errorText(failure.error) }}
-            </p>
-            <p v-else-if="note">{{ note }}</p>
-            <p v-else>
-              {{
-                blocked || (pending ? pending + " 项待应用" : "与游戏设置一致")
-              }}
-            </p>
-          </template>
-        </div>
-        <button
-          class="text"
-          :disabled="!!busy || !dirty"
-          @click="reset"
-          title="恢复上次保存的设置"
-        >
-          <RotateCcw />撤销更改
-        </button>
-        <button
-          :disabled="!!busy || !!firstInvalid || !dirty"
-          @click="save"
-          title="保存到本机，游戏中的设置保持不变"
-        >
-          <Save />保存
-        </button>
-        <button
-          class="primary"
-          :disabled="!!busy || !!blocked || !!firstInvalid || !pending"
-          :title="blocked || '应用到当前游戏，保留原来保存的设置'"
-          @click="apply()"
-        >
-          <Check />应用到游戏
-        </button>
-      </div>
     </template>
     <Modal
       :open="!!review"
-      :title="
-        review?.kind === 'clear'
-          ? '清除安全设置'
-          : action
-            ? '确认执行'
-            : '确认应用'
-      "
+      :title="review?.kind === 'clear' ? '清除安全设置' : '确认执行'"
       @close="review = undefined"
     >
-      <template v-if="review?.kind === 'apply'">
+      <template v-if="review?.kind === 'action'">
         <p class="ge-risk">
-          <TriangleAlert />{{
-            action
-              ? "本次操作可能影响账号和存档，执行后可能无法撤销。其他设置保持不变。"
-              : review.request.draft.security
-                ? recordWarning
-                : "以下更改将应用到当前游戏，可能影响账号和存档。"
-          }}
+          <TriangleAlert />本次操作可能影响账号和存档，执行后可能无法撤销。
         </p>
-        <ul class="ge-review wrap">
-          <li v-for="change of review.changes" :key="change.id">
-            <b>{{ change.title }}</b>
-            <div>{{ change.detail }}</div>
-            <small v-if="change.risk">{{ change.risk }}</small>
-          </li>
-        </ul>
+        <div class="ge-review wrap">
+          <b>{{ review.item.title }}</b>
+          <div>{{ review.detail }}</div>
+          <small v-if="review.item.risk">{{ review.item.risk }}</small>
+        </div>
       </template>
       <p v-else>
-        将清除本机和游戏中的所有安全设置，包括尚未保存的更改。若已暂停或连接失败，还将取消连接许可。
+        将清除本机和游戏中的所有安全设置。若已暂停或连接失败，还将取消连接许可。
       </p>
       <div class="bar end">
         <button autofocus @click="review = undefined">取消</button>
         <button class="primary" @click="confirm">
-          {{
-            review?.kind === "clear"
-              ? "确认清除"
-              : action
-                ? "确认执行"
-                : "确认应用"
-          }}
+          {{ review?.kind === "clear" ? "确认清除" : "确认执行" }}
         </button>
       </div>
     </Modal>

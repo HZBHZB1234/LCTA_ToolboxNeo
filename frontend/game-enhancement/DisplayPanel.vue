@@ -90,13 +90,7 @@ function showAll() {
         </template>
       </FeatureRow>
       <FeatureRow
-        v-if="
-          display.E04 !== null ||
-          zoom.active ||
-          zoom.saved ||
-          zoom.errors.length ||
-          zoom.receipt?.error
-        "
+        v-if="display.E04 !== null || zoom.errors.length || zoom.receipt?.error"
         id="E04"
         title="缩放比例"
         :info="zoom"

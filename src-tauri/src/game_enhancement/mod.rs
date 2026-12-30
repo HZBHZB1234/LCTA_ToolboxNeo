@@ -3,9 +3,9 @@
 //! ApplyRequest, Feedback and catalog entries keep the shared crate's wire
 //! keys (including snake_case). A rejected command returns Error. A stop
 //! always returns the page so the caller can inspect individual stopErrors.
-//! Saved options are never applied automatically. Drafts stay in the UI.
+//! The UI syncs only edited controls. A revocation invalidates queued edits.
 //! state, preflight, stop, clear_safety take no arguments. Save accepts
-//! {draft?, realEnabled?, gameDir?}. To grant, echo environment.gameDir.
+//! {draft, revocation, gameDir} or {realEnabled, gameDir?} for consent.
 //! Apply takes {request: ApplyRequest}, pause {paused}, hotkey {enabled?}.
 //! Read session.active only when connected/paused. restoreReceived means
 //! that a terminal snapshot was received, not that restoration succeeded.
@@ -98,6 +98,7 @@ fn display_item(id: DisplayId) -> DisplayItem {
 pub(crate) struct Page {
     environment: Environment,
     real_enabled: bool,
+    revocation: u64,
     saved: Options,
     session: Session,
     hotkey: hotkey::Status,
@@ -231,6 +232,17 @@ impl Manager {
     fn check_grant(&self, started: u64) -> Result<(), Error> {
         if self.revocation != started {
             return Err(Error::new("grant_cancelled", "许可已被撤销，请重新确认"));
+        }
+        Ok(())
+    }
+
+    // A global stop may have happened while the webview was still editing.
+    fn check_edit(&self, revocation: Option<u64>, dir: Option<&str>) -> Result<(), Error> {
+        if revocation != Some(self.revocation) || dir != Some(self.env.game_dir.as_str()) {
+            return Err(Error::new(
+                "edits_cancelled",
+                "连接状态已变化，本次更改已取消",
+            ));
         }
         Ok(())
     }
@@ -369,6 +381,7 @@ impl Service {
         Ok(Page {
             environment: state.env.clone(),
             real_enabled: state.enabled(),
+            revocation: state.revocation,
             saved: state.prefs.options,
             session: state.session(),
             hotkey: self.hotkey.status(),
@@ -378,7 +391,7 @@ impl Service {
             skill_zoom_on_percent: SKILL_ZOOM_ON_PERCENT,
             hints: [
                 "许可仅适用于当前游戏安装。启用后会在游戏运行时尝试连接，不会启动游戏。",
-                "修改可能影响账号和存档，安全项无法保证消除风险。保存不会生效，应用修改、安全项或动作需单独确认。",
+                "设置更改后自动生效，可能影响账号和存档。一次性操作需单独确认。",
                 "急停会撤销许可并关闭修改和安全项。请检查还原回执，一次性动作可能无法撤回。",
             ],
             errors: state.errors.clone(),
@@ -422,6 +435,7 @@ pub(crate) async fn game_enhancement_preflight(state: tauri::State<'_, Desktop>)
 pub(crate) async fn game_enhancement_save(
     state: tauri::State<'_, Desktop>,
     draft: Option<OptionsDraft>,
+    revocation: Option<u64>,
     real_enabled: Option<bool>,
     game_dir: Option<String>,
 ) -> Response {
@@ -436,6 +450,9 @@ pub(crate) async fn game_enhancement_save(
     let mut manager = service.manager.lock().await;
     if let Some(epoch) = started {
         manager.check_grant(epoch)?;
+    }
+    if draft.is_some() {
+        manager.check_edit(revocation, game_dir.as_deref())?;
     }
     manager
         .save(draft.unwrap_or_default(), real_enabled, game_dir)

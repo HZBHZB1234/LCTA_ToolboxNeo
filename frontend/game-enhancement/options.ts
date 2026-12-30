@@ -7,12 +7,9 @@ import type {
   FieldError,
   HiddenGroups,
   Mod,
-  Mode,
   Options,
   OptionsDraft,
-  Page,
   Receipt,
-  Setting,
   Target,
 } from "./bridge";
 
@@ -55,6 +52,7 @@ const reasons: Record<string, string> = {
   config: "无法读取游戏目录，请检查设置。",
   invalid_directory: "游戏目录无效，请在设置中重新选择。",
   installation_changed: "游戏目录已变更，请核对目录后重新允许连接。",
+  edits_cancelled: "连接状态已变化，本次更改已取消。",
   grant_cancelled: "已取消连接。",
   attach_cancelled: "已取消连接。",
   process_check: "无法确认游戏是否在运行，请刷新后重试。",
@@ -145,49 +143,7 @@ export function enabled(item: Mod, options: Options) {
       return options.mods[item.id];
   }
 }
-type OptionValue =
-  | boolean
-  | number
-  | null
-  | HiddenGroups
-  | Mode
-  | { enabled: boolean; value: number };
-function describe(value: OptionValue, setting?: Setting) {
-  if (value === null) return "关闭";
-  if (typeof value === "boolean") return value ? "开启" : "关闭";
-  if (typeof value === "number")
-    return setting?.kind === "select"
-      ? (setting.choices.find((c) => c.value === value)?.title ?? String(value))
-      : value + "%";
-  // Number inputs can temporarily be empty while the user is typing.
-  if (typeof value !== "object") return "未填写";
-  if ("enabled" in value)
-    return (
-      (value.enabled ? "开启 " : "关闭，保留 ") +
-      value.value +
-      (setting?.kind === "number" ? (setting.unit ?? "") : "")
-    );
-  if ("mode" in value)
-    return value.mode === "manual"
-      ? `手动 · 计数 ${value.counts.join(" / ")} · 窗口 ${value.window_ms} ms · 抖动 ${value.jitter_ms} ms`
-      : modeLabels[value.mode];
-  return (
-    (Object.keys(hiddenLabels) as (keyof HiddenGroups)[])
-      .filter((k) => value[k])
-      .map((k) => hiddenLabels[k])
-      .join("、") || "全部显示"
-  );
-}
-
-export type Change = {
-  id: FeatureId;
-  title: string;
-  detail: string;
-  risk: string;
-};
 export type RowInfo = {
-  saved?: string;
-  active?: string;
   receipt?: Receipt;
   errors: string[];
 };
@@ -206,52 +162,43 @@ function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
-export function compare(page: Page, draft: Options, baseline: Options) {
-  const changes: Change[] = [];
+// A patch always contains a whole feature, including nested flags or an
+// explicit null. Only controls the user actually edited enter the queue.
+const groups = ["display", "mods", "security"] as const;
+export function patchWhere(
+  source: OptionsDraft,
+  include: (id: FeatureId, group: keyof Options, value: unknown) => boolean,
+) {
   const patch: OptionsDraft = {};
-  const previous = new Map<FeatureId, string>();
+  for (const group of groups) {
+    const entries = Object.entries(source[group] ?? {}).filter(([key, value]) =>
+      include(key as FeatureId, group, value),
+    );
+    if (entries.length) patch[group] = Object.fromEntries(entries);
+  }
+  return patch;
+}
 
-  function group<T extends Record<keyof T, OptionValue>>(
-    current: T,
-    original: T,
-  ) {
-    const delta: Partial<T> = {};
-    function add<K extends keyof T & FeatureId>(
-      id: K,
-      title: string,
-      risk: string,
-      setting?: Setting,
-    ) {
-      if (sameValue(current[id], original[id])) return;
-      // Freeze this review's values, including nested flags and explicit nulls.
-      delta[id] = structuredClone(toRaw(current[id]));
-      const before = describe(original[id], setting);
-      previous.set(id, before);
-      changes.push({
-        id,
-        title,
-        risk,
-        detail: before + " → " + describe(current[id], setting),
-      });
-    }
-    return { delta, add };
+export function difference(source: OptionsDraft, base: Options) {
+  return patchWhere(
+    source,
+    (id, group, value) => !sameValue(value, Reflect.get(base[group], id)),
+  );
+}
+
+export function overlay<T extends OptionsDraft>(
+  base: T,
+  patch: OptionsDraft,
+): T {
+  const result = { ...base };
+  for (const group of groups) {
+    if (patch[group]) result[group] = { ...base[group], ...patch[group] };
   }
-  const display = group(draft.display, baseline.display);
-  const mods = group(draft.mods, baseline.mods);
-  const security = group(draft.security, baseline.security);
-  for (const item of page.enhancements)
-    display.add(item.id, item.title, item.description);
-  for (const item of page.mods) {
-    if (item.kind === "action") continue;
-    mods.add(item.id, item.title, item.risk, item);
-  }
-  security.add("X01", "计数模式", safetyHint);
-  for (const item of page.security.domains)
-    security.add(item.id, recordLabels[item.id], "");
-  if (Object.keys(display.delta).length) patch.display = display.delta;
-  if (Object.keys(mods.delta).length) patch.mods = mods.delta;
-  if (Object.keys(security.delta).length) patch.security = security.delta;
-  return { patch, changes, previous };
+  return result;
+}
+
+export function snapshot(options: Options) {
+  return structuredClone(toRaw(options));
 }
 
 export function validate(mods: Mod[], draft: Options) {

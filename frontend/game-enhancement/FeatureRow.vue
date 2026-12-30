@@ -22,10 +22,6 @@ const issues = computed(() => {
     <div class="ge-label">
       <b>{{ title }}</b>
       <p v-if="hint">{{ hint }}</p>
-      <small v-if="info.saved || info.active" class="ge-difference">
-        <span v-if="info.saved" :title="'上次保存为' + info.saved">未保存</span>
-        <span v-if="info.active" :title="'游戏中为' + info.active">待应用</span>
-      </small>
     </div>
     <div class="ge-controls"><slot /></div>
     <slot name="extra" />

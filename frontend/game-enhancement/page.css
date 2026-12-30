@@ -214,11 +214,17 @@
 }
 
 /* Section navigation */
+.ge-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin: 6px 0 var(--space);
+  border-bottom: 1px solid var(--line);
+}
 .ge-tabs {
   display: flex;
   gap: 30px;
-  margin: 6px 0 var(--space);
-  border-bottom: 1px solid var(--line);
 }
 .ge-tabs button,
 .ge-tabs button:not(:disabled):hover {
@@ -238,10 +244,6 @@
   color: var(--fg);
   font-weight: 600;
   box-shadow: 0 2px var(--fg);
-}
-.ge-tabs i {
-  color: var(--fg);
-  box-shadow: none;
 }
 .ge-tabs .ge-error {
   width: 14px;
@@ -296,25 +298,17 @@
   margin-top: 2px;
   font-size: 12px;
 }
-.ge-controls,
-.ge-difference {
+.ge-controls {
   display: flex;
   gap: 8px 12px;
   align-items: center;
   min-width: 0;
   flex-wrap: wrap;
-}
-.ge-controls {
   justify-content: flex-end;
   max-width: 100%;
 }
 .ge-controls:empty {
   display: none;
-}
-.ge-difference {
-  color: var(--muted);
-  margin-top: 3px;
-  gap: 0 8px;
 }
 .ge-feedback {
   flex-basis: 100%;
@@ -613,45 +607,32 @@
   width: 125px;
 }
 
-/* Saving and applying are independent. */
 .ge-dock {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  padding: 12px 0 14px;
-  background: var(--bg);
-  border-top: 1px solid var(--line);
-  box-shadow: 0 -8px 12px var(--bg);
-}
-.ge-dock b {
-  font-size: 13px;
-  font-weight: 500;
-}
-.ge-dock p {
-  margin: 0;
+  margin-left: auto;
+  color: var(--muted);
   font-size: 12px;
 }
-.ge-dock .ge-changed {
-  font-weight: 600;
+.ge-dock span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
 }
-.ge-dock .ge-error {
-  padding-left: 0;
+.ge-dock svg.lucide {
+  width: 14px;
+  height: 14px;
 }
-.ge-dock button.primary {
-  padding-inline: 18px;
+.ge-dock button.text {
+  padding-inline: 0;
 }
 .ge-review {
-  list-style: none;
-  padding: 0;
   margin: 8px 0 16px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
   max-height: 38vh;
   overflow: auto;
 }
-.ge-review li {
-  border-top: 1px solid var(--line);
-  padding: 10px 0;
-}
-.ge-review li div {
+.ge-review div {
   font-size: 13px;
 }
 .ge-risk svg {
@@ -685,7 +666,7 @@
     height: 42px;
     border-radius: 12px;
   }
-  .ge-tabs {
+  .ge-toolbar {
     margin-top: 3px;
   }
   .ge-tabs button,
@@ -711,13 +692,6 @@
   }
   .ge-choices label {
     padding: 8px 3px;
-  }
-  .ge-dock {
-    padding: 9px 0;
-  }
-  .ge-dock button {
-    gap: 6px;
-    padding: 7px 10px;
   }
   .ge-categories button {
     gap: 8px;
@@ -759,9 +733,6 @@
   .ge-visibility .ge-eye {
     top: 12px;
   }
-  .ge-dock {
-    padding: 8px 0;
-  }
   .ge-search {
     margin-bottom: 8px;
   }
@@ -785,18 +756,11 @@
   }
   .ge-overview,
   .ge-choices,
-  .ge-dock {
-    flex-wrap: wrap;
-  }
-  .ge-dock button svg,
   .ge-signal {
     display: none;
   }
   .ge-choices label {
     flex: 1 1 115px;
-  }
-  .ge-dock .grow {
-    flex-basis: 130px;
   }
   .ge-overview .grow {
     flex-basis: 155px;

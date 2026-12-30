@@ -33,6 +33,7 @@ export function usePreferences(
   refresh: () => Promise<void>,
   resetProject: () => void,
   report: (message: string, bad: boolean) => void,
+  beforeClose: () => Promise<void> | undefined,
 ) {
   let timer = 0;
   let retry = 0;
@@ -165,6 +166,7 @@ export function usePreferences(
     unlisten = await win.onCloseRequested(async (event) => {
       event.preventDefault();
       if (!(await flush())) return;
+      await beforeClose();
       // Never interrupt a directory swap. A queued style is persisted on disk
       // and can be completed by the next launcher or desktop session.
       clearTimeout(retry);

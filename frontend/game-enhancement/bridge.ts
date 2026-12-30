@@ -165,6 +165,7 @@ export type Page = {
     errors: CommandError[];
   };
   realEnabled: boolean;
+  revocation: number;
   saved: Options;
   session: {
     phase:
@@ -210,11 +211,11 @@ export type Page = {
 export const enhancement = {
   state: () => invoke<Page>("game_enhancement_state"),
   preflight: () => invoke<Page>("game_enhancement_preflight"),
-  save: (args: {
-    draft?: OptionsDraft;
-    realEnabled?: boolean;
-    gameDir?: string;
-  }) => invoke<Page>("game_enhancement_save", args),
+  save: (
+    args:
+      | { draft: OptionsDraft; revocation: number; gameDir: string }
+      | { realEnabled: boolean; gameDir?: string },
+  ) => invoke<Page>("game_enhancement_save", args),
   apply: (request: ApplyRequest) =>
     invoke<Page>("game_enhancement_apply", { request }),
   pause: (paused: boolean) =>

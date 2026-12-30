@@ -268,6 +268,7 @@ const { flush, applying, failure } = usePreferences(
     project.value = undefined;
   },
   toast,
+  () => enhancementPage.value?.beforeClose(),
 );
 async function act(
   action: Action,

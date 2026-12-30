@@ -10,7 +10,11 @@ import {
   type RowInfo,
 } from "./options";
 
-const props = defineProps<{ page: Page; row: (id: FeatureId) => RowInfo }>();
+const props = defineProps<{
+  busy: boolean;
+  page: Page;
+  row: (id: FeatureId) => RowInfo;
+}>();
 defineEmits<{ clear: [] }>();
 const draft = defineModel<Options>({ required: true });
 
@@ -34,7 +38,7 @@ function changeMode(event: Event) {
     <section class="ge-surface">
       <div class="bar ge-section-top">
         <h2 class="grow">修改游戏记录</h2>
-        <button class="text" @click="$emit('clear')">
+        <button class="text" :disabled="busy" @click="$emit('clear')">
           <Trash2 />清除安全设置
         </button>
       </div>

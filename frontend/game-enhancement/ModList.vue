@@ -69,10 +69,6 @@ function match(item: Mod) {
   switch (filter.value) {
     case "on":
       return enabled(item, draft.value);
-    case "changed": {
-      const info = props.row(item.id);
-      return !!(info.saved || info.active);
-    }
     case "action":
       return item.kind === "action";
     case "error":
@@ -137,7 +133,6 @@ defineExpose({ reveal });
       <select v-model="filter" aria-label="筛选修改项">
         <option value="all">全部修改项</option>
         <option value="on">已开启</option>
-        <option value="changed">有更改</option>
         <option value="action">一次性操作</option>
         <option value="error">有异常</option>
       </select>
@@ -189,7 +184,9 @@ defineExpose({ reveal });
                 item.kind === 'action' && (item.target || item.params.length),
             }"
             :hint="
-              item.id === 'A21' || item.id === 'A17' ? item.risk : undefined
+              item.kind !== 'action' || item.id === 'A21' || item.id === 'A17'
+                ? item.risk
+                : undefined
             "
           >
             <input

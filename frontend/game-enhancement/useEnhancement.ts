@@ -5,43 +5,50 @@ import {
   onDeactivated,
   ref,
   shallowRef,
+  watch,
 } from "vue";
 import {
   enhancement,
   type Action,
   type ActionItem,
-  type ApplyRequest,
   type CommandError,
   type FeatureId,
   type Options,
+  type OptionsDraft,
   type Page,
 } from "./bridge";
 import {
   actionDescription,
   commandError,
-  compare,
+  difference,
   errorText,
   fieldMessage,
   localError,
+  overlay,
+  patchWhere,
   reason,
+  snapshot,
   validate,
-  type Change,
   type RowInfo,
 } from "./options";
 
 type Review =
   | { kind: "clear" }
-  | { kind: "apply"; request: ApplyRequest; changes: Change[] };
+  | { kind: "action"; item: ActionItem; action: Action; detail: string };
 type Operation =
   | "许可"
   | "预检"
   | "热键"
   | "暂停"
   | "恢复"
-  | "保存"
-  | "应用"
+  | "同步"
+  | "执行"
   | "清除"
   | "急停";
+
+function hasChanges(patch: OptionsDraft) {
+  return !!(patch.display || patch.mods || patch.security);
+}
 
 export function useEnhancement() {
   const page = shallowRef<Page>();
@@ -55,6 +62,8 @@ export function useEnhancement() {
     action?: Action["id"];
   }>();
   const pollError = ref<CommandError>();
+  const syncError = ref<CommandError>();
+  const edits = shallowRef<OptionsDraft>({});
   let noticeTimer = 0;
   function notify(message: string) {
     window.clearTimeout(noticeTimer);
@@ -62,35 +71,20 @@ export function useEnhancement() {
     if (message) noticeTimer = window.setTimeout(() => (note.value = ""), 4000);
   }
   let timer = 0,
+    delay = 0,
     visible = false,
     epoch = 0,
     polling = false;
 
-  const active = computed(() => {
-    const session = page.value?.session;
-    return session &&
-      (session.phase === "connected" || session.phase === "paused")
-      ? session.active
-      : null;
-  });
   const blocked = computed(() => {
     if (pollError.value) return "请刷新后重试";
-    if (page.value?.session.phase === "paused") return "恢复后可应用";
-    return active.value && page.value?.realEnabled ? "" : "连接游戏后可应用";
+    if (page.value?.session.phase === "paused") return "恢复后可执行";
+    return page.value?.session.phase === "connected" &&
+      page.value.realEnabled &&
+      page.value.session.active
+      ? ""
+      : "连接游戏后可执行";
   });
-  const unsaved = computed(
-    () =>
-      page.value &&
-      draft.value &&
-      compare(page.value, draft.value, page.value.saved),
-  );
-  const unapplied = computed(
-    () =>
-      page.value &&
-      draft.value &&
-      active.value &&
-      compare(page.value, draft.value, active.value.options),
-  );
   const invalid = computed(() =>
     page.value && draft.value ? validate(page.value.mods, draft.value) : [],
   );
@@ -98,6 +92,7 @@ export function useEnhancement() {
     const p = page.value;
     return [
       pollError.value,
+      syncError.value,
       failure.value?.error,
       ...(p?.errors ?? []),
       ...(p?.environment.errors ?? []),
@@ -122,71 +117,189 @@ export function useEnhancement() {
     if (failure.value?.action === id)
       messages.push(errorText(failure.value.error));
     return {
-      saved: unsaved.value?.previous.get(id),
-      active: unapplied.value?.previous.get(id),
       receipt: page.value?.session.feedback.receipts[id],
       errors: [...new Set(messages)],
     };
   }
 
-  function reset() {
-    if (!page.value) return;
-    draft.value = structuredClone(page.value.saved);
-    failure.value = undefined;
-    notify("");
+  // Show the real session when connected. Restoring a snapshot never counts
+  // as a user edit, even when old preferences differ from the running game.
+  function model(p: Page) {
+    return overlay(p.session.active?.options ?? p.saved, edits.value);
   }
+  function cancelDelay() {
+    window.clearTimeout(delay);
+    delay = 0;
+  }
+  function discard() {
+    cancelDelay();
+    edits.value = {};
+    syncError.value = undefined;
+    if (page.value) draft.value = snapshot(model(page.value));
+  }
+  watch(
+    draft,
+    (value, previous) => {
+      if (!value || value !== previous || !page.value) return;
+      const next = snapshot(value);
+      const patch = difference(next, model(page.value));
+      if (!hasChanges(patch)) return;
+      // Camera modes are one control backed by two mutually exclusive fields.
+      if (patch.display && ("E03" in patch.display || "E04" in patch.display)) {
+        patch.display.E03 = next.display.E03;
+        patch.display.E04 = next.display.E04;
+      }
+      edits.value = overlay(edits.value, patch);
+      syncError.value = undefined;
+      notify("");
+      cancelDelay();
+      if (
+        document.activeElement?.matches(
+          'input[type="number"],input[type="range"]',
+        )
+      ) {
+        delay = window.setTimeout(flush, 180);
+      } else flush();
+    },
+    { deep: true },
+  );
+
   function receive(next: Page, operation?: Operation) {
     const previous = page.value;
+    const reset =
+      operation === "急停" ||
+      (previous &&
+        (previous.revocation !== next.revocation ||
+          previous.environment.gameDir !== next.environment.gameDir ||
+          previous.hotkey.lastTriggeredAt !== next.hotkey.lastTriggeredAt ||
+          (previous.session.phase !== "stopped" &&
+            next.session.phase === "stopped")));
     const pending = review.value;
     if (
-      pending?.kind === "apply" &&
-      (next.session.phase !== "connected" ||
-        !next.realEnabled ||
-        next.session.active?.generation !== pending.request.generation - 1 ||
-        previous?.environment.gamePid !== next.environment.gamePid ||
-        (pending.request.actions.some((a) => "target" in a) &&
-          (previous?.session.feedback.targets.allies !==
-            next.session.feedback.targets.allies ||
-            previous?.session.feedback.targets.enemies !==
-              next.session.feedback.targets.enemies)))
+      reset ||
+      (pending?.kind === "action" &&
+        (next.session.phase !== "connected" ||
+          !next.realEnabled ||
+          next.session.active?.generation !==
+            previous?.session.active?.generation ||
+          previous?.environment.gamePid !== next.environment.gamePid ||
+          ("target" in pending.action &&
+            (previous?.session.feedback.targets.allies !==
+              next.session.feedback.targets.allies ||
+              previous?.session.feedback.targets.enemies !==
+                next.session.feedback.targets.enemies))))
     ) {
       review.value = undefined;
-      notify("游戏状态或目标已变化，请重新确认。");
+      if (pending) notify("游戏状态或目标已变化，请重新确认。");
     }
-    if (
-      !draft.value ||
-      (!unsaved.value?.changes.length &&
-        previous &&
-        JSON.stringify(previous.saved) !== JSON.stringify(next.saved))
-    ) {
-      draft.value = structuredClone(next.saved);
+    if (reset) {
+      cancelDelay();
+      edits.value = {};
+      syncError.value = undefined;
+    } else if (operation === "清除") {
+      const { display, mods } = edits.value;
+      edits.value = { display, mods };
+      syncError.value = undefined;
+    } else if (next.session.active && next.session.phase === "connected") {
+      // Keep newer input if a request completed while the user was editing.
+      edits.value = overlay(
+        difference(edits.value, next.saved),
+        difference(edits.value, next.session.active.options),
+      );
     }
-    if (operation === "急停")
-      draft.value.mods = structuredClone(next.saved.mods);
-    if (operation === "清除" || operation === "急停")
-      draft.value.security = structuredClone(next.saved.security);
     page.value = next;
+    const updated = model(next);
+    if (!draft.value || hasChanges(difference(updated, draft.value)))
+      draft.value = snapshot(updated);
     pollError.value = undefined;
   }
 
   async function poll() {
-    if (!visible || busy.value || polling) return;
+    if (busy.value || polling || (!visible && !waiting.value)) return;
     polling = true;
     const before = epoch;
     try {
       const next = await enhancement.state();
-      if (visible && before === epoch) receive(next);
+      if (before === epoch) {
+        receive(next);
+        pump();
+      }
     } catch (e) {
-      if (visible && before === epoch) {
+      if (before === epoch) {
         pollError.value = commandError(e);
-        if (review.value?.kind === "apply") {
+        if (review.value?.kind === "action") {
           review.value = undefined;
-          notify("无法读取游戏状态，已取消应用。");
+          notify("无法读取游戏状态，已取消执行。");
         }
       }
     } finally {
       if (before === epoch) polling = false;
     }
+  }
+  const valid = computed(() => {
+    const excluded = new Set(invalid.value.map((f) => f.field.split(".")[1]));
+    if (excluded.has("E04")) excluded.add("E03");
+    return patchWhere(edits.value, (id) => !excluded.has(id));
+  });
+  const waiting = computed(
+    () =>
+      !!page.value?.realEnabled &&
+      !!blocked.value &&
+      hasChanges(valid.value) &&
+      !syncError.value,
+  );
+
+  // Serialize IPC. Each pass computes a fresh sparse patch from the last
+  // acknowledgement, never replaying an action or a rejected request on poll.
+  let syncing: Promise<void> | undefined;
+  function flush() {
+    cancelDelay();
+    pump();
+  }
+  async function beforeClose() {
+    review.value = undefined;
+    flush();
+    // A save can enqueue its apply, or a new edit can replace the pending value.
+    while (syncing) await syncing;
+  }
+  function pump() {
+    const p = page.value;
+    if (
+      !p ||
+      delay ||
+      busy.value ||
+      review.value ||
+      syncError.value ||
+      !hasChanges(valid.value)
+    )
+      return;
+    const save = difference(valid.value, p.saved);
+    if (hasChanges(save)) {
+      syncing = run("同步", () =>
+        enhancement.save({
+          draft: save,
+          revocation: p.revocation,
+          gameDir: p.environment.gameDir,
+        }),
+      );
+      return;
+    }
+    const active = p.session.active;
+    if (blocked.value || !active) return;
+    const patch = difference(valid.value, active.options);
+    if (!hasChanges(patch)) return;
+    syncing = run("同步", () =>
+      enhancement.apply({
+        generation: active.generation + 1,
+        confirmed: !!(patch.mods || patch.security),
+        draft: patch,
+        actions: [],
+      }),
+    );
+  }
+  function retry() {
+    syncError.value = undefined;
+    flush();
   }
   // An emergency stop preempts other commands, including a pending preflight.
   // Older replies must never restore stale session state or finish a grant.
@@ -221,12 +334,16 @@ export function useEnhancement() {
       } else if (operation === "清除") notify("已清除安全设置");
       else if (operation === "预检") notify("已刷新状态");
     } catch (e) {
-      if (token === epoch)
-        failure.value = { operation, error: commandError(e), action };
+      if (token !== epoch) return;
+      const error = commandError(e);
+      if (operation === "同步") syncError.value = error;
+      else failure.value = { operation, error, action };
     } finally {
       if (token === epoch) {
         busy.value = undefined;
-        void poll();
+        if (operation === "同步") syncing = undefined;
+        if (operation === "同步" && syncError.value) void poll();
+        else pump();
       }
     }
   }
@@ -246,56 +363,39 @@ export function useEnhancement() {
       return enhancement.save({ realEnabled: true, gameDir });
     });
   }
-  function save() {
-    const delta = unsaved.value;
-    if (!delta?.changes.length || invalid.value.length) return;
-    return run("保存", () => enhancement.save({ draft: delta.patch }));
-  }
-  function submit(request: ApplyRequest) {
-    if (
-      blocked.value ||
-      !active.value ||
-      active.value.generation + 1 !== request.generation
-    )
-      return;
-    return run(
-      "应用",
-      () => enhancement.apply(request),
-      request.actions[0]?.id,
-    );
-  }
-  function apply(oneShot?: { item: ActionItem; action: Action }) {
-    const delta = unapplied.value;
-    if (busy.value || blocked.value || !active.value || !delta) return;
-    if (!oneShot && (!delta.changes.length || invalid.value.length)) return;
-    const request: ApplyRequest = {
-      generation: active.value.generation + 1,
-      confirmed: false,
-      draft: oneShot ? {} : delta.patch,
-      actions: oneShot ? [oneShot.action] : [],
+  function execute({ item, action }: { item: ActionItem; action: Action }) {
+    if (busy.value || blocked.value) return;
+    review.value = {
+      kind: "action",
+      item,
+      action,
+      detail: actionDescription(item, action),
     };
-    if (!oneShot && !request.draft.mods && !request.draft.security)
-      return submit(request);
-    const changes = oneShot
-      ? [
-          {
-            id: oneShot.item.id,
-            title: oneShot.item.title,
-            risk: oneShot.item.risk,
-            detail: actionDescription(oneShot.item, oneShot.action),
-          },
-        ]
-      : delta.changes;
-    review.value = { kind: "apply", request, changes };
   }
   function confirm() {
     const pending = review.value;
     review.value = undefined;
     if (pending?.kind === "clear") return run("清除", enhancement.clearSafety);
-    if (pending?.kind === "apply")
-      return submit({ ...pending.request, confirmed: true });
+    const active = page.value?.session.active;
+    if (pending?.kind !== "action" || blocked.value || !active) return;
+    return run(
+      "执行",
+      () =>
+        enhancement.apply({
+          generation: active.generation + 1,
+          draft: {},
+          confirmed: true,
+          actions: [pending.action],
+        }),
+      pending.action.id,
+    );
   }
+  watch(review, (value) => {
+    if (!value) pump();
+  });
   function stop() {
+    syncing = undefined;
+    discard();
     return run("急停", enhancement.stop);
   }
   function shortcut(e: KeyboardEvent) {
@@ -324,22 +424,21 @@ export function useEnhancement() {
   onActivated(() => {
     visible = true;
     void poll();
-    timer = window.setInterval(poll, 2000);
+    if (!timer) timer = window.setInterval(poll, 2000);
     window.addEventListener("keydown", shortcut);
   });
   function deactivate() {
     visible = false;
-    if (polling) {
-      epoch++;
-      polling = false;
-    }
-    window.clearInterval(timer);
     notify("");
     window.removeEventListener("keydown", shortcut);
     review.value = undefined;
+    flush();
   }
   onDeactivated(deactivate);
-  onBeforeUnmount(deactivate);
+  onBeforeUnmount(() => {
+    deactivate();
+    window.clearInterval(timer);
+  });
   return {
     page,
     draft,
@@ -348,17 +447,15 @@ export function useEnhancement() {
     note,
     failure,
     errors,
-    active,
     blocked,
-    unsaved,
-    unapplied,
+    syncError,
+    beforeClose,
+    retry,
     invalid,
     row,
     refresh,
     consent,
-    reset,
-    save,
-    apply,
+    execute,
     confirm,
     stop,
     pause: (paused: boolean) =>

@@ -53,7 +53,10 @@
 `game_enhancement_state`、`game_enhancement_preflight`、`game_enhancement_save`、`game_enhancement_apply`、`game_enhancement_pause`、`game_enhancement_stop`、`game_enhancement_clear_safety`、`game_enhancement_hotkey`。
 
 - 真实会话需显式许可（`real-consent.json`，默认关）；不自动启动游戏；注入 `CreateRemoteThread`+`LoadLibraryW` 调 `NeoGame_AttachV1`。
-- `save` 与 `apply` 分离：草稿/已保存/生效状态区分，应用需确认（修改/安全项）。
+- 页面只同步用户主动更改的设置，开关和选项立即更新，连续数值输入停止 180 毫秒后更新。无效输入保留在当前控件，不阻塞其他设置。
+- `save` 使用 `{draft, gameDir, revocation}` 持久化更改。后两项来自当前页面状态，用于拒绝切换安装或撤销许可前的旧请求。连接许可仍单独使用 `{realEnabled, gameDir?}`。
+- 已连接时，页面在写入成功后自动调用 `apply`。直接操作修改或安全控件即确认该项更改。等待连接或暂停时，工具箱在本次运行内保留这些更改，连接或恢复后再应用。单纯读取旧偏好不会触发应用。
+- 一次性操作单独确认并执行，不进入设置队列。清除安全设置仍需确认，急停取消排队的更改。
 - 急停/总停用可靠（页面按钮 + 全局热键 + 独立通道）。
 - 状态/回执/热键/覆盖矩阵随 `state` 返回；不提供离线演练命令。
 

@@ -54,7 +54,7 @@ const subtitle = computed(() => {
     case "connected":
       return "Limbus Company";
     case "paused":
-      return "恢复后可以继续应用设置。";
+      return "更改会在恢复后生效。";
     case "waitingForLoader":
       return "若已进入游戏，请更新 PortableLethe 后重启游戏。";
     case "waitingForMode":
