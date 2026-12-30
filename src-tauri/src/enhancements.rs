@@ -174,6 +174,82 @@ fn needs_static_data(a: &LocalStyle) -> bool {
     a.skills || a.ego || a.events || matches!(a.bubble.as_str(), "color" | "gradient")
 }
 
+#[derive(Default)]
+struct Changes {
+    count: usize,
+    added: usize,
+    main_bubbles: bool,
+    events: events::Counts,
+    missing: HashSet<i64>,
+}
+
+impl Changes {
+    fn merge(&mut self, file: Self) {
+        self.count += file.count;
+        self.added += file.added;
+        self.main_bubbles |= file.main_bubbles;
+        self.events.descriptions += file.events.descriptions;
+        self.events.labels_only += file.events.labels_only;
+        self.events.skipped += file.events.skipped;
+        self.missing.extend(file.missing);
+    }
+}
+
+fn apply_file(
+    n: &str,
+    path: &Path,
+    battle: Option<&style::BattleText>,
+    a: &LocalStyle,
+    idx: &Index,
+    j: &Job,
+) -> Result<Changes> {
+    let mut changes = Changes::default();
+    let mut v = read(path)?;
+    ensure!(v.is_object(), "语言 JSON 顶层应为对象 {}", path.display());
+    let Some(items) = v.get_mut("dataList").and_then(Value::as_array_mut) else {
+        return Ok(changes);
+    };
+    if n.starts_with("BattleSpeechBubbleDlg") {
+        if n == "BattleSpeechBubbleDlg.json" {
+            changes.main_bubbles = true;
+            if a.voices {
+                for (id, dlg) in &idx.voices {
+                    if !idx.bubbles.contains(id) && !idx.ambiguous.contains(id) {
+                        items.push(json!({"id":id,"dlg":dlg}));
+                        changes.count += 1;
+                        changes.added += 1;
+                    }
+                }
+            }
+        }
+        for r in items {
+            changes.count += style::bubble(r, a, idx);
+        }
+    } else if n.starts_with("ActionEvents") {
+        for r in items {
+            changes.count += events::annotate(r, idx, &mut changes.events);
+        }
+    } else if n == "BattleHint.json" {
+        changes.count += style::tips(items)?;
+    } else if n == "LoginUIText.json" {
+        for r in items {
+            if r["id"] == "loginui_loading_battlehint" {
+                r["content"] = json!("你知道吗？");
+                changes.count += 1;
+            }
+        }
+    } else if let Some(style) = battle {
+        for r in items {
+            changes.count += style.decorate(r, idx, &mut changes.missing);
+        }
+    }
+    if changes.count > 0 {
+        j.check()?;
+        save(path, &v)?;
+    }
+    Ok(changes)
+}
+
 pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
     validate(c)?;
     let a = &c.style;
@@ -193,12 +269,6 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
     if a.events || a.voices {
         idx.language(dir, j, a)?;
     }
-    let mut count = 0usize;
-    let mut added = 0;
-    let mut event_counts = events::Counts::default();
-    let mut missing = HashSet::new();
-
-    let mut main_bubbles = false;
     let mut plan = Vec::new();
     if !(a.events
         || a.voices
@@ -216,6 +286,7 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
         return Ok(json!({"changed":0}));
     }
     for e in packages::files(dir) {
+        j.check()?;
         let n = e.file_name().to_string_lossy().to_string();
         let lower = n.to_ascii_lowercase();
         if !lower.ends_with(".json") {
@@ -230,56 +301,29 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
             plan.push((n, e.into_path(), battle))
         }
     }
-    let total = plan.len().max(1);
-    for (i, (n, path, battle)) in plan.into_iter().enumerate() {
-        j.check()?;
+    // Finish indexing before any file changes. Workers only share the
+    // immutable index and merge counters after saving their own file.
+    let results = Mutex::new((Changes::default(), 0usize));
+    staging::for_each(&plan, j, |(name, path, battle)| {
+        let file = apply_file(name, path, battle.as_ref(), a, &idx, j)?;
+        let mut state = results.lock().unwrap();
+        let (changes, done) = &mut *state;
+        changes.merge(file);
+        *done += 1;
         j.set(
-            &format!("应用本地增强 · {}/{total}", i + 1),
-            70 + (i * 24 / total) as u32,
+            &format!("应用本地增强 · {done}/{}", plan.len()),
+            70 + (*done * 24 / plan.len()) as u32,
         );
-        let mut v = read(&path)?;
-        let Some(items) = v["dataList"].as_array_mut() else {
-            continue;
-        };
-        let before = count;
-        if n.starts_with("BattleSpeechBubbleDlg") {
-            if n == "BattleSpeechBubbleDlg.json" {
-                main_bubbles = true;
-                if a.voices {
-                    for (id, dlg) in &idx.voices {
-                        if !idx.bubbles.contains(id) && !idx.ambiguous.contains(id) {
-                            items.push(json!({"id":id,"dlg":dlg}));
-                            count += 1;
-                            added += 1;
-                        }
-                    }
-                }
-            }
-            for r in items {
-                count += style::bubble(r, a, &idx);
-            }
-        } else if n.starts_with("ActionEvents") {
-            for r in items {
-                count += events::annotate(r, &idx, &mut event_counts);
-            }
-        } else if n == "BattleHint.json" {
-            count += style::tips(items)?;
-        } else if n == "LoginUIText.json" {
-            for r in items {
-                if r["id"] == "loginui_loading_battlehint" {
-                    r["content"] = json!("你知道吗？");
-                    count += 1;
-                }
-            }
-        } else if let Some(style) = battle {
-            for r in items {
-                count += style.decorate(r, &idx, &mut missing);
-            }
-        }
-        if count != before {
-            save(&path, &v)?;
-        }
-    }
+        Ok(())
+    })?;
+    let Changes {
+        mut count,
+        mut added,
+        main_bubbles,
+        events: event_counts,
+        missing,
+    } = results.into_inner().unwrap().0;
+    j.check()?;
     if a.voices && !main_bubbles && !idx.voices.is_empty() {
         let mut items = vec![];
         for (id, dlg) in &idx.voices {

@@ -21,35 +21,8 @@ use windows_sys::Win32::{
 };
 
 pub fn processes() -> Result<(bool, bool)> {
-    // SAFETY: the snapshot is closed by OwnedHandle; szExeFile is read only
-    // through its first terminator and no process handles are opened.
-    unsafe {
-        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        ensure!(raw != INVALID_HANDLE_VALUE, "无法获取进程列表");
-        let _snap = OwnedHandle::from_raw_handle(raw);
-        let mut info = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        ensure!(Process32FirstW(raw, &mut info) != 0, "无法检查游戏进程");
-        let (mut game, mut steam) = (false, false);
-        loop {
-            let len = info
-                .szExeFile
-                .iter()
-                .position(|v| *v == 0)
-                .unwrap_or(info.szExeFile.len());
-            let name = String::from_utf16_lossy(&info.szExeFile[..len]);
-            game |= name.eq_ignore_ascii_case("LimbusCompany.exe")
-                || name.eq_ignore_ascii_case("LimbusCompany_B.exe");
-            steam |= name.eq_ignore_ascii_case("steam.exe");
-            if Process32NextW(raw, &mut info) == 0 {
-                ensure!(GetLastError() == ERROR_NO_MORE_FILES, "进程检查未完成");
-                break;
-            }
-        }
-        Ok((game, steam))
-    }
+    let running = crate::running::snapshot()?;
+    Ok((running.game || running.launcher, running.steam))
 }
 pub fn dll() -> Result<PathBuf> {
     let game = PathBuf::from(find_game());

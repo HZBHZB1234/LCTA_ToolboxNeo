@@ -1,5 +1,51 @@
 use super::*;
 mod battle;
+
+#[test]
+fn staged_files_share_one_index_and_merge_counts() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let d = tmp.path();
+    let j = Job::default();
+    let mut c = Config {
+        highlight: true,
+        ..Default::default()
+    };
+    c.style.skills = true;
+    c.style.voices = true;
+    c.style.events = true;
+    for i in 0..12 {
+        save(
+            &d.join(format!("Skills_personality-{i}.json")),
+            &json!({"dataList":[{"id":42,"levelList":[{"name":"甲","desc":"体力+3"}]}]}),
+        )?;
+        save(
+            &d.join(format!("ActionEvents-{i}.json")),
+            &json!({"dataList":[{"id":i,"options":[{"message":"选择"}]}]}),
+        )?;
+    }
+    save(
+        &d.join("PersonalityVoiceDlg/Voice.json"),
+        &json!({"dataList":[{"id":"battle_a","dlg":"已有"},{"id":"battle_b","dlg":"补充"}]}),
+    )?;
+    save(
+        &d.join("BattleSpeechBubbleDlg-chapter.json"),
+        &json!({"dataList":[{"id":"battle_a","dlg":"原文"}]}),
+    )?;
+    let main = d.join("BattleSpeechBubbleDlg.json");
+    save(&main, &json!({"dataList":[]}))?;
+    let report = apply(d, d, &c, &j)?;
+    assert_eq!(report["changed"], 13);
+    assert_eq!(report["missingSkills"], 1);
+    assert_eq!(report["skipped"], 12);
+    assert_eq!(report["voices"], 1);
+    assert_eq!(
+        read(&main)?["dataList"],
+        json!([{"id":"battle_b","dlg":"补充"}])
+    );
+    assert_eq!(apply(d, d, &c, &j)?["changed"], 0);
+    Ok(())
+}
+
 #[test]
 fn voice_style_and_tips() -> Result<()> {
     let tmp = tempfile::tempdir()?;

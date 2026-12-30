@@ -26,7 +26,9 @@ mod ourplay;
 mod packages;
 mod providers;
 mod repack;
+mod running;
 mod settings;
+mod staging;
 mod steam;
 mod storage;
 #[cfg(windows)]

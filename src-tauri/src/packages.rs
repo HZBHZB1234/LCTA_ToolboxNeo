@@ -93,6 +93,10 @@ pub fn unpack(input: &Path, dst: &Path, j: &Job) -> Result<()> {
     Ok(())
 }
 pub fn copy_tree(src: &Path, dest: &Path, j: &Job) -> Result<usize> {
+    copy_files(src, dest, j, false)
+}
+
+fn copy_files(src: &Path, dest: &Path, j: &Job, staged: bool) -> Result<usize> {
     plain(src)?;
     if dest.exists() {
         ensure!(
@@ -101,6 +105,15 @@ pub fn copy_tree(src: &Path, dest: &Path, j: &Job) -> Result<usize> {
         );
     }
     plain(dest)?;
+    let copy = |from: &Path| -> Result<()> {
+        let p = dest.join(from.strip_prefix(src)?);
+        plain(&p)?;
+        fs::create_dir_all(p.parent().unwrap())?;
+        fs::copy(from, &p)?;
+        Ok(())
+    };
+    let mut plan = Vec::new();
+    let mut targets = HashSet::new();
     let mut n = 0;
     for ent in WalkDir::new(src) {
         j.check()?;
@@ -109,11 +122,22 @@ pub fn copy_tree(src: &Path, dest: &Path, j: &Job) -> Result<usize> {
         if !f.file_type().is_file() || !allowed(f.path()) {
             continue;
         }
-        let p = dest.join(f.path().strip_prefix(src)?);
-        plain(&p)?;
-        fs::create_dir_all(p.parent().unwrap())?;
-        fs::copy(f.path(), &p)?;
+        if staged {
+            // A case-sensitive source may alias two paths on the target volume.
+            let rel = f.path().strip_prefix(src)?;
+            ensure!(
+                targets.insert(rel.to_string_lossy().to_lowercase()),
+                "语言包中包含重复路径 {}",
+                rel.display()
+            );
+            plan.push(f.into_path());
+        } else {
+            copy(f.path())?;
+        }
         n += 1;
+    }
+    if staged {
+        staging::for_each(&plan, j, |p| copy(p))?;
     }
     Ok(n)
 }
@@ -214,18 +238,7 @@ pub fn remember(root: &Path, identity: &str, result: &Value) -> Result<()> {
     )
 }
 pub fn game_running() -> Result<bool> {
-    use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new(
-        PathBuf::from(std::env::var_os("SystemRoot").context("SystemRoot")?)
-            .join("System32/tasklist.exe"),
-    )
-    .args(["/FI", "IMAGENAME eq LimbusCompany.exe", "/NH"])
-    .creation_flags(0x08000000)
-    .output()?;
-    ensure!(out.status.success(), "无法检查游戏进程");
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .to_ascii_lowercase()
-        .contains("limbuscompany.exe"))
+    Ok(running::snapshot()?.game)
 }
 pub fn available() -> Result<()> {
     ensure!(!game_running()?, "游戏运行期间无法切换语言包");
@@ -334,7 +347,7 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
     }
     let mut n = 0;
     for s in &sources {
-        n += copy_tree(s, tmp.path(), j)?;
+        n += copy_files(s, tmp.path(), j, true)?;
     }
     if id == "@translation" {
         n += workbench::deploy_output(root, tmp.path(), j)?;
@@ -525,6 +538,78 @@ pub fn restore(root: &Path, c: &Config) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_copies_only_allowed_files_and_honors_cancellation() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let src = tmp.path().join("source");
+        let dest = tmp.path().join("stage");
+        fs::create_dir_all(src.join("nested"))?;
+        fs::create_dir(&dest)?;
+        for i in 0..16 {
+            fs::write(src.join(format!("nested/{i}.json")), i.to_string())?;
+        }
+        fs::write(src.join("ignore.bin"), [])?;
+        let j = Job::default();
+        assert_eq!(copy_files(&src, &dest, &j, true)?, 16);
+        assert!(!dest.join("ignore.bin").exists());
+        for i in 0..16 {
+            assert_eq!(read(&dest.join(format!("nested/{i}.json")))?, i);
+        }
+        fs::write(dest.join("nested/0.json"), "42")?;
+        assert_eq!(read(&src.join("nested/0.json"))?, 0);
+        j.stop.store(true, Ordering::Relaxed);
+        assert!(copy_files(&src, &dest, &j, true).is_err());
+        assert_eq!(read(&dest.join("nested/0.json"))?, 42);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_staged_enhancement_preserves_live_copy_and_pending_request() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let c = Config {
+            game: root.join("game").display().to_string(),
+            ..Default::default()
+        };
+        fs::create_dir_all(root.join("game/LimbusCompany_Data"))?;
+        fs::write(root.join("game/LimbusCompany.exe"), [])?;
+        let dir = lang(&c)?;
+        let src = root.join("packages/test");
+        let live = dir.join("Neo_test");
+        let receipt = root.join("database/Neo_test.json");
+        fs::create_dir_all(&src)?;
+        fs::create_dir_all(&live)?;
+        save(&dir.join("config.json"), &json!({"lang":"Neo_test"}))?;
+        save(
+            &receipt,
+            &json!({"path":live,"base":"package:test","autoStyle":true}),
+        )?;
+        let previous = fs::read(&receipt)?;
+        assert_eq!(original(root, &c)?, src);
+        fs::write(live.join("Skills.json"), "[]")?;
+        for i in 0..10 {
+            save(
+                &src.join(format!("Skills-{i}.json")),
+                &json!({"dataList":[{"desc":"体力+5"}]}),
+            )?;
+        }
+        let saved = settings::patch(root, &c, &json!({"highlight":true}))?;
+        let c: Config = serde_json::from_value(saved["config"].clone())?;
+        for malformed in ["{", "[]"] {
+            fs::write(src.join("Skills-broken.json"), malformed)?;
+            let error = settings::apply(root, &c, &Job::default()).unwrap_err();
+            assert!(error.to_string().contains("Skills-broken.json"), "{error}");
+            assert_eq!(active(&c), "Neo_test");
+            assert_eq!(fs::read(&receipt)?, previous);
+            assert_eq!(fs::read(live.join("Skills.json"))?, b"[]");
+            assert_eq!(files(&live).count(), 1);
+            assert_eq!(fs::read_dir(&dir)?.count(), 2);
+            assert!(settings::pending(root, &c));
+        }
+        Ok(())
+    }
+
     #[test]
     fn traversal() {
         for t in [
