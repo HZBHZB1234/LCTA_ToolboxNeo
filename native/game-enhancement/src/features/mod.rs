@@ -1,6 +1,7 @@
 //! Feature lifecycle runs serially on the control thread. Only lightweight,
 //! thread-safe event and hook callbacks may run concurrently.
 mod enhance;
+mod mods;
 pub mod security;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -290,5 +291,6 @@ impl Drop for Features {
 /// Production registration point. No feature subscribes until initialize succeeds.
 pub fn register(features: &mut Features) -> Result<()> {
     security::register(features)?;
-    enhance::register(features)
+    enhance::register(features)?;
+    mods::register(features)
 }
