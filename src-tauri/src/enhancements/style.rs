@@ -17,9 +17,6 @@ fn sin(key: &str) -> Option<&'static str> {
 }
 static ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|[^0-9])([0-9]{5,6})(?:$|[^0-9])").unwrap());
-static TERMS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("硬币威力|技能威力|基础威力|最终威力|拼点威力|攻击等级|防御等级|弱点分析|呼吸法|破裂|震颤|下回合|本回合|每回合|己方|敌方|自身|目标|重复使用|行动槽|混乱|沉沦|烧伤|振动|流血|充能|体力|理智值|不低于|不高于|大于等于|小于等于").unwrap()
-});
 fn tint(s: &str, hex: &str, rate: u8) -> String {
     if s.is_empty() || s.contains(['<', '{', '[']) || s.chars().count() > 160 {
         return s.to_owned();
@@ -94,118 +91,164 @@ pub(super) fn bubble(r: &mut Value, a: &LocalStyle, idx: &Index) -> usize {
     };
     change(&mut r["dlg"], new)
 }
-fn detail(s: &str, highlight: bool, normalize: bool) -> String {
-    // Never insert marks inside an existing tag, reference token or placeholder.
-    if s.contains(['<', '{']) || s.contains(']') != s.contains('[') {
-        return s.to_owned();
-    }
-    let mut out = String::new();
-    for segment in s.split_inclusive(']') {
-        let (plain, code) = segment.split_at(segment.find('[').unwrap_or(segment.len()));
-        let mut last = 0;
-        for m in TERMS.find_iter(plain) {
-            out.push_str(&plain[last..m.start()]);
-            let word = m.as_str();
-            let new = match word {
-                "不低于" | "大于等于" if normalize => "≥",
-                "不高于" | "小于等于" if normalize => "≤",
-                _ => word,
-            };
-            if highlight && new == word {
-                let hex = match word {
-                    "烧伤" | "流血" => "f48364",
-                    "沉沦" | "充能" => "63c6ef",
-                    "破裂" | "呼吸法" => "92cf7f",
-                    "震颤" | "振动" => "eac364",
-                    "自身" | "目标" | "敌方" | "己方" => "f4eee6",
-                    _ => "f4ce93",
-                };
-                out.push_str(&format!("<u><color=#{hex}>{new}</color></u>"))
-            } else {
-                out.push_str(new)
-            }
-            last = m.end();
-        }
-        out.push_str(&plain[last..]);
-        out.push_str(code);
-    }
-    out
+pub(super) struct BattleText {
+    format: description::Format,
+    coins: bool,
+    ego: bool,
+    skill: bool,
+    rate: u8,
 }
-fn descriptions(v: &mut Value, style: bool, normalize: bool) -> usize {
-    match v {
-        Value::Array(a) => a
-            .iter_mut()
-            .map(|r| descriptions(r, style, normalize))
-            .sum(),
-        Value::Object(o) => o
-            .iter_mut()
-            .map(|(k, v)| {
-                if matches!(
-                    k.as_str(),
-                    "desc" | "summary" | "simpleDesc" | "abilityDesc"
-                ) && v.is_string()
-                {
-                    let next = detail(v.as_str().unwrap(), style, normalize);
-                    change(v, next)
-                } else {
-                    descriptions(v, style, normalize)
+
+impl BattleText {
+    pub fn for_file(n: &str, c: &Config) -> Option<Self> {
+        let a = &c.style;
+        let skills = n.starts_with("skills");
+        let terms = if n.starts_with("egogift") {
+            a.gifts
+        } else if n.starts_with("bufs") || n.starts_with("battlekeywords") {
+            a.buffs
+        } else if skills
+            || ["passive", "egos", "ego-", "ego.", "ego_"]
+                .iter()
+                .any(|k| n.starts_with(k))
+        {
+            a.details
+        } else {
+            return None;
+        };
+        let format = description::Format {
+            terms,
+            comparisons: a.replacements,
+            numbers: c.highlight,
+            spacing: c.spacing
+                && (skills || n.starts_with("passive") || n.starts_with("battlekeywords")),
+        };
+        let ego = a.ego && (n.starts_with("egos") || n.starts_with("skills_ego"));
+        let skill = a.skills && n.starts_with("skills_personality");
+        (format.enabled() || ego || skill).then_some(Self {
+            format,
+            coins: skills && a.details,
+            ego,
+            skill,
+            rate: a.skill_rate,
+        })
+    }
+
+    pub fn decorate(&self, row: &mut Value, idx: &Index, missing: &mut HashSet<i64>) -> usize {
+        let mut changes = 0;
+        if self.format.enabled() {
+            changes += self.format.apply(row);
+        }
+        if !self.ego && !self.skill && !self.coins {
+            return changes;
+        }
+        let id = row["id"].as_i64();
+        let attrs = id.and_then(|id| idx.skills.get(&id));
+        if self.ego {
+            changes += names(row, Some("e7c18c"), self.rate, true);
+        }
+        if let Some(levels) = row.get_mut("levelList").and_then(Value::as_array_mut) {
+            for lv in levels.iter_mut().filter(|lv| lv.is_object()) {
+                if self.coins {
+                    changes += empty_coins(lv);
                 }
-            })
-            .sum(),
-        _ => 0,
-    }
-}
-pub(super) fn decorate(
-    n: &str,
-    row: &mut Value,
-    a: &LocalStyle,
-    idx: &Index,
-    missing: &mut HashSet<i64>,
-) -> usize {
-    let n = n.to_ascii_lowercase();
-    let mut changes = 0;
-    let ego = n.starts_with("egos") || n.starts_with("skills_ego");
-    let skill = n.starts_with("skills_personality");
-    let styled = if n.starts_with("egogift") {
-        a.gifts
-    } else if n.starts_with("bufs") || n.starts_with("battlekeywords") {
-        a.buffs
-    } else {
-        a.details
-    };
-    if styled || a.replacements {
-        changes += descriptions(row, styled, a.replacements);
-    }
-    if let Some(id) = row["id"].as_i64() {
-        if ego && a.ego && row["name"].is_string() {
-            let new = tint(text(row, "name"), "e7c18c", a.skill_rate);
-            changes += change(&mut row["name"], new);
-        }
-        if (skill && a.skills) || (ego && a.ego) {
-            if let Some(levels) = row.get_mut("levelList").and_then(Value::as_array_mut) {
-                for lv in levels {
-                    let tier = lv["level"].as_i64().unwrap_or(1);
-                    let ty = idx
-                        .skills
-                        .get(&id)
-                        .and_then(|s| s.range(..=tier).next_back())
-                        .map(|(_, s)| s.as_str());
-                    if ty == Some("NEUTRAL") {
-                        continue;
-                    }
-                    if let Some(hex) = ty.and_then(sin).or(ego.then_some("e7c18c")) {
-                        let name = tint(text(lv, "name"), hex, a.skill_rate);
-                        if lv["name"].is_string() {
-                            changes += change(&mut lv["name"], name);
-                        }
-                    } else if skill {
+                if !self.ego && !self.skill {
+                    continue;
+                }
+                let tier = lv["level"].as_i64().unwrap_or(1);
+                let ty = attrs
+                    .and_then(|s| s.range(..=tier).next_back())
+                    .map(|(_, s)| s.as_str());
+                let hex = match ty {
+                    Some("NEUTRAL") => None,
+                    _ => ty.and_then(sin).or(self.ego.then_some("e7c18c")),
+                };
+                if self.skill && hex.is_none() && ty != Some("NEUTRAL") {
+                    if let Some(id) = id {
                         missing.insert(id);
                     }
                 }
+                changes += names(lv, hex, self.rate, self.ego);
             }
+        }
+        changes
+    }
+}
+
+// FL gives targeted E.G.O a red-to-white warning instead of its ordinary sin tint.
+fn warning(s: &str) -> String {
+    use std::fmt::Write;
+    let text = format!("! {s} !");
+    let len = text.chars().count() as f64;
+    let mut i = 0;
+    description::segments(&text, |out, run| {
+        for ch in run.chars() {
+            let shade = (255. * (1. - (1. - i as f64 / len).sqrt())) as u8;
+            if ch.is_whitespace() {
+                out.push(ch);
+            } else {
+                write!(out, "<color=#ff{shade:02x}{shade:02x}>{ch}</color>").unwrap();
+            }
+            i += 1;
+        }
+    })
+}
+
+fn names(row: &mut Value, hex: Option<&str>, rate: u8, ego: bool) -> usize {
+    let specified = ego && text(row, "desc").contains("指定");
+    let keys: &[&str] = if ego { &["name", "abName"] } else { &["name"] };
+    let mut changes = 0;
+    for &key in keys {
+        let Some(Value::String(name)) = row.get_mut(key) else {
+            continue;
+        };
+        if name.trim().is_empty() || name.chars().count() > 160 || name.starts_with("<b><i>") {
+            continue;
+        }
+        let rendered = if specified {
+            warning(name)
+        } else if let Some(color) = hex {
+            description::segments(name, |out, run| out.push_str(&tint(run, color, rate)))
+        } else if ego {
+            name.clone()
+        } else {
+            continue;
+        };
+        let new = if ego {
+            format!("<b><i>{rendered}</i></b>")
+        } else {
+            rendered
+        };
+        if new != *name {
+            *name = new;
+            changes += 1;
         }
     }
     changes
+}
+
+fn empty_coins(level: &mut Value) -> usize {
+    const EMPTY: &str = "<i><color=#7C5738>无效果的硬币</color></i>";
+    if level["coinlist"].is_null() || level["coinlist"].as_array().is_some_and(Vec::is_empty) {
+        level["coinlist"] = json!([{"coindescs":[{"desc":EMPTY}]}]);
+        return 1;
+    }
+    let Some(coins) = level["coinlist"].as_array_mut() else {
+        return 0;
+    };
+    let empty = |coin: &Value| {
+        coin.as_object().is_some_and(|o| o.is_empty())
+            || coin["coindescs"].as_array().is_some_and(Vec::is_empty)
+    };
+    // The game truncates long sequences of empty coins when each gets a label.
+    let count = coins.iter().filter(|c| empty(c)).count();
+    if count >= 8 {
+        return 0;
+    }
+    for coin in coins.iter_mut().filter(|c| empty(c)) {
+        coin["coindescs"] = json!([{"desc":EMPTY}]);
+    }
+    count
 }
 pub(super) fn tips(items: &mut Vec<Value>) -> Result<usize> {
     // Preserve IDs and original hints; each build assigns a new rotation locally.
@@ -233,7 +276,5 @@ pub(super) fn tips(items: &mut Vec<Value>) -> Result<usize> {
 }
 #[test]
 fn protected() {
-    assert_eq!(detail("自身[目标]", false, true), "自身[目标]");
-    assert!(detail("自身[目标]", true, false).ends_with("[目标]"));
     assert_eq!(tint("{0}", "ffffff", 4), "{0}");
 }

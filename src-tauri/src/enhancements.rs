@@ -3,6 +3,7 @@ use super::*;
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
+mod description;
 mod event_text;
 mod events;
 mod style;
@@ -169,13 +170,17 @@ impl Index {
         Ok(())
     }
 }
+fn needs_static_data(a: &LocalStyle) -> bool {
+    a.skills || a.ego || a.events || matches!(a.bubble.as_str(), "color" | "gradient")
+}
+
 pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
     validate(c)?;
     let a = &c.style;
     let mut idx = Index::default();
     let mut warnings = vec![];
     let mut source = String::new();
-    if a.skills || a.events || matches!(a.bubble.as_str(), "color" | "gradient") {
+    if needs_static_data(a) {
         match idx.static_data(root, c, j) {
             Ok(v) => source = v,
             Err(e) => {
@@ -204,39 +209,29 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
         || a.gifts
         || a.buffs
         || a.ego
-        || a.replacements)
+        || a.replacements
+        || c.highlight
+        || c.spacing)
     {
         return Ok(json!({"changed":0}));
     }
     for e in packages::files(dir) {
         let n = e.file_name().to_string_lossy().to_string();
-        if !n.ends_with(".json") {
+        let lower = n.to_ascii_lowercase();
+        if !lower.ends_with(".json") {
             continue;
         }
-        let lower = n.to_ascii_lowercase();
+        let battle = style::BattleText::for_file(&lower, c);
         if (a.events && n.starts_with("ActionEvents"))
             || ((a.voices || a.bubble != "original") && n.starts_with("BattleSpeechBubbleDlg"))
             || (a.tips && matches!(n.as_str(), "BattleHint.json" | "LoginUIText.json"))
-            || ((a.skills || a.details || a.ego || a.gifts || a.buffs || a.replacements)
-                && [
-                    "skills",
-                    "passive",
-                    "egogift",
-                    "bufs",
-                    "battlekeywords",
-                    "egos",
-                    "ego-",
-                    "ego.",
-                    "ego_",
-                ]
-                .iter()
-                .any(|k| lower.starts_with(k)))
+            || battle.is_some()
         {
-            plan.push((n, e.into_path()))
+            plan.push((n, e.into_path(), battle))
         }
     }
     let total = plan.len().max(1);
-    for (i, (n, path)) in plan.into_iter().enumerate() {
+    for (i, (n, path, battle)) in plan.into_iter().enumerate() {
         j.check()?;
         j.set(
             &format!("应用本地增强 · {}/{total}", i + 1),
@@ -276,9 +271,9 @@ pub fn apply(root: &Path, dir: &Path, c: &Config, j: &Job) -> Result<Value> {
                     count += 1;
                 }
             }
-        } else {
+        } else if let Some(style) = battle {
             for r in items {
-                count += style::decorate(&n, r, a, &idx, &mut missing);
+                count += style.decorate(r, &idx, &mut missing);
             }
         }
         if count != before {

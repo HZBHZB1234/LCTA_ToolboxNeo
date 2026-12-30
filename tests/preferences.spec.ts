@@ -152,6 +152,31 @@ test("连续调整只生成一次增强副本", async ({ page }) => {
   expect(config.style.bubble_rate).toBe(9);
 });
 
+test("战斗文本预览同时显示关键词、数值、简写与指定警告", async ({ page }) => {
+  const go = await openApp(page, "");
+  await go("文本增强");
+  const preview = page.locator(".style-preview");
+  await expect(preview).toContainText("不低于3层");
+  await expect(preview).not.toContainText("无效果的硬币");
+  for (const label of [
+    "技能、硬币与被动",
+    "强调数值",
+    "简写比较符号",
+    "整理技能排版",
+    "E.G.O 名称渐变与指定警告",
+  ]) {
+    await page.getByLabel(label).check();
+  }
+  await expect(preview).toContainText("烧伤≥3层，拼点威力+1(仅限首次)");
+  await expect(preview.locator(".marked")).toHaveCount(3);
+  await expect(preview.locator(".amount")).toHaveCount(2);
+  await expect(preview).toContainText("无效果的硬币");
+  await expect(preview.locator(".ego-sample b")).toHaveCount(2);
+  await page.getByLabel("强调数值").uncheck();
+  await expect(preview.locator(".amount")).toHaveCount(0);
+  await expect(preview.locator(".marked")).toHaveCount(3);
+});
+
 test("没有汉化包时仅存偏好，目录校验失败可恢复", async ({ page }) => {
   const go = await openApp(page, "");
   await go("文本增强");

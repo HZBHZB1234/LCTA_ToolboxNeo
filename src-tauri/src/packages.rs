@@ -379,9 +379,8 @@ pub fn install(root: &Path, c: &Config, id: &str, j: &Job) -> Result<Value> {
         _ => format!("package:{id}"),
     };
     fonts::apply(root, tmp.path())?;
-    let changed = presets::apply(tmp.path(), c, j)?;
     let report = enhancements::apply(root, tmp.path(), c, j)?;
-    let changed = changed + report["changed"].as_u64().unwrap_or_default() as usize;
+    let changed = report["changed"].as_u64().unwrap_or_default() as usize;
     j.check()?;
 
     let final_path = dir.join(&folder);
@@ -556,7 +555,7 @@ mod tests {
         fs::write(root.join("game/LimbusCompany.exe"), [])?;
         save(
             &root.join("input/Skills.json"),
-            &json!({"dataList":[{"id":1,"name":"示例"}]}),
+            &json!({"dataList":[{"id":1,"name":"示例","desc":"体力+3"}]}),
         )?;
         let c = Config {
             game: root.join("game").display().to_string(),
@@ -577,11 +576,21 @@ mod tests {
         settings::apply(root, &adjusted, &j)?;
         let enhanced = active(&adjusted);
         assert_ne!(enhanced, installed);
+        let deployed = lang(&adjusted)?.join(&enhanced).join("Skills.json");
+        assert_eq!(
+            read(&deployed)?["dataList"][0]["desc"],
+            "体力<b><color=#ffffb2>+3</color></b>"
+        );
+        assert_eq!(
+            record(root, &adjusted, &enhanced).unwrap()["report"]["changed"],
+            1
+        );
         assert!(!settings::pending(root, &adjusted));
         settings::patch(root, &adjusted, &json!({"highlight":false}))?;
         adjusted.highlight = false;
         settings::apply(root, &adjusted, &j)?;
         assert_eq!(active(&adjusted), enhanced);
+        assert_eq!(read(&deployed)?["dataList"][0]["desc"], "体力+3");
         restore(root, &c)?;
         assert_eq!(active(&c), installed);
         restore(root, &c)?;

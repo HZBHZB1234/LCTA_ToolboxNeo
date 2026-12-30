@@ -33,7 +33,7 @@ const toggles = [
   ["details", "技能、硬币与被动"],
   ["gifts", "E.G.O 饰品描述"],
   ["buffs", "Buff 与战斗关键词"],
-  ["ego", "E.G.O 名称渐变"],
+  ["ego", "E.G.O 名称渐变与指定警告"],
   ["replacements", "简写比较符号"],
   ["skills", "技能名称罪孽渐变"],
 ] as const;
@@ -97,12 +97,23 @@ const toggles = [
           :style="{ '--rate': Math.round(400 / a.skill_rate) + '%' }"
           >重燃一击</span
         ><span
-          >对<span :class="{ marked: a.details }">目标</span>施加
-          <span :class="{ bold: form.highlight }">3</span> 层<span
-            :class="{ marked: a.details }"
+          >若<span :class="{ marked: a.details }">目标</span>的<span
+            :class="{ marked: a.details, burn: a.details }"
             >烧伤</span
-          >{{ form.spacing ? "(每回合1次)" : "（每回合1次）" }}</span
+          >{{ a.replacements ? "≥" : "不低于"
+          }}<span :class="{ amount: form.highlight }">3</span>层，<span
+            :class="{ marked: a.details }"
+            >拼点威力</span
+          ><span :class="{ amount: form.highlight }">+1</span
+          >{{ form.spacing ? "(" : "（" }}仅限首次{{
+            form.spacing ? ")" : "）"
+          }}</span
         >
+        <i v-if="a.details" class="empty-coin">无效果的硬币</i>
+        <span v-if="a.ego" class="ego-sample">
+          <small>描述含“指定”时</small>
+          <b>! 暮色 !</b> · <b>! 暮色之影 !</b>
+        </span>
       </div>
     </section>
     <section class="card flow-block">

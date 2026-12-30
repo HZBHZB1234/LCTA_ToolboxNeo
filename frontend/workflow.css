@@ -151,9 +151,28 @@
   gap: 14px;
   padding: 14px 16px;
 }
-.marked {
+.style-preview .marked,
+.style-preview .empty-coin {
+  color: light-dark(#7c5738, #e1b790);
+}
+.style-preview .marked {
   text-decoration: underline;
-  color: light-dark(#934214, #f6ce98);
+}
+.style-preview .burn {
+  color: light-dark(#ad391c, #f48364);
+}
+.ego-sample small {
+  margin-right: 8px;
+}
+.ego-sample b {
+  font-style: italic;
+  background: linear-gradient(
+    to right,
+    light-dark(#bc0000, #ff5353),
+    var(--fg)
+  );
+  background-clip: text;
+  color: transparent;
 }
 .tinted {
   background: linear-gradient(to right, var(--fg), #668ff4) 0 0 / var(--rate)
@@ -162,8 +181,9 @@
   color: transparent;
   font-weight: 600;
 }
-.style-preview .bold {
+.style-preview .amount {
   font-weight: 800;
+  color: light-dark(#765300, #ffffb2);
 }
 .preflight {
   background: var(--fg);

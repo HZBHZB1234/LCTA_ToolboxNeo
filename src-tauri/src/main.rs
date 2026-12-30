@@ -24,7 +24,6 @@ mod network;
 mod notices;
 mod ourplay;
 mod packages;
-mod presets;
 mod providers;
 mod repack;
 mod settings;

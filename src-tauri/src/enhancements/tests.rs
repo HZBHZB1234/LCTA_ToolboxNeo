@@ -1,4 +1,5 @@
 use super::*;
+mod battle;
 #[test]
 fn voice_style_and_tips() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -33,17 +34,11 @@ fn tiered() {
     let mut idx = Index::default();
     idx.ingest("personality-skill-01",json!({"list":[{"id":101,"skillData":[{"gaksungLevel":1,"attributeType":"NEUTRAL"},{"gaksungLevel":4,"attributeType":"AZURE"}]}]}));
     let mut row = json!({"id":101,"levelList":[{"level":3,"name":"甲"},{"level":4,"name":"乙"}]});
-    let a = LocalStyle {
-        skills: true,
-        ..Default::default()
-    };
-    style::decorate(
-        "Skills_personality-01.json",
-        &mut row,
-        &a,
-        &idx,
-        &mut HashSet::new(),
-    );
+    let mut c = Config::default();
+    c.style.skills = true;
+    style::BattleText::for_file("skills_personality-01.json", &c)
+        .unwrap()
+        .decorate(&mut row, &idx, &mut HashSet::new());
     assert_eq!(row["levelList"][0]["name"], "甲");
     assert!(row["levelList"][1]["name"]
         .as_str()
@@ -58,6 +53,8 @@ fn real_local_copy() -> Result<()> {
     let j = Job::default();
     let mut c = Config {
         game: find_game(),
+        highlight: true,
+        spacing: true,
         ..Default::default()
     };
     let game = lang(&c)?;
@@ -68,6 +65,7 @@ fn real_local_copy() -> Result<()> {
     let d = root.join("language");
     packages::copy_tree(&source, &d, &j)?;
     c.style = LocalStyle {
+        replacements: true,
         skills: true,
         details: true,
         buffs: true,
