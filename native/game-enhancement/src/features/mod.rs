@@ -3,6 +3,7 @@
 mod control;
 mod enhance;
 mod mods;
+mod rpg;
 pub mod security;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -296,5 +297,6 @@ pub fn register(features: &mut Features) -> Result<()> {
     enhance::register(features)?;
     mods::register(features)?;
     control::register(features)?;
-    units::register(features)
+    units::register(features)?;
+    rpg::register(features)
 }
