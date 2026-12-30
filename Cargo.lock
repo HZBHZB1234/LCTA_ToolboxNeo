@@ -1927,6 +1927,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "iced-x86"
+version = "1.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c23ad4d19dca41180e835ef6fbd2c1ee655777eca086ad80dd517e0513322879"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "ico"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2270,6 +2279,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
 name = "lcta-engine"
 version = "0.6.0"
 dependencies = [
@@ -2286,8 +2301,10 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "junction",
+ "libloading 0.8.9",
  "md-5",
  "neo-engine",
+ "neo-game-enhancement",
  "neo-translation",
  "regex",
  "reqwest 0.12.28",
@@ -2302,13 +2319,16 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "time",
  "tokio",
  "ttf-parser",
  "unity-asset-binary",
  "unityfs",
+ "uuid",
  "walkdir",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
+ "zeroize",
  "zip",
 ]
 
@@ -2681,6 +2701,27 @@ dependencies = [
  "tempfile",
  "tokio",
  "walkdir",
+]
+
+[[package]]
+name = "neo-game-enhancement"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "neo-game-native"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "neo-game-enhancement",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

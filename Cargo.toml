@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/engine","crates/cli","src-tauri", "crates/translation"]
+members = ["crates/engine","crates/cli","src-tauri", "crates/translation",
+    "crates/game-enhancement", "native/game-enhancement"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -9,6 +10,7 @@ regex = "1"
 sha2 = "0.10"
 anyhow = "1"
 tempfile = "3"
+iced-x86 = {version = "1.21.0", default-features = false, features = ["std", "decoder", "encoder", "block_encoder"]}
 
 [profile.release]
 strip = true

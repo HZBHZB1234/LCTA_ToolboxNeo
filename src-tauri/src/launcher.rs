@@ -71,6 +71,7 @@ pub fn run(root: &Path, args: &[OsString], j: &Job, smoke: bool) -> Result<Value
     j.set("检查运行环境", 5);
     let c = config(root)?;
     let started = Instant::now();
+    let mut game_exe: Option<PathBuf> = None;
     let mut game = if smoke {
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.arg("--launcher-fixture");
@@ -87,10 +88,11 @@ pub fn run(root: &Path, args: &[OsString], j: &Job, smoke: bool) -> Result<Value
         packages::available()?;
         j.set("准备启动任务", 12);
         prepare(root, &c, j)?;
-        let mut cmd = Command::new(exe);
+        let mut cmd = Command::new(&exe);
         cmd.args(args.iter().skip(1))
             .current_dir(&c.game)
             .env("SteamAppId", "1973530");
+        game_exe = Some(exe);
         cmd
     };
     j.check()?;
@@ -98,12 +100,24 @@ pub fn run(root: &Path, args: &[OsString], j: &Job, smoke: bool) -> Result<Value
     let mut child = game.spawn()?;
     let pid = child.id();
     j.set(&format!("游戏运行中 · PID {pid}"), 100);
+    // Real game enhancement is opt-in per installation. It runs in a
+    // background supervisor and any failure leaves normal game launch intact.
+    let real = if smoke {
+        None
+    } else {
+        game_exe
+            .as_ref()
+            .and_then(|exe| game_enhancement::spawn_real_supervisor(root, &c.game, exe, pid))
+    };
     let session = root.join("logs/session.json");
     let _ = save(
         &session,
         &json!({"pid":pid,"started":stamp() as u64,"preparationMs":started.elapsed().as_millis() as u64}),
     );
     let result = child.wait()?;
+    if let Some(handle) = real {
+        handle.finish();
+    }
     let info = json!({"pid":pid,"exit":result.code(),"success":result.success(),"elapsedMs":started.elapsed().as_millis() as u64});
     save(&session, &info)?;
     if !result.success() {

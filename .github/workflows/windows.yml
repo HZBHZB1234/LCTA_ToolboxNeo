@@ -16,6 +16,8 @@ jobs:
       - run: npx playwright install chromium
       - run: ./build.ps1 -Check
         shell: pwsh
+      - run: ./tools/smoke.ps1 -Exe ./release/LCTA_ToolboxNeo.exe
+        shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
           name: LCTA_ToolboxNeo-x64

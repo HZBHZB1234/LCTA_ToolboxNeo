@@ -48,6 +48,13 @@ for (const [width, height] of [
         value: {
           invoke: async (cmd: string, params: any) => {
             if (cmd === "task" || cmd === "dropped") return null;
+            if (cmd === "game_enhancement_state")
+              return {
+                installed: true, running: false, nativeAvailable: false,
+                traces: [], session: null,
+                preferences: { schema: 1, configRevision: 0, installationId: "ui",
+                  display: { precise: false, shake: 100 } },
+              };
             if (params.action === "snapshot") return structuredClone(state);
             if (params.action === "demo")
               return {
@@ -86,7 +93,7 @@ for (const [width, height] of [
       "翻译工作台",
       "文本增强",
       "启动器",
-
+      "游戏增强",
       "任务中心",
       "设置",
     ]) {

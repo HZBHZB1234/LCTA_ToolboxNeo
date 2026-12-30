@@ -55,7 +55,7 @@
 | src-tauri/src/network.rs、packages.rs | 发布资产识别、下载校验、版本复用、独立目录部署与回退 |
 | src-tauri/src/ourplay.rs | 手机哈希包与桌面记录对齐、冲突回退、覆盖报告 |
 | src-tauri/src/fonts.rs | 系统字体和本地导入、中文字形验证、字体副本与替换 |
-| src-tauri/src/enhancements.rs、presets.rs | 指定调爪资源与内置技能样式，仅在临时副本中应用 |
+| src-tauri/src/enhancements.rs、presets.rs | 本地静态表、语音、提示和可选规则，仅在临时副本中应用 |
 | src-tauri/src/migration.rs | 游戏专用 Unity 缓存迁移、校验与还原 |
 | src-tauri/src/gaps.rs、workbench/dictionary.rs | 增量快照、任务范围、断点和术语匹配 |
 | src-tauri/src/workbench/scheduler.rs | HTTP 连接池、并发额度、退避、审校、失败拆分及独立写入线程 |

@@ -1,0 +1,340 @@
+{
+  "schema": 1,
+  "description": "构建无关的结构定位提示：当精确规范名类查找失败且没有可用别名时，在目标程序集镜像内按这些不变量扫描唯一候选类。只有恰好 1 个候选才成功；歧义或 0 候选 fail-closed。字段名与 .ctor 参数顺序在 12-24 改名类型中保留（仅类型名改为 11 位 [A-P] 混淆名、namespace 清空）；没有不变量锚点的歧义格式类型（如 id/gd/rd 统计行、{t,n} 库存行）只能依赖 GA 绑定的别名表。",
+  "hints": [
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_ExitMirrorDungeonMapNode",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "clearTurn", "kind": "I4" },
+        { "name": "usedDanteAbilityCount", "kind": "I4" },
+        { "name": "inputAnalytics", "kind": "Class" }
+      ],
+      "constructor": [
+        "U4",
+        "Class",
+        "Class",
+        "I4",
+        "Class",
+        "I4",
+        "I4",
+        "Class",
+        "Boolean",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "I4",
+        "Class"
+      ]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_SubAccountLog",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "uuid", "kind": "String" },
+        { "name": "log", "kind": "String" },
+        { "name": "platform", "kind": "I4" },
+        { "name": "url", "kind": "String" }
+      ],
+      "constructor": ["String", "String", "I4"]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_ExitStageBattle",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "mainchapterid", "kind": "I4" },
+        { "name": "battleLogUuid", "kind": "String" },
+        { "name": "battleLogRetryCount", "kind": "I4" },
+        { "name": "battleLogSendSuccess", "kind": "Boolean" },
+        { "name": "damageStatistics", "kind": "Class" }
+      ],
+      "constructor": ["Class"]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_ExitStoryDungeonMapNode",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "noderesult", "kind": "U4" },
+        { "name": "openedNode", "kind": "I4" },
+        { "name": "curEventEncounterId", "kind": "I4" },
+        { "name": "subchapterid", "kind": "I4" },
+        { "name": "clearTurn", "kind": "I4" }
+      ],
+      "constructor": [
+        "U4",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "I4",
+        "Boolean",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "I4",
+        "I4",
+        "I4",
+        "Class",
+        "Class"
+      ]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_ExitRailwayDungeonNode",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "dungeonId", "kind": "I4" },
+        { "name": "nodeid", "kind": "U4" },
+        { "name": "unitStatusList", "kind": "Class" },
+        { "name": "statistics", "kind": "Class" },
+        { "name": "iswin", "kind": "Boolean" }
+      ],
+      "constructor": [
+        "Boolean",
+        "I4",
+        "U4",
+        "I4",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class",
+        "Class"
+      ]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_UpdateMirrorDungeonMapNode",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "currentnode", "kind": "Class" },
+        { "name": "choiceEventData", "kind": "Class" },
+        { "name": "dungeonUnitList", "kind": "Class" },
+        { "name": "updatedEgoGifts", "kind": "Class" }
+      ],
+      "constructor": ["U4", "Class", "Class", "Class", "Class"]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_UpdateMirrorDungeonUnits",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [{ "name": "dungeonunitlist", "kind": "Class" }],
+      "constructor": ["U4", "Class"]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "ReqPacket_Chapter10RPGUpdateSaveData",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "nonce", "kind": "I8" },
+        { "name": "items", "kind": "Class" },
+        { "name": "player", "kind": "Class" },
+        { "name": "egoStocks", "kind": "Class" },
+        { "name": "battleInfos", "kind": "Class" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "BattlePassParameterFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "enemyKillCount", "kind": "I4" },
+        { "name": "abnormalityKillCount", "kind": "I4" },
+        { "name": "isUsedDailyChar", "kind": "Boolean" },
+        { "name": "isUsedSeasonEgo", "kind": "Boolean" },
+        { "name": "isUsedSeasonAnnouncer", "kind": "Boolean" }
+      ],
+      "constructor": ["I4", "I4", "Boolean", "Boolean"]
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "DungeonMapEgoGiftFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "id", "kind": "I4" },
+        { "name": "pids", "kind": "Class" },
+        { "name": "un", "kind": "I4" },
+        { "name": "ul", "kind": "I4" },
+        { "name": "sn", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "AbnormalityUnlockInformationFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "id", "kind": "I4" },
+        { "name": "k", "kind": "I4" },
+        { "name": "s", "kind": "Class" },
+        { "name": "p", "kind": "Class" },
+        { "name": "ps", "kind": "Class" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "MissionConditionContextFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "id", "kind": "I4" },
+        { "name": "type", "kind": "ValueType" },
+        { "name": "value", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "DungeonSaveUnitInfoFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "pid", "kind": "I4" },
+        { "name": "ch", "kind": "I4" },
+        { "name": "cm", "kind": "I4" },
+        { "name": "mhos", "kind": "I4" },
+        { "name": "g", "kind": "I4" },
+        { "name": "l", "kind": "I4" },
+        { "name": "isp", "kind": "I4" },
+        { "name": "sid", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "MirrorDungeonSaveUnitInfoFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "upidx", "kind": "Class" },
+        { "name": "mlos", "kind": "I4" },
+        { "name": "pord", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "DungeonChoiceEventSaveDataFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "sl", "kind": "Class" },
+        { "name": "cs", "kind": "I4" },
+        { "name": "ri", "kind": "I4" },
+        { "name": "nei", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "RailwayUnitStatusFormat",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "hp", "kind": "I4" },
+        { "name": "mp", "kind": "I4" },
+        { "name": "isp", "kind": "I4" },
+        { "name": "sp", "kind": "I4" },
+        { "name": "lv", "kind": "I4" },
+        { "name": "g", "kind": "I4" },
+        { "name": "gi", "kind": "I4" },
+        { "name": "pord", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "RpgItemRow",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "instanceId", "kind": "String" },
+        { "name": "itemId", "kind": "I4" },
+        { "name": "count", "kind": "I4" },
+        { "name": "enabled", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "RpgPlayerRow",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "playerId", "kind": "I4" },
+        { "name": "mp", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "RpgFieldDropRow",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "floorKey", "kind": "String" },
+        { "name": "itemId", "kind": "I4" },
+        { "name": "count", "kind": "I4" }
+      ],
+      "constructor": []
+    },
+    {
+      "assembly": "Assembly-CSharp",
+      "namespace": "Server",
+      "name": "RpgNpcKillRow",
+      "candidateNamespace": "",
+      "candidateNamePattern": "obfuscated11",
+      "requiredFields": [
+        { "name": "spawnId", "kind": "I4" },
+        { "name": "killed", "kind": "I4" },
+        { "name": "flip", "kind": "I4" },
+        { "name": "floorKey", "kind": "String" }
+      ],
+      "constructor": []
+    }
+  ]
+}

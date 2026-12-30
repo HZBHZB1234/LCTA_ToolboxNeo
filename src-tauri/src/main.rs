@@ -14,10 +14,12 @@ mod bundles;
 mod enhancements;
 mod fonts;
 mod gaps;
+mod game_enhancement;
 #[cfg(test)]
 mod historical;
 mod launcher;
 mod migration;
+mod mirror;
 mod network;
 mod notices;
 mod ourplay;
@@ -595,6 +597,7 @@ async fn execute(
             .nth(1)
             .is_some_and(|s| s == "--ui-smoke")
         {
+            game_enhancement::verify_bundle().map_err(|e| e.to_string())?;
             save(&root.join("logs/ui-ready.json"), &json!({"ready":true}))
                 .map_err(|e| e.to_string())?;
             app.exit(0);
@@ -675,6 +678,12 @@ fn lock_game(root: &Path) -> Result<fs::File> {
 fn start() -> Result<()> {
     let root = user_root()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--game-enhancement-host") {
+        return game_enhancement::host(&root);
+    }
+    if args.first().is_some_and(|s| s == "--game-enhancement-smoke") {
+        return game_enhancement::smoke(&root);
+    }
     if args.first().is_some_and(|s| s == "--apply-signed-release") {
         return update::apply(&root);
     }
@@ -708,7 +717,9 @@ fn start() -> Result<()> {
     _instance.try_lock().context("LCTA Neo 主窗口已在运行")?;
     let data = root.join("cache/webview");
     let smoke = args.first().is_some_and(|s| s == "--ui-smoke");
+    let background = args.first().is_some_and(|s| s == "--mirror-background");
     tauri::Builder::default()
+        .manage(game_enhancement::Client::default())
         .manage(App {
             root,
             running: Mutex::new(None),
@@ -718,9 +729,16 @@ fn start() -> Result<()> {
             let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
-                tauri::WebviewUrl::App("index.html".into()),
+                tauri::WebviewUrl::App(
+                    if background {
+                        "index.html#mirror"
+                    } else {
+                        "index.html"
+                    }
+                    .into(),
+                ),
             )
-            .visible(!smoke)
+            .visible(!smoke && !background)
             .data_directory(data)
             .title("LCTA Neo")
             .decorations(false)
@@ -731,10 +749,19 @@ fn start() -> Result<()> {
             .build()?;
             #[cfg(windows)]
             titlebar::install(&window);
+            mirror::desktop::setup(app, background)?;
+            {
+                use tauri::Manager;
+                let root = app.state::<App>().root.clone();
+                game_enhancement::start_panel_hotkey(app.handle().clone(), root);
+            }
             Ok(())
         })
         .on_window_event(|w, e| {
             use tauri::Manager;
+            if matches!(e, tauri::WindowEvent::Resized(_)) {
+                mirror::desktop::minimized(w);
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = e {
                 if let [p] = paths.as_slice() {
                     *w.state::<App>().dropped.lock().unwrap() =
@@ -743,6 +770,18 @@ fn start() -> Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            mirror::desktop::mirror,
+            mirror::desktop::mirror_hide,
+            game_enhancement::game_enhancement_state,
+            game_enhancement::game_enhancement_session,
+            game_enhancement::game_enhancement_preflight,
+            game_enhancement::game_enhancement_save,
+            game_enhancement::game_enhancement_preview,
+            game_enhancement::game_enhancement_apply,
+            game_enhancement::game_enhancement_pause,
+            game_enhancement::game_enhancement_stop,
+            game_enhancement::game_enhancement_real_consent,
+            game_enhancement::game_enhancement_hotkey,
             execute,
             task,
             dropped,
@@ -752,10 +791,21 @@ fn start() -> Result<()> {
     Ok(())
 }
 fn main() {
+    // Never initialize a webview, claim the main instance, or run a launcher
+    // in the process Steam counts as the game.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--mirror-steam")
+    {
+        std::process::exit(mirror::child_main());
+    }
     if let Err(e) = start() {
+        if std::env::args_os().nth(1).is_some_and(|s| s == "--game-enhancement-host") {
+            std::process::exit(1);
+        }
         if std::env::args_os()
             .nth(1)
-            .is_some_and(|s| s == "--launcher-smoke" || s == "--ui-smoke" || s == "--self-test")
+            .is_some_and(|s| s == "--launcher-smoke" || s == "--ui-smoke" || s == "--self-test" || s == "--game-enhancement-smoke")
         {
             if let Ok(r) = user_root() {
                 let _ = write(&r.join("logs/test-error.txt"), format!("{e:#}").as_bytes());

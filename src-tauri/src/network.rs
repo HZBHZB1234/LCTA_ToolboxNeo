@@ -174,14 +174,28 @@ pub fn preload(root: &Path, c: &Config, j: &Job) -> Result<Value> {
     let dir = root.join("cache/localize").join(&ver);
     for locale in ["kr", "en", "jp"] {
         j.check()?;
+        let ready = dir.join(locale);
+        if ready.is_dir()
+            && packages::files(&ready).any(|f| f.path().extension().is_some_and(|x| x == "json"))
+        {
+            continue;
+        }
         let zip = dir.join(format!("localize_{locale}.zip"));
         let url=format!("https://downloadcommon.limbuscompanycdn.org/{ver}/Assets/Resources_moved/Localize/localize_{locale}.zip");
         download(root, &http, &url, &zip, j)?;
-        if !dir.join(locale).exists() {
+        {
             let tmp = tempfile::tempdir_in(root.join("temp"))?;
             packages::unpack(&zip, tmp.path(), j)?;
             let loc = packages::base(tmp.path())?;
-            fs::rename(loc, dir.join(locale))?;
+            ensure!(
+                packages::files(&loc).any(|f| f.path().extension().is_some_and(|x| x == "json")),
+                "原文包为空"
+            );
+            if ready.exists() {
+                plain(&ready)?;
+                fs::rename(&ready, dir.join(format!("invalid-{locale}-{}", stamp())))?;
+            }
+            fs::rename(loc, ready)?;
         }
     }
     save(&root.join("cache/localize/current.json"), &ver)?;

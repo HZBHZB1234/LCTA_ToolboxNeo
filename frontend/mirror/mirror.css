@@ -1,0 +1,315 @@
+.mirror {
+  --space: clamp(12px, 2.25vh, 24px);
+  --cover-height: clamp(275px, 46vh, 490px);
+}
+.cover {
+  background: #080909;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.composition,
+.console {
+  max-width: var(--page-width);
+  margin: auto;
+  padding: 0 var(--gutter);
+}
+.composition {
+  position: relative;
+  height: var(--cover-height);
+  display: flex;
+  align-items: center;
+  isolation: isolate;
+  container-type: inline-size;
+}
+.composition::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(#ffffff0b 0.6px, transparent 0.85px) 0 0 / 6px 6px;
+}
+.identity {
+  position: relative;
+}
+.wordmark,
+.mirror-account,
+.mirror-actions,
+.views,
+.entry,
+.indicator,
+.test {
+  display: flex;
+  align-items: center;
+}
+.wordmark {
+  font:
+    600 12px/1.2 "Segoe UI",
+    sans-serif;
+  letter-spacing: 0.27em;
+  gap: 11px;
+}
+.wordmark svg {
+  width: 18px;
+  height: 22px;
+}
+.identity h1 {
+  font-size: clamp(54px, min(8cqw, 9vh), 86px);
+  line-height: 1.16;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+  margin: var(--space) 0 calc(var(--space) + 3px) -0.04em;
+}
+.mirror-account {
+  gap: 8px;
+  font-size: 16px;
+}
+.mirror-account b {
+  max-width: min(24cqw, 230px);
+}
+.mirror-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+.mirror-form .bar {
+  margin-top: 18px;
+}
+.mirror-login {
+  display: grid;
+  gap: 12px;
+}
+.mirror-login p {
+  margin-bottom: 0;
+}
+.mirror-actions a {
+  gap: 16px;
+  padding: 0 18px;
+  height: 42px;
+  font-weight: 600;
+}
+.mirror-account span {
+  color: var(--muted);
+  font:
+    13px/1 Consolas,
+    monospace;
+  letter-spacing: 0.07em;
+  margin-left: 9px;
+  padding-left: 16px;
+  border-left: 1px solid var(--stroke);
+}
+.mirror-actions {
+  gap: 11px;
+  margin-top: calc(var(--space) * 1.8);
+}
+.mirror-actions button {
+  height: 42px;
+  padding: 0 18px;
+}
+.mirror-actions button:not(.primary) {
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+}
+.mirror-actions button:not(.primary):hover {
+  background: var(--hover);
+}
+.mirror-actions .primary {
+  gap: 16px;
+}
+.mirror-actions .primary svg {
+  stroke-width: 2.1;
+}
+.paper .cover {
+  background: #f5f5f6;
+}
+.paper .composition::before {
+  background: radial-gradient(circle, #10101422 0.65px, transparent 0.9px)
+    center / 5px 5px;
+}
+.watermark {
+  position: absolute;
+  width: 54%;
+  height: 124%;
+  right: 4%;
+  color: #151518;
+  opacity: 0.2;
+}
+.views {
+  height: clamp(53px, 8.4vh, 78px);
+  gap: clamp(24px, 3vw, 40px);
+  border-bottom: 1px solid var(--line);
+}
+.views button {
+  position: relative;
+  height: 100%;
+  color: var(--muted);
+  padding: 0 1px;
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+.views button:hover,
+.views button[aria-pressed="true"] {
+  color: var(--fg);
+  background: none;
+}
+.views button[aria-pressed="true"] {
+  font-weight: 600;
+}
+.views button[aria-pressed="true"]::after {
+  content: "";
+  background: currentColor;
+  height: 2px;
+  position: absolute;
+  inset: auto 0 -1px;
+}
+.views .preview-mode {
+  gap: 6px;
+  font-size: 12px;
+  margin-left: auto;
+}
+.preview-mode svg,
+.indicator svg,
+.entry button svg {
+  width: 15px;
+  height: 15px;
+}
+.entries {
+  padding: 4px 0;
+}
+.entry {
+  min-height: clamp(72px, 11.5vh, 105px);
+  gap: 16px;
+  padding: 10px 2px;
+}
+.entry + .entry {
+  border-top: 1px solid var(--line);
+}
+.entry b {
+  font-size: 15px;
+}
+.entry p,
+.hint {
+  display: block;
+  font-size: 13px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.symbol {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.symbol svg {
+  width: 21px;
+  height: 21px;
+}
+.indicator {
+  gap: 7px;
+  color: var(--fg);
+  font-size: 13px;
+}
+.entry .indicator:not(:last-child) {
+  width: 19%;
+}
+.entry button,
+.toggle {
+  width: 106px;
+}
+.toggle {
+  display: flex;
+  justify-content: end;
+}
+.entry button,
+.test button {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+.entry .diagnose {
+  background: none;
+  border-color: transparent;
+}
+.signal {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.signal span {
+  background: currentColor;
+  height: 5px;
+  width: 1.5px;
+}
+.signal span:nth-child(even) {
+  height: 10px;
+}
+.signal span:nth-child(3) {
+  height: 16px;
+}
+label.entry {
+  cursor: pointer;
+}
+.test {
+  justify-content: space-between;
+}
+.diagnostics .entry {
+  min-height: clamp(56px, 9vh, 88px);
+  padding-block: 6px;
+}
+.diagnostics .test {
+  margin-top: 8px;
+}
+.account-choice {
+  width: 100%;
+  margin-top: 10px;
+  gap: 12px;
+  height: 52px;
+  text-align: left;
+}
+.account-choice[aria-pressed="true"] {
+  border-color: var(--fg);
+}
+a {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  text-decoration: none;
+  color: var(--side);
+  background: var(--fg);
+  border-radius: 7px;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+a:hover {
+  opacity: 0.85;
+}
+
+@media (max-width: 1050px), (max-height: 660px) {
+  .entry {
+    gap: 12px;
+  }
+  .mirror-actions {
+    gap: 8px;
+  }
+  .mirror-actions button {
+    padding: 0 12px;
+    height: 38px;
+  }
+  .wordmark {
+    font-size: 11px;
+  }
+}
+@media (min-width: 1448px) {
+  .composition {
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 4%,
+      #000 92%,
+      transparent
+    );
+  }
+}

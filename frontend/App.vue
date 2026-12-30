@@ -40,6 +40,8 @@ import {
   Copy,
   Terminal,
   ShieldCheck,
+  Gem,
+  Gamepad2,
 } from "lucide-vue-next";
 import {
   request,
@@ -64,17 +66,24 @@ import loadingLicense from "../src-tauri/resources/llc/LICENSE?raw";
 import Skyline from "./Skyline.vue";
 import Workbench from "./Workbench.vue";
 import Providers from "./Providers.vue";
+import MirrorPage from "./mirror/MirrorPage.vue";
+import GameEnhancementPage from "./game-enhancement/GameEnhancementPage.vue";
+import { useGameEnhancement } from "./game-enhancement/useGameEnhancement";
+const mirrorPage = ref<InstanceType<typeof MirrorPage>>();
 const nav = [
   ["首页", Home],
   ["汉化管理", Package],
   ["翻译工作台", Languages],
   ["文本增强", SlidersHorizontal],
   ["启动器", Play],
-  ["工具", Wrench],
+  ["镜之种", Gem],
   ["任务中心", History],
   ["设置", Settings],
+  ["工具", Wrench],
+  ["游戏增强", Gamepad2],
 ] as const;
-const page = ref(0),
+const visiblePages = [0, 1, 2, 3, 4, 5, 9, 6, 7] as const;
+const page = ref<number>(location.hash === "#mirror" ? 5 : location.hash === "#game-enhancement" ? 9 : 0),
   s = ref<Status>(),
   form = ref<Config>(),
   project = ref<Project>(),
@@ -242,6 +251,7 @@ async function refresh() {
     theme(form.value.theme);
   }
 }
+const enhancement = useGameEnhancement(page);
 const { flush, applying, failure } = usePreferences(
   form,
   s,
@@ -251,6 +261,7 @@ const { flush, applying, failure } = usePreferences(
     project.value = undefined;
   },
   toast,
+  enhancement.close,
 );
 async function act(
   action: Action,
@@ -322,6 +333,7 @@ async function act(
     } catch {}
   }, 400);
   try {
+    if (action === "launch" && !(await enhancement.flush())) return;
     if (action !== "choose" && !(await flush())) return;
     const r = await request<{ path?: string; message?: string; file?: string }>(
       action,
@@ -496,6 +508,8 @@ watch(
       <span>LCTA Neo</span><ChevronRight />{{ nav[page][0] }}
     </div>
     <div v-if="s && form" class="title-actions">
+      <button v-if="enhancement.canStop && page !== 9" class="text"
+        @click="enhancement.stop()">{{ enhancement.stopping ? "急停待确认" : enhancement.real ? "紧急关闭游戏增强" : "紧急关闭演练" }}</button>
       <button
         class="text"
         :disabled="!!busy"
@@ -504,31 +518,38 @@ watch(
       >
         <Sun v-if="dark" /><Moon v-else />
       </button>
-      <button class="text" title="刷新" :disabled="!!busy" @click="refresh">
+      <button
+        class="text"
+        title="刷新"
+        :disabled="page === 9 ? enhancement.checking : !!busy"
+        @click="page === 5 ? mirrorPage?.refresh() : page === 9 ? enhancement.refresh() : refresh()"
+      >
         <RefreshCcw />
       </button>
     </div>
   </TitleBar>
   <aside :inert="showUpdate">
     <nav>
-      <template v-for="([title, icon], i) in nav" :key="title"
+      <template v-for="i in visiblePages" :key="i"
         ><div v-if="i === 6" class="grow"></div>
         <small v-if="i === 0 || i === 4">{{
           i === 0 ? "工作区" : "管理"
         }}</small>
         <button
-          v-if="i !== 5"
-          :class="{ on: i === page || (page === 5 && i === 7) }"
+          :class="{ on: i === page || (page === 8 && i === 7) }"
           @click="go(i)"
         >
-          <component :is="icon" />{{ title
+          <component :is="nav[i][1]" />{{ nav[i][0]
           }}<i v-if="busy && i === 6"></i></button
       ></template>
     </nav>
     <footer><span>NEO</span> v{{ s?.version }}</footer>
   </aside>
   <main v-if="s && form" :inert="showUpdate">
-    <div class="content">
+    <KeepAlive>
+      <MirrorPage v-if="page === 5" ref="mirrorPage" :dark="dark" />
+    </KeepAlive>
+    <div v-if="page !== 5" class="content">
       <template v-if="page === 0">
         <div class="hero">
           <Skyline />
@@ -648,6 +669,12 @@ watch(
           @notify="toast"
           @settings="serviceSettings"
       /></Workbench>
+      <GameEnhancementPage
+        v-if="page === 9"
+        :control="enhancement"
+        @settings="go(7)"
+        @modal="managing = $event"
+      />
       <Enhance
         v-if="page === 3"
         :status="s"
@@ -664,7 +691,7 @@ watch(
         @copy="copy"
         @act="act"
       />
-      <template v-if="page === 5"
+      <template v-if="page === 8"
         ><h1>工具</h1>
         <section class="card">
           <div class="bar">
@@ -773,7 +800,7 @@ watch(
           >
         </section>
         <div class="bar">
-          <button @click="go(5)"><Wrench />资源与其他工具<ArrowRight /></button>
+          <button @click="go(8)"><Wrench />资源与其他工具<ArrowRight /></button>
         </div>
         <Providers
           :status="s"

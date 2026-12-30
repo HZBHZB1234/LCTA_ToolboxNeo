@@ -1,0 +1,15 @@
+[package]
+name = "neo-game-native"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "neo_game_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+neo-game-enhancement = { path = "../../crates/game-enhancement" }
+iced-x86.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_Threading","Win32_System_LibraryLoader","Win32_System_Memory","Win32_System_Diagnostics_Debug","Win32_UI_Input_KeyboardAndMouse"]}

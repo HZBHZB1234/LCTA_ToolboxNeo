@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "gaSha256": "b3ceb74b9b349d691272f5b8456aac02eaea2859c9dd50c7720bac4905ea59a1",
+  "entryCount": 29,
+  "description": "2026-12-24 构建（GA b3ceb74b，decrypted metadata SHA-256 E8E4EC49…）经审定的类别名。仅在该 GA 摘要匹配时作为可选快速路径使用；未知构建拒绝使用本表。成员名在本构建未改名（构造器/字段保留原名）。",
+  "notes": [
+    "证据：官方 DeobfuscationMap 类型行 + 当前 12-24 dump 字段/构造器签名 + 只读 ilspycmd 反编译 BepInEx/interop/Assembly-CSharp.dll 的 [ObfuscatedName] 属性，三方一致。",
+    "本表不读取 BepInEx/DeobfuscationMap.csv.gz 或 PortableLethe mapping-v1，也不把映射左列当原生名：左列是 interop 占位名。",
+    "Server.* 结算/日志/存档请求及其子格式类型在当前 metadata 中大量整类改名（namespace 清空），字段名与 .ctor 参数顺序保留。",
+    "本表只是快速路径；即使删除或 GA 不匹配，data/structural.json 的类级不变量仍可定位有锚点的类（无锚点的歧义格式类型只能依赖本表并 fail-closed）。"
+  ],
+  "entries": [
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_SubAccountLog", "nativeNamespace": "", "nativeName": "GDKGIIBIBOC" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_ExitMirrorDungeonMapNode", "nativeNamespace": "", "nativeName": "NBDFGIDHPEN" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_UpdateMirrorDungeonMapNode", "nativeNamespace": "", "nativeName": "LGDDIPMCGEG" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_UpdateMirrorDungeonUnits", "nativeNamespace": "", "nativeName": "AHIJKDHLAGN" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_ExitStageBattle", "nativeNamespace": "", "nativeName": "NLEJCGNOPGB" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_ExitStoryDungeonMapNode", "nativeNamespace": "", "nativeName": "KHBCCHHNNMF" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_ExitRailwayDungeonNode", "nativeNamespace": "", "nativeName": "JIFOEHHOLOJ" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "ReqPacket_Chapter10RPGUpdateSaveData", "nativeNamespace": "", "nativeName": "NBDCLIMLCGN" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "BattlePassParameterFormat", "nativeNamespace": "", "nativeName": "LHEFMPLKDEE" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DungeonStatisticsDataFormat", "nativeNamespace": "", "nativeName": "NMIBHLLFDPL" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "StageDamageStatisticFormat", "nativeNamespace": "", "nativeName": "BKELBIKABNI" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RailwayStatisticsDataFormat", "nativeNamespace": "", "nativeName": "IKFIJJOFJJC" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "AbnormalityUnlockInformationFormat", "nativeNamespace": "", "nativeName": "AGIPPDEKDIK" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DungeonEgoSkillStockFormat", "nativeNamespace": "", "nativeName": "LIAKILDLEBL" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RailwayEGOStockFormat", "nativeNamespace": "", "nativeName": "BOCCDMFCADP" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DungeonMapEgoGiftFormat", "nativeNamespace": "", "nativeName": "IFJNNCKCFKG" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DanteAbilityUsedLogFormat", "nativeNamespace": "", "nativeName": "BOFAEJONJEI" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "MissionConditionContextFormat", "nativeNamespace": "", "nativeName": "EGNLAJPNDEC" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DungeonSaveUnitInfoFormat", "nativeNamespace": "", "nativeName": "OJKALBHKKGC" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "MirrorDungeonSaveUnitInfoFormat", "nativeNamespace": "", "nativeName": "GIPENLKFBEF" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "StoryDungeonSaveUnitInfoFormat", "nativeNamespace": "", "nativeName": "OBHIBLPCFKK" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DungeonMapNodeFormat", "nativeNamespace": "", "nativeName": "DDHAIEBBIFM" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "DungeonChoiceEventSaveDataFormat", "nativeNamespace": "", "nativeName": "DBHLECILJME" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RailwayUnitStatusFormat", "nativeNamespace": "", "nativeName": "IFDMNDEADMJ" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RpgItemRow", "nativeNamespace": "", "nativeName": "NEIFOELBJLE" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RpgPlayerRow", "nativeNamespace": "", "nativeName": "IONGIPFDOPC" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RpgEgoStockRow", "nativeNamespace": "", "nativeName": "IEIILJHAGLE" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RpgFieldDropRow", "nativeNamespace": "", "nativeName": "PEOBEKKIKHF" },
+    { "assembly": "Assembly-CSharp", "namespace": "Server", "name": "RpgNpcKillRow", "nativeNamespace": "", "nativeName": "DECGEOCGLFK" }
+  ]
+}

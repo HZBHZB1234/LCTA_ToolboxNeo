@@ -17,7 +17,7 @@ onMounted(async () => {
       const p = await task();
       if (!p) return;
       stage.value = p.cancel ? "正在取消…" : p.stage;
-      percent.value = p.percent;
+      percent.value = p.stage.startsWith("游戏运行中") ? 100 : Math.min(99,p.percent);
       if (p.percent === 100) {
         if (!started) started = Date.now();
         seconds.value = Math.floor((Date.now() - started) / 1000);

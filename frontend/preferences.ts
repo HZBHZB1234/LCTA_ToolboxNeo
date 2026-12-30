@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { appWindow } from "./window";
+import { invoke } from "@tauri-apps/api/core";
 import {
   defaultStyle,
   request,
@@ -32,6 +33,7 @@ export function usePreferences(
   refresh: () => Promise<void>,
   resetProject: () => void,
   report: (message: string, bad: boolean) => void,
+  beforeClose?: () => Promise<boolean>,
 ) {
   let timer = 0;
   let retry = 0;
@@ -163,11 +165,13 @@ export function usePreferences(
     if (!win) return;
     unlisten = await win.onCloseRequested(async (event) => {
       event.preventDefault();
+      if (beforeClose && !(await beforeClose())) return;
       if (!(await flush())) return;
       // Never interrupt a directory swap. A queued style is persisted on disk
       // and can be completed by the next launcher or desktop session.
       clearTimeout(retry);
       if (deploying) await deploying.catch(() => {});
+      if (await invoke<boolean>("mirror_hide").catch(() => false)) return;
       await win.destroy();
     });
   });

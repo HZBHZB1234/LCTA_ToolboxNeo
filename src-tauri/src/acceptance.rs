@@ -234,3 +234,79 @@ fn published_packs() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn increment_to_activation() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    fs::create_dir_all(root.join("game/LimbusCompany_Data"))?;
+    fs::write(root.join("game/LimbusCompany.exe"), [])?;
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let c = Config {
+        game: root.join("game").display().to_string(),
+        endpoint: format!("http://{}/v1", socket.local_addr()?),
+        model: "mock".into(),
+        mode: "quick".into(),
+        timeout: 10,
+        ..Default::default()
+    };
+    let dir = lang(&c)?;
+    let active = dir.join("Local");
+    save(&dir.join("config.json"), &json!({"lang":"Local"}))?;
+    let original =
+        json!({"dataList":[{"id":9,"text":"额外条目"},{"id":1,"text":"保留","localOnly":123}]});
+    save(&active.join("UI.json"), &original)?;
+    save(
+        &active.join("Keep.json"),
+        &json!({"dataList":[{"id":4,"text":"完整"}]}),
+    )?;
+    save(
+        &dir.parent()
+            .unwrap()
+            .join("Assets/Resources_moved/Localize/kr/KR_UI.json"),
+        &json!({"dataList":[{"id":1,"text":"기존"},{"id":2,"text":"입장"}]}),
+    )?;
+    let j = Job::default();
+    assert_eq!(gaps::scan(root, &c, &j)?["count"], 1);
+    let worker = std::thread::spawn(move || {
+        let (mut conn, _) = socket.accept().unwrap();
+        let mut raw = Vec::new();
+        loop {
+            let mut buf = [0; 4096];
+            let n = conn.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if let Some((_, body)) = String::from_utf8_lossy(&raw).split_once("\r\n\r\n") {
+                if serde_json::from_str::<Value>(body).is_ok() {
+                    break;
+                }
+            }
+        }
+        let data =
+            json!({"choices":[{"message":{"content":"{\"items\":[{\"id\":0,\"cn\":\"进入\"}]}"}}]})
+                .to_string();
+        write!(conn,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let result = gaps::batch(root, &c, &json!({"files":["KR_UI.json"],"online":true}), &j)?;
+    worker.join().unwrap();
+    assert_eq!(result["batchResult"]["generated"], true);
+    assert_eq!(packages::active(&c), "Local");
+    let output = root
+        .join("translations/bases")
+        .join(gaps::generated(root, &c)?);
+    let doc = read(&output.join("UI.json"))?;
+    assert_eq!(doc["dataList"][0]["text"], "保留");
+    assert_eq!(doc["dataList"][0]["localOnly"], 123);
+    assert_eq!(doc["dataList"][1]["text"], "进入");
+    assert_eq!(doc["dataList"][2]["text"], "额外条目");
+    assert!(output.join("Keep.json").is_file());
+    packages::install(root, &c, "@generated", &j)?;
+    assert_ne!(packages::active(&c), "Local");
+    assert!(gaps::generated(root, &c).is_err());
+    assert_eq!(read(&active.join("UI.json"))?, original);
+    packages::restore(root, &c)?;
+    assert_eq!(packages::active(&c), "Local");
+    Ok(())
+}
