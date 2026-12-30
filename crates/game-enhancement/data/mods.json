@@ -1,0 +1,191 @@
+[
+  {
+    "id": "M02", "key": "speed", "title": "全局变速", "group": "时间",
+    "risk": "影响全局速度", "kind": "number", "min": 50, "max": 2000, "default": 100, "unit": "%", "presets": [100, 200, 300, 500, 1000, 2000]
+  },
+  {
+    "id": "M04", "key": "damage_dealt", "title": "己方伤害倍率", "group": "战斗",
+    "risk": "改变己方造成的伤害", "kind": "number", "min": 1, "max": 100000, "default": 200, "unit": "%"
+  },
+  {
+    "id": "M05", "key": "damage_taken", "title": "己方承伤倍率", "group": "战斗",
+    "risk": "改变己方受到的伤害", "kind": "number", "min": 0, "max": 100000, "default": 50, "unit": "%"
+  },
+  {
+    "id": "M06", "key": "damage_layer", "title": "伤害结算层", "group": "战斗",
+    "risk": "护甲层暂不支持", "kind": "select", "default": 0,
+    "choices": [
+      { "value": 0, "title": "自动（生命结算）", "supported": true },
+      { "value": 1, "title": "生命结算", "supported": true },
+      { "value": 2, "title": "护甲层", "supported": false }
+    ]
+  },
+  {
+    "id": "M07", "key": "protect_hp", "title": "我方生命保护", "group": "战斗",
+    "risk": "影响我方生命结算", "kind": "switch", "default": false
+  },
+  {
+    "id": "M08", "key": "heal_allies", "title": "己方全体回血", "group": "战斗",
+    "risk": "立即影响己方全体", "kind": "action", "target": null,
+    "params": []
+  },
+  {
+    "id": "M09", "key": "protect_sp", "title": "SP 消耗保护", "group": "战斗",
+    "risk": "改变 SP 消耗", "kind": "switch", "default": false
+  },
+  {
+    "id": "M10", "key": "set_sanity", "title": "指定理智", "group": "单位操作",
+    "risk": "覆盖目标当前理智", "kind": "action", "target": "ally_or_team",
+    "params": [
+      { "key": "value", "title": "理智", "kind": "number", "min": -45, "max": 45, "default": 30 }
+    ]
+  },
+  {
+    "id": "M11", "key": "clash_bonus", "title": "拼点加值", "group": "战斗",
+    "risk": "改变拼点结果", "kind": "number", "min": -1000, "max": 1000, "default": 0
+  },
+  {
+    "id": "M12", "key": "coin_bonus", "title": "硬币威力加值", "group": "战斗",
+    "risk": "改变硬币威力", "kind": "number", "min": -1000, "max": 1000, "default": 0
+  },
+  {
+    "id": "M13", "key": "reduce_enemy_hp", "title": "敌方单次削血", "group": "敌方",
+    "risk": "立即改变敌方生命", "kind": "action", "target": null,
+    "params": [
+      { "key": "value", "title": "数值", "kind": "number", "min": 0, "max": 999999, "default": 0 }
+    ]
+  },
+  {
+    "id": "M14", "key": "lethal_damage", "title": "后续伤害必杀", "group": "敌方",
+    "risk": "后续伤害可直接击杀目标", "kind": "switch", "default": false
+  },
+  {
+    "id": "M15", "key": "kill_on_spawn", "title": "敌方登场即死", "group": "敌方",
+    "risk": "影响后续登场的敌人", "kind": "switch", "default": false
+  },
+  {
+    "id": "M16", "key": "preserve_saplings", "title": "光之树苗不消耗", "group": "资源",
+    "risk": "改变资源消耗", "kind": "switch", "default": false
+  },
+  {
+    "id": "M17", "key": "set_saplings", "title": "指定树苗次数", "group": "资源",
+    "risk": "覆盖当前次数", "kind": "action", "target": null,
+    "params": [
+      { "key": "value", "title": "次数", "kind": "number", "min": 0, "max": 99, "default": 0 }
+    ]
+  },
+  {
+    "id": "M18", "key": "auto_battle", "title": "胜率自动战斗", "group": "控制",
+    "risk": "自动执行战斗操作", "kind": "switch", "default": false
+  },
+  {
+    "id": "M19", "key": "rpg_restore", "title": "RPG 全队恢复", "group": "探索",
+    "risk": "立即恢复全队", "kind": "action", "target": null,
+    "params": []
+  },
+  {
+    "id": "M20", "key": "rpg_set_hp", "title": "RPG 指定生命", "group": "探索",
+    "risk": "覆盖当前生命", "kind": "action", "target": null,
+    "params": [
+      { "key": "value", "title": "生命", "kind": "number", "min": 1, "max": 99999999, "default": 150 }
+    ]
+  },
+  {
+    "id": "M21", "key": "rpg_attack_bonus", "title": "RPG 攻击加成", "group": "探索",
+    "risk": "改变攻击力", "kind": "number", "min": 0, "max": 999999, "default": 10
+  },
+  {
+    "id": "M22", "key": "rpg_attack_override", "title": "RPG 攻击覆盖", "group": "探索",
+    "risk": "覆盖攻击力", "kind": "number", "min": 1, "max": 99999999, "default": 50
+  },
+  {
+    "id": "M23", "key": "rpg_fill_items", "title": "RPG 物品叠满", "group": "探索",
+    "risk": "立即改变物品数量", "kind": "action", "target": null,
+    "params": []
+  },
+  {
+    "id": "M24", "key": "rpg_move_speed", "title": "RPG 探索移速", "group": "探索",
+    "risk": "改变探索移动速度", "kind": "number", "min": 10, "max": 2000, "default": 200, "unit": "%"
+  },
+  {
+    "id": "M25", "key": "unlock_skins", "title": "全部皮肤解锁", "group": "资源",
+    "risk": "改变皮肤可用状态", "kind": "switch", "default": false
+  },
+  {
+    "id": "A07", "key": "clear_enemies", "title": "清空敌方", "group": "敌方",
+    "risk": "立即清空场上敌方", "kind": "action", "target": null,
+    "params": []
+  },
+  {
+    "id": "A11", "key": "coin_face", "title": "硬币正反面控制", "group": "战斗",
+    "risk": "改变硬币结果", "kind": "select", "default": 0,
+    "choices": [
+      { "value": 0, "title": "关闭", "supported": true },
+      { "value": 1, "title": "强制正面", "supported": true },
+      { "value": 2, "title": "强制反面", "supported": true }
+    ]
+  },
+  {
+    "id": "A12", "key": "max_sanity", "title": "理智锁满", "group": "战斗",
+    "risk": "持续改变理智", "kind": "switch", "default": false
+  },
+  {
+    "id": "A17", "key": "restore_hp", "title": "单体/全体回满", "group": "单位操作",
+    "risk": "全体仅限我方", "kind": "action", "target": "ally_or_team",
+    "params": []
+  },
+  {
+    "id": "A18", "key": "add_shield", "title": "添加护盾", "group": "单位操作",
+    "risk": "立即改变目标护盾", "kind": "action", "target": "ally",
+    "params": [
+      { "key": "value", "title": "护盾", "kind": "number", "min": 1, "max": 9999, "default": 100 }
+    ]
+  },
+  {
+    "id": "A19", "key": "boost_speed", "title": "单位加速", "group": "单位操作",
+    "risk": "立即改变目标速度", "kind": "action", "target": "ally",
+    "params": [
+      { "key": "value", "title": "速度加值", "kind": "number", "min": -10, "max": 10, "default": 3 }
+    ]
+  },
+  {
+    "id": "A20", "key": "clear_stagger", "title": "解除混乱", "group": "单位操作",
+    "risk": "立即解除目标混乱", "kind": "action", "target": "ally",
+    "params": []
+  },
+  {
+    "id": "A21", "key": "kill_unit", "title": "单位击杀", "group": "单位操作",
+    "risk": "可击杀我方单位", "kind": "action", "target": "any",
+    "params": []
+  },
+  {
+    "id": "A24", "key": "add_status", "title": "添加状态", "group": "单位操作",
+    "risk": "立即改变我方目标状态", "kind": "action", "target": "ally",
+    "params": [
+      { "key": "name", "title": "状态名称", "kind": "text", "allow_empty": false, "default": "" },
+      { "key": "stacks", "title": "层数", "kind": "number", "min": 0, "max": 999, "default": 1 },
+      { "key": "turns", "title": "回合数", "kind": "number", "min": 0, "max": 999, "default": 1 },
+      { "key": "rounds", "title": "轮数", "kind": "number", "min": 0, "max": 99, "default": 0 }
+    ]
+  },
+  {
+    "id": "A25", "key": "remove_status", "title": "移除/清空状态", "group": "单位操作",
+    "risk": "留空会清空目标全部状态", "kind": "action", "target": "any",
+    "params": [
+      { "key": "name", "title": "状态名称（留空清空全部）", "kind": "text", "allow_empty": true, "default": "" }
+    ]
+  },
+  {
+    "id": "A29", "key": "auto_submit", "title": "自动提交与延迟", "group": "控制",
+    "risk": "到达延迟时间后自动提交", "kind": "number", "min": 0, "max": 5000, "default": 300, "unit": "ms"
+  },
+  {
+    "id": "A30", "key": "auto_target", "title": "自动指定目标", "group": "控制",
+    "risk": "自动选择目标", "kind": "switch", "default": false
+  },
+  {
+    "id": "A31", "key": "submit", "title": "手动提交", "group": "控制",
+    "risk": "立即提交当前操作", "kind": "action", "target": null,
+    "params": []
+  }
+]
