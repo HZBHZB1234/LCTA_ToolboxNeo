@@ -1,5 +1,6 @@
 //! Feature lifecycle runs serially on the control thread. Only lightweight,
 //! thread-safe event and hook callbacks may run concurrently.
+mod enhance;
 pub mod security;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -212,7 +213,9 @@ impl Features {
     }
 
     pub fn configure(&mut self, options: &Options) -> Result<()> {
-        for id in self.entries.keys().copied().collect::<Vec<_>>() {
+        let mut order = self.entries.keys().copied().collect::<Vec<_>>();
+        enhance::order_zoom(&mut order, &options.display);
+        for id in order {
             self.run(id, |module, ctx| {
                 ctx.out.receipt.error = None;
                 module.configure(ctx, options)
@@ -286,5 +289,6 @@ impl Drop for Features {
 
 /// Production registration point. No feature subscribes until initialize succeeds.
 pub fn register(features: &mut Features) -> Result<()> {
-    security::register(features)
+    security::register(features)?;
+    enhance::register(features)
 }
