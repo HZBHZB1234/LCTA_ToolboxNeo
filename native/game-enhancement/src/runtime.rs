@@ -160,6 +160,19 @@ pub trait Runtime: Send + Sync {
     ) -> Result<Method> {
         Err(Error::RuntimeUnavailable)
     }
+    /// Resolve a method by class and name with an exact physical argument count.
+    /// For signatures whose full parameter type list is not enumerated (for
+    /// example packet constructors). Implementations must require a unique
+    /// match (otherwise `MethodAmbiguous`) and check the return type when given.
+    fn method_by_arity(
+        &self,
+        _class: Class,
+        _name: &str,
+        _arguments: usize,
+        _returns: Option<Type>,
+    ) -> Result<Method> {
+        Err(Error::Unsupported)
+    }
     fn field(&self, class: Class, name: &str) -> Result<Field> {
         Err(Error::RuntimeUnavailable)
     }
