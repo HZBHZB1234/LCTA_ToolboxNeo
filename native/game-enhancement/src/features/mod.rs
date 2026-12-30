@@ -6,6 +6,7 @@ mod mods;
 pub mod security;
 #[cfg(test)]
 pub(crate) mod tests;
+mod units;
 
 use crate::{
     events::{Event, EventBus, Subscription},
@@ -294,5 +295,6 @@ pub fn register(features: &mut Features) -> Result<()> {
     security::register(features)?;
     enhance::register(features)?;
     mods::register(features)?;
-    control::register(features)
+    control::register(features)?;
+    units::register(features)
 }
