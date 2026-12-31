@@ -1,5 +1,7 @@
 use super::*;
 pub(crate) mod cdn;
+#[cfg(test)]
+mod resource_tests;
 use reqwest::blocking::Client;
 use std::time::Duration;
 pub fn client(t: u64) -> Result<Client> {
@@ -148,6 +150,19 @@ pub fn fetch(root: &Path, c: &Config, j: &Job) -> Result<Value> {
         _ => bail!("本地语言包不需要在线更新"),
     }
 }
+// The default connector honors system proxy settings and normal hosts/DNS.
+pub fn resource_client(bundles: bool) -> Result<Client> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if bundles {
+        headers.insert("X-Requested-With", "this_is_header_value".parse()?);
+    }
+    Ok(Client::builder()
+        .default_headers(headers)
+        .user_agent("UnityPlayer/6000.3.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(if bundles { 600 } else { 300 }))
+        .build()?)
+}
 pub fn preload(root: &Path, c: &Config, j: &Job) -> Result<Value> {
     let game = lang(c)?.parent().unwrap().to_path_buf();
     let bytes = fs::read(game.join("resources.assets"))?;
@@ -160,19 +175,12 @@ pub fn preload(root: &Path, c: &Config, j: &Job) -> Result<Value> {
         .context("未识别本地游戏资源版本")?;
     drop(bytes);
     let dir = root.join("cache/localize").join(&ver);
-    let mut routes = None;
+    let http = resource_client(false)?;
     for locale in ["kr", "en", "jp"] {
         j.check()?;
         let zip = dir.join(format!("localize_{locale}.zip"));
-        if !zip.is_file() {
-            let url=format!("https://downloadcommon.limbuscompanycdn.org/{ver}/Assets/Resources_moved/Localize/localize_{locale}.zip");
-            if routes.is_none() {
-                let mut r = cdn::Routes::new(root, cdn::TEXT, c.optimize_cdn)?;
-                r.select(&url, b"PK", j)?;
-                routes = Some(r);
-            }
-            transfer::resource(root, routes.as_ref().unwrap(), &url, &zip, j, None, None)?;
-        }
+        let url=format!("https://downloadcommon.limbuscompanycdn.org/{ver}/Assets/Resources_moved/Localize/localize_{locale}.zip");
+        download(root, &http, &url, &zip, j)?;
         if !dir.join(locale).exists() {
             let tmp = tempfile::tempdir_in(root.join("temp"))?;
             packages::unpack(&zip, tmp.path(), j)?;

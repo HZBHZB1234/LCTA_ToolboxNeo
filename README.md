@@ -74,7 +74,7 @@
 
 所有应用状态都位于 %APPDATA%\LCTA_ToolboxNeo。系统 WebView2 使用 cache/webview。config.json 不存放明文密钥。database 包含翻译记忆、任务历史、加密凭据和安装记录。translations 存储工作台、上一份草稿、补译清单及输出。packages 和 fonts 分别存储语言包和所选字体的副本，backups 用于回退，cache 可用设置中的清理功能部分清空。
 
-用户选择部署、切换、写入 Steam 启动项或公告时，会改动游戏或 Steam 自己需要读取的文件。先在对应页面还原，再删除应用数据。不要直接删除 backups 或 database。游戏运行时不执行语言包切换。设置中“资源与其他工具”的公告同步只处理已有的本地公告详情，使用 notice.lcta.top。网络诊断只测试 HTTPS 连接，预下载仅为程序自身选择解析结果中的可用 CDN 节点，不修改系统 hosts。
+用户选择部署、切换、写入 Steam 启动项或公告时，会改动游戏或 Steam 自己需要读取的文件。先在对应页面还原，再删除应用数据。不要直接删除 backups 或 database。游戏运行时不执行语言包切换。设置中“资源与其他工具”的公告同步只处理已有的本地公告详情，使用 notice.lcta.top。网络诊断只测试 HTTPS 连接，预下载直接沿用系统代理和 hosts，不触发测速。可在“资源与其他工具”独立执行 CDN 优选，按需启用启动前优选和自动写入系统 hosts。更改影响系统，移除方法见[资源说明](docs/resources.md)。
 
 ## 开发
 

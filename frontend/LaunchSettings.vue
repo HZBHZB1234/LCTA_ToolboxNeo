@@ -22,6 +22,11 @@ const enabled = computed(() => props.form.preload || props.form.bundles);
 const both = computed(() => props.form.preload && props.form.bundles);
 const fields = [
   [
+    "cdn_on_launch",
+    "启动前优选 CDN",
+    "独立于预下载。自动写入 hosts 和缓存时长可在设置的「资源与其他工具」中调整。",
+  ],
+  [
     "auto_update",
     "启动前更新汉化",
     "在线来源启用后可用，手动切换汉化会暂停更新。",

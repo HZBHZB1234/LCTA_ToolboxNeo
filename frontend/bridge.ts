@@ -65,7 +65,9 @@ export type Config = {
   source: string;
   configured: boolean;
   style: LocalStyle;
-  optimize_cdn: boolean;
+  cdn_on_launch: boolean;
+  cdn_auto_apply: boolean;
+  cdn_cache_hours: number;
   concurrency: number;
   rpm: number;
   tpm: number;
@@ -153,6 +155,17 @@ export type Totals = {
   allowance: number | null;
 };
 export type Status = {
+  cdn?: {
+    current: Record<string, string>;
+    error?: string;
+    results: ({
+      ip: string;
+      ms: number;
+      speed: number | null;
+      loss: number | null;
+      at: number;
+    } | null)[];
+  };
   services?: {
     fallback?: boolean;
     backups?: string[];
@@ -271,6 +284,11 @@ export type Action =
   | "prepare_now"
   | "preload"
   | "network"
+  | "cdn_cf"
+  | "cdn_front"
+  | "cdn_all"
+  | "cdn_apply"
+  | "cdn_remove"
   | "extract"
   | "launch"
   | "diagnose";
@@ -352,6 +370,11 @@ export const titles: Record<Action, string> = {
   prepare_now: "增量预下载",
   preload: "预下载原文",
   network: "网络诊断",
+  cdn_cf: "Cloudflare 优选",
+  cdn_front: "CloudFront 优选",
+  cdn_all: "一键全优选",
+  cdn_apply: "写入 hosts",
+  cdn_remove: "移除 CDN 优选",
   extract: "提取 TextAsset",
   launch: "启动游戏",
   diagnose: "环境诊断",

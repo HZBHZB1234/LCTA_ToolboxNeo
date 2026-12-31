@@ -1,7 +1,6 @@
 //! Keep one validated, contiguous prefix across interruptions. The second range
 //! is disposable and cannot contaminate that prefix if the remote file changes.
 use super::*;
-use network::cdn::Routes;
 use reqwest::{
     blocking::{Client, Response},
     header,
@@ -19,9 +18,8 @@ const MAX_BYTES: u64 = 2_147_483_648;
 const SPLIT_AT: u64 = 32 << 20;
 
 pub fn get(root: &Path, http: &Client, url: &str, out: &Path, j: &Job, notify: bool) -> Result<()> {
-    let routes = Routes::single(http.clone());
     Download {
-        routes: &routes,
+        http,
         url,
         j,
         limit: None,
@@ -31,7 +29,7 @@ pub fn get(root: &Path, http: &Client, url: &str, out: &Path, j: &Job, notify: b
 }
 pub(crate) fn resource(
     root: &Path,
-    routes: &Routes,
+    http: &Client,
     url: &str,
     out: &Path,
     j: &Job,
@@ -39,7 +37,7 @@ pub(crate) fn resource(
     estimate: Option<u64>,
 ) -> Result<()> {
     Download {
-        routes,
+        http,
         url,
         j,
         limit: budget,
@@ -85,7 +83,7 @@ fn range(r: &Response, start: u64, last: Option<u64>) -> Result<u64> {
 }
 
 struct Download<'a> {
-    routes: &'a Routes,
+    http: &'a Client,
     url: &'a str,
     j: &'a Job,
     limit: Option<&'a Limit>,
@@ -122,11 +120,11 @@ impl Download<'_> {
                 .map(|b| b.acquire(self.j, hint.is_some()))
                 .transpose()?;
             let (_main, spare) = permits.unzip();
-            let (id, http) = self.routes.current();
+
             let extra = hint
                 .zip(spare.flatten())
                 .map(|(size, slot)| (size / 2, slot));
-            let result = self.attempt(id, http, &part, &tag, extra);
+            let result = self.attempt(&part, &tag, extra);
             if result.is_ok() {
                 self.j.check()?;
                 plain(out)?;
@@ -136,7 +134,7 @@ impl Download<'_> {
                 return Ok(());
             }
             self.j.check()?;
-            self.routes.failed(id);
+
             if attempt == 2 {
                 return result;
             }
@@ -146,8 +144,6 @@ impl Download<'_> {
 
     fn attempt(
         &self,
-        id: usize,
-        http: &Client,
         part: &Path,
         tag_path: &Path,
         extra: Option<(u64, limit::Slot<'_>)>,
@@ -159,7 +155,8 @@ impl Download<'_> {
             part.metadata().map_or(0, |m| m.len())
         };
         let extra = extra.filter(|_| n == 0);
-        let mut req = http
+        let mut req = self
+            .http
             .get(self.url)
             .header(header::ACCEPT_ENCODING, "identity");
         if n > 0 {
@@ -223,7 +220,8 @@ impl Download<'_> {
                 let other = s.spawn(|| {
                     let _slot = slot;
                     self.j.check()?;
-                    let mut rest = http
+                    let mut rest = self
+                        .http
                         .get(self.url)
                         .header(header::ACCEPT_ENCODING, "identity")
                         .header(header::RANGE, format!("bytes={cut}-"))
@@ -236,10 +234,10 @@ impl Download<'_> {
                         "第二段的验证器或范围已变更"
                     );
                     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-                    self.copy(id, &mut rest, temp.as_file_mut(), cut, Some(total))?;
+                    self.copy(&mut rest, temp.as_file_mut(), cut, Some(total))?;
                     Ok::<_, anyhow::Error>(temp)
                 });
-                self.copy(id, &mut r, &mut file, 0, Some(cut))?;
+                self.copy(&mut r, &mut file, 0, Some(cut))?;
                 other.join().map_err(|_| anyhow!("分段下载中止"))?
             })?;
             self.j.check()?;
@@ -252,7 +250,7 @@ impl Download<'_> {
                 b.split()
             }
         } else {
-            self.copy(id, &mut r, &mut file, n, total)?;
+            self.copy(&mut r, &mut file, n, total)?;
         }
         file.sync_all()?;
         Ok(())
@@ -260,7 +258,6 @@ impl Download<'_> {
 
     fn copy(
         &self,
-        id: usize,
         r: &mut Response,
         file: &mut fs::File,
         mut n: u64,
@@ -276,7 +273,6 @@ impl Download<'_> {
             n += len as u64;
             ensure!(n <= total.unwrap_or(MAX_BYTES), "下载超过声明大小");
             file.write_all(&buf[..len])?;
-            self.routes.received(id, len);
             if let Some(b) = self.limit {
                 b.received(len)
             }

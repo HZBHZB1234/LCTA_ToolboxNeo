@@ -69,10 +69,11 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
         .collect::<Vec<_>>();
     let gaps = gaps::current_report(root, c);
     let bundles = read(&root.join("logs/bundles.json")).ok();
+    let cdn = network::cdn::snapshot(root);
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
     let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"stylePending":settings::pending(root,c),"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"stylePending":settings::pending(root,c),"cdn":cdn,"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
     )
 }
 fn steam_arg() -> Result<String> {
@@ -82,6 +83,7 @@ fn steam_arg() -> Result<String> {
     ))
 }
 fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
+    network::cdn::before_launch(root, c, j)?;
     if c.notice {
         if let Err(e) = notices::sync(root, j, true) {
             let _ = write(&root.join("logs/notice.log"), e.to_string().as_bytes());
@@ -195,6 +197,11 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
     let _guard = if matches!(
         action,
         "bundles"
+            | "cdn_cf"
+            | "cdn_front"
+            | "cdn_all"
+            | "cdn_apply"
+            | "cdn_remove"
             | "bundle_scan"
             | "install"
             | "clear_cache"
@@ -487,6 +494,9 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         }
         "preload" => network::preload(root, &c, j),
         "network" => network::check(root, j),
+        "cdn_cf" | "cdn_front" | "cdn_all" | "cdn_apply" | "cdn_remove" => {
+            network::cdn::run(root, &c, j, action)
+        }
         "extract" | "repack" => {
             let p = if action == "extract" {
                 choose("unity", &c, root)?
@@ -778,6 +788,21 @@ fn start() -> Result<()> {
     Ok(())
 }
 fn main() {
+    // UAC helper must exit before touching the user's profile, webview or launcher.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--cdn-hosts")
+    {
+        let args = std::env::args_os()
+            .skip(2)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        std::process::exit(if network::cdn::helper(&args).is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     // Never initialize a webview, claim the main instance, or run a launcher
     // in the process Steam counts as the game.
     if std::env::args_os()

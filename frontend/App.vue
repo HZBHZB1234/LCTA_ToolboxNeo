@@ -60,6 +60,7 @@ import TitleBar from "./TitleBar.vue";
 import Packages from "./Packages.vue";
 import Enhance from "./Enhance.vue";
 import LaunchSettings from "./LaunchSettings.vue";
+import CdnSettings from "./CdnSettings.vue";
 import { current, defaultStyle } from "./bridge";
 import "./workflow.css";
 import loadingLicense from "../src-tauri/resources/llc/LICENSE?raw";
@@ -176,6 +177,15 @@ const checks = computed(
     ] as const,
 );
 const confirm: Partial<Record<Action, string>> = {
+  cdn_cf: "首次使用会获取并校验 CloudflareSpeedTest，下载测速会消耗流量。",
+  cdn_front:
+    "将通过系统 DNS、阿里和 DNSPod 查询游戏 API 地址并进行多轮直连测试。",
+  cdn_all:
+    "将获取并校验 CloudflareSpeedTest，测速会消耗流量。游戏 API 优选会使用系统 DNS、阿里和 DNSPod。",
+  cdn_apply:
+    "将优选结果写入系统 hosts 的受管区块，影响游戏和其他程序。Windows 可能要求管理员授权。",
+  cdn_remove:
+    "移除新旧工具的 CDN 受管区块并清空优选结果。保留其他 hosts 记录。若启用了启动前自动写入，下次启动会再次优选。",
   bundles:
     "本次只补齐缓存缺失的资源。流量以实际下载量为准，已缓存的资源将跳过。",
   repack: "请只选择来自可信游戏资源、包含 neo-assets.json 的提取文件夹。",
@@ -321,7 +331,11 @@ async function act(
             : action === "fetch"
               ? String(args.label || sourceName.value) + " · " + confirm[action]
               : confirm[action]) +
-      (args.files ? " 文件数 " + (args.files as string[]).length : "");
+      (args.files ? " 文件数 " + (args.files as string[]).length : "") +
+      (["cdn_cf", "cdn_front", "cdn_all"].includes(action) &&
+      form.value?.cdn_auto_apply
+        ? " 已开启自动写入，成功的结果会应用到系统 hosts。"
+        : "");
     return;
   }
   dialog.value = "";
@@ -763,6 +777,7 @@ watch(
             </details>
           </div>
         </section>
+        <CdnSettings :status="s" :form="form" :busy="!!busy" @act="act" />
         <section class="card rows">
           <div class="line" v-for="[a, ic, title, desc] of tools">
             <component :is="ic" />
@@ -874,16 +889,6 @@ watch(
         <p>当前翻译记忆 {{ s.memory }} 条。翻译偏好将在下次翻译时使用。</p>
         <h2>存储管理</h2>
         <section class="card rows">
-          <label class="line"
-            ><div class="grow">
-              <b>优选 CDN 节点</b>
-              <p>
-                对比下载速度，自动切换游戏资源和三语原文的节点。仅在 Neo
-                内生效。
-              </p>
-            </div>
-            <input class="switch" type="checkbox" v-model="form.optimize_cdn"
-          /></label>
           <div class="line">
             <div class="grow wrap">
               <b>Unity 游戏缓存</b>
@@ -927,6 +932,9 @@ watch(
         [
           'bundles',
           'bundle_scan',
+          'cdn_cf',
+          'cdn_front',
+          'cdn_all',
           'repack',
           'fetch',
           'setup',

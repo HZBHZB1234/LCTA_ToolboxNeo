@@ -79,19 +79,11 @@ pub(super) fn load(
     aa: &Path,
     ver: &str,
     url: &str,
-    routes: &Routes,
+    http: &Client,
     j: &Job,
 ) -> Result<(Plan, &'static str, bool)> {
     let path = root.join(format!("cache/{ver}.bin"));
-    let (id, http) = routes.current();
-    let result = online(http, url, &path, j).or_else(|e| {
-        j.check()?;
-        if id == 0 {
-            return Err(e);
-        }
-        routes.failed(id);
-        online(routes.default_client(), url, &path, j)
-    });
+    let result = online(http, url, &path, j);
     j.check()?;
     if let Ok((p, cached)) = result {
         return Ok((p, "在线清单", cached));
@@ -165,19 +157,19 @@ mod tests {
             assert_eq!(p.entries[0].size, Some(321));
         }
         worker.join().unwrap()?;
-        let routes = Routes::single(client);
+
         assert_eq!(
-            load(root.path(), root.path(), "test", &url, &routes, &j)?.1,
+            load(root.path(), root.path(), "test", &url, &client, &j)?.1,
             "上次在线清单"
         );
         fs::write(&path, b"invalid")?;
         fs::write(root.path().join("catalog.bin"), fixture())?;
         assert_eq!(
-            load(root.path(), root.path(), "test", &url, &routes, &j)?.1,
+            load(root.path(), root.path(), "test", &url, &client, &j)?.1,
             "游戏内置清单"
         );
         j.stop.store(true, Ordering::Relaxed);
-        assert!(load(root.path(), root.path(), "test", &url, &routes, &j).is_err());
+        assert!(load(root.path(), root.path(), "test", &url, &client, &j).is_err());
         Ok(())
     }
 }

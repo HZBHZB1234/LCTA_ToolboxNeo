@@ -69,16 +69,14 @@ fn split_validates_and_reassembles_or_resumes() -> Result<()> {
         });
         let tmp = tempfile::tempdir()?;
         let limit = Limit::new();
-        let routes = Routes::single(
-            Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(6))
-                .build()?,
-        );
+        let http = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(6))
+            .build()?;
         let out = tmp.path().join("out");
         resource(
             tmp.path(),
-            &routes,
+            &http,
             &url,
             &out,
             &Job::default(),
@@ -120,12 +118,12 @@ fn ignored_range_is_a_single_full_response() -> Result<()> {
         .unwrap();
     });
     let tmp = tempfile::tempdir()?;
-    let routes = Routes::single(Client::builder().no_proxy().build()?);
+    let http = Client::builder().no_proxy().build()?;
     let out = tmp.path().join("bundle");
     let limit = Limit::new();
     resource(
         tmp.path(),
-        &routes,
+        &http,
         &url,
         &out,
         &Job::default(),

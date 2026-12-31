@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 mod manifest;
-use network::cdn::{Routes, BUNDLES as HOST};
+const HOST: &str = "download.limbuscompanycdn.org";
 use std::{cmp::Reverse, sync::atomic::AtomicU64, time::Instant};
 use transfer::limit::{Limit, MAX};
 #[derive(Debug, Clone, Serialize)]
@@ -221,9 +221,9 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
     let dir = migration::cache(root)?;
     plain(&dir)?;
     j.check()?;
-    let mut routes = Routes::new(root, HOST, c.optimize_cdn)?;
+    let http = network::resource_client(true)?;
     j.set("读取官方资源清单", 1);
-    let (p, source, reused) = manifest::load(root, &aa, &ver, &url, &routes, j)?;
+    let (p, source, reused) = manifest::load(root, &aa, &ver, &url, &http, j)?;
     let mut missing = vec![];
     for e in &p.entries {
         j.check()?;
@@ -243,12 +243,6 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
         );
     }
     packages::available()?;
-    if let Some(e) = missing
-        .first()
-        .filter(|e| e.size.is_some_and(|n| n >= 512 << 10))
-    {
-        routes.select(&format!("https://{HOST}/{ver}/{}", e.file), b"UnityFS\0", j)?;
-    }
     let limit = Limit::new();
     let download_start = Instant::now();
     let parse = Mutex::new(());
@@ -266,7 +260,7 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
         let result = (|| -> Result<()> {
             transfer::resource(
                 root,
-                &routes,
+                &http,
                 &format!("https://{HOST}/{ver}/{}", e.file),
                 &out,
                 j,
@@ -303,7 +297,7 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
     report["elapsedMs"] = json!(clock.elapsed().as_millis() as u64);
     report["writtenBytes"] = json!(written.load(Ordering::Relaxed));
     report["transfer"] = limit.summary();
-    report["cdn"] = routes.summary();
+
     let errors = failed.into_inner().unwrap();
     let ok = done.load(Ordering::Relaxed) - errors.len();
     report["failed"] = json!(errors);
@@ -398,7 +392,6 @@ fn special_sizes_are_optional_and_checked() {
 fn online_prewarm() -> Result<()> {
     let c = Config {
         game: find_game(),
-        optimize_cdn: true,
         ..Config::default()
     };
     let tmp = tempfile::tempdir()?;
@@ -421,19 +414,16 @@ fn online_prewarm() -> Result<()> {
         })
         .context("未找到指定大小的 shader 资源")?;
     let url = format!("https://{HOST}/{ver}/{}", e.file);
-    let mut routes = Routes::new(root, HOST, true)?;
-    routes.select(&url, b"UnityFS\0", &j)?;
-    println!("selection {}", routes.summary());
+    let http = network::resource_client(true)?;
     let budget = Limit::new();
     let out = root.join("cache/download");
     let start = Instant::now();
-    transfer::resource(root, &routes, &url, &out, &j, Some(&budget), e.size)?;
+    transfer::resource(root, &http, &url, &out, &j, Some(&budget), e.size)?;
     println!(
-        "elapsed={:.3} bytes={} transfer={} routes={}",
+        "elapsed={:.3} bytes={} transfer={}",
         start.elapsed().as_secs_f64(),
         out.metadata()?.len(),
-        budget.summary(),
-        routes.summary()
+        budget.summary()
     );
     let dir = root.join("unity");
     put(&dir, &out, e)?;

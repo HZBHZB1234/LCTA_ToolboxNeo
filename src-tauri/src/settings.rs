@@ -23,7 +23,9 @@ pub fn patch(root: &Path, current: &Config, patch: &Value) -> Result<Value> {
                     | "mode"
                     | "lang"
                     | "short"
-                    | "optimize_cdn"
+                    | "cdn_on_launch"
+                    | "cdn_auto_apply"
+                    | "cdn_cache_hours"
                     | "preload"
                     | "bundles"
                     | "auto_update"
@@ -39,6 +41,10 @@ pub fn patch(root: &Path, current: &Config, patch: &Value) -> Result<Value> {
         next[key] = value.clone();
     }
     let mut next: Config = serde_json::from_value(next)?;
+    ensure!(
+        next.cdn_cache_hours.is_finite() && next.cdn_cache_hours >= 0.0,
+        "缓存小时数不能为负数"
+    );
     if next.game != current.game {
         lang(&next)?;
     }
