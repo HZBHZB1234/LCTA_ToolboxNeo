@@ -31,6 +31,11 @@ pub(super) fn domain(file: &str, u: &Unit) -> Domain {
 #[derive(Default)]
 pub(super) struct Words(std::collections::BTreeMap<(Domain, String), String>);
 impl Words {
+    pub fn get(&self, domain: Domain, source: &str) -> Option<&String> {
+        self.0
+            .get(&(domain, source.trim().to_owned()))
+            .filter(|s| !s.is_empty())
+    }
     pub fn add(&mut self, d: Domain, from: &str, to: &str) {
         let (from, to) = (from.trim(), to.trim());
         if !acceptable(from, to) {
@@ -169,12 +174,36 @@ impl Index {
 pub struct Dictionary {
     tags: Glossary,
     index: Index,
+    buffs: [Option<buffs::Index>; 3],
 }
 impl Dictionary {
     pub fn new(c: &Config) -> Self {
         let tags = glossary(c);
         let mut words = Words::default();
+        let mut names = [Glossary::new(), Glossary::new(), Glossary::new()];
         if let Ok((original, l)) = paths(c) {
+            // Include newly added keyword files even when LLC has no counterpart yet.
+            for (locale, map) in ["kr", "en", "jp"].into_iter().zip(&mut names) {
+                let prefix = format!("{}_BattleKeywords", locale.to_uppercase());
+                let mut files: Vec<_> = fs::read_dir(original.join(locale))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| {
+                        let file = e.file_name();
+                        let file = file.to_string_lossy();
+                        (file.starts_with(&prefix) || file.starts_with("BattleKeywords"))
+                            && file.ends_with(".json")
+                    })
+                    .map(|e| e.path())
+                    .collect();
+                files.sort();
+                for file in files {
+                    if let Ok(doc) = read(&file) {
+                        terms(&doc, map);
+                    }
+                }
+            }
             for e in fs::read_dir(l).into_iter().flatten().flatten() {
                 let file = e.file_name().to_string_lossy().into_owned();
                 if !file.ends_with(".json")
@@ -230,10 +259,12 @@ impl Dictionary {
         Self {
             tags,
             index: words.compile(),
+            buffs: names.map(buffs::Index::new),
         }
     }
     pub fn annotate(&self, file: &str, rows: &mut [Unit]) -> Glossary {
         for u in rows {
+            buffs::annotate(u, &self.buffs);
             self.index.apply(file, u);
             if is_name(u) || file.starts_with("Personalities") {
                 // Existing association names are translated independently from the branch number.

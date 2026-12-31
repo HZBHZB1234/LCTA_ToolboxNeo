@@ -273,7 +273,7 @@ pub(super) fn insert(
     )?;
     for i in ids {
         j.check()?;
-        if !rows[i].issues.is_empty() || rows[i].cn.trim().is_empty() {
+        if !rows[i].trusted() {
             continue;
         }
         stmt.execute(params![keys[i], rows[i].cn])?;
@@ -292,7 +292,7 @@ pub(super) fn commit_batch(
     let mut valid = ids
         .iter()
         .copied()
-        .filter(|&i| rows[i].issues.is_empty() && !rows[i].cn.trim().is_empty())
+        .filter(|&i| rows[i].trusted())
         .peekable();
     if valid.peek().is_none() {
         return Ok(());

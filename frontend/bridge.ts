@@ -87,12 +87,13 @@ export type Row = {
   en: string;
   cn: string;
   issues: string[];
+  severity?: "error" | "warning" | "info" | null;
   method: string;
   speaker: string;
   hints?: Record<string, string>;
 };
 export type Project = {
-  batchResult?: { generated: boolean; finished: number; issues: number };
+  batchResult?: { generated: boolean; finished: number; issues: number; warnings?: number };
   glossary?: Record<string, string>;
   file: string;
   rows: Row[];

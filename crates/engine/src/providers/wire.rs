@@ -51,7 +51,11 @@ pub fn url(c: &Config) -> Result<reqwest::Url> {
     };
     Ok(reqwest::Url::parse(&format!("{base}/{suffix}"))?)
 }
-pub fn adapt(c: &Config, mut request: Value, complex_review: bool, go: bool) -> Value {
+pub(crate) fn adaptive_reasoning(c: &Config, go: bool) -> bool {
+    let model = c.model.to_ascii_lowercase();
+    (go && model == "deepseek-v4.1-flash") || c.provider_kind == "deepseek" && model.contains("v4")
+}
+pub fn adapt(c: &Config, mut request: Value, review: bool, go: bool) -> Value {
     if c.protocol == "anthropic" {
         let mut body = json!({"model":c.model,"max_tokens":8192,"system":request["messages"][0]["content"],"messages":[request["messages"][1]]});
         if matches!(c.reasoning.as_str(), "low" | "high") {
@@ -65,11 +69,8 @@ pub fn adapt(c: &Config, mut request: Value, complex_review: bool, go: bool) -> 
     let model = c.model.to_ascii_lowercase();
     let effort = match c.reasoning.as_str() {
         "default" => return request,
-        "auto"
-            if (go && model == "deepseek-v4.1-flash")
-                || c.provider_kind == "deepseek" && model.contains("v4") =>
-        {
-            if complex_review {
+        "auto" if adaptive_reasoning(c, go) => {
+            if review {
                 "low"
             } else {
                 "off"

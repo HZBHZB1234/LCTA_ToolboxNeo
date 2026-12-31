@@ -1,6 +1,6 @@
 //! Portable offline/online batch runner. All paths are supplied explicitly.
 use super::*;
-use neo_translation::{align, validate};
+use neo_translation::{align, buffs, check, highest, untranslated, Severity};
 use providers::{normalize, preset, valid_id};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -132,9 +132,6 @@ type Snapshot = BTreeMap<String, (String, String)>;
 fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
-fn hangul(s: &str) -> bool {
-    s.chars().any(|c| ('가'..='힣').contains(&c))
-}
 fn rel(path: &Path) -> Result<PathBuf> {
     let raw = path
         .file_name()
@@ -182,12 +179,12 @@ fn merge(
         }
     }
     let mut pending = vec![];
-    for u in p.rows.drain(..) {
+    for mut u in p.rows.drain(..) {
         let key = hash(&format!("{}\n{}", p.relative, u.label));
         let source = hash(u.source());
         let target = known
             .get(&u.label)
-            .filter(|s| !s.trim().is_empty() && !hangul(s));
+            .filter(|s| !s.trim().is_empty() && !untranslated(s));
         let checksum = target.map(|s| hash(s)).unwrap_or_default();
         let stale = previous
             .get(&key)
@@ -205,6 +202,14 @@ fn merge(
         if let Some(cn) = target.filter(|_| !stale) {
             *p.doc.pointer_mut(&u.path).context("字段位置丢失")? = json!(cn);
         } else {
+            // Only an aligned, non-stale reference may be used after a failed repair.
+            // A Korean placeholder identical to the source is not a translation.
+            if !stale {
+                u.fallback = known
+                    .get(&u.label)
+                    .filter(|text| !text.trim().is_empty() && text.as_str() != u.source())
+                    .cloned();
+            }
             pending.push(u)
         }
     }
@@ -304,12 +309,22 @@ fn execute(r: &Request, j: &Job, report: &mut Value) -> Result<()> {
     if r.scan {
         return Ok(());
     }
+    report["warnings"] = json!(0);
+    report["infos"] = json!(0);
+    report["fallbacks"] = json!(0);
+    report["errors"] = json!(0);
+    report["issues"] = json!([]);
+    let mut buff_stats = buffs::Stats::default();
+    report["buffs"] = json!(buff_stats);
     if !tasks.is_empty() {
         let mut pool = Pool::new(&c)?;
         let names = planner.resolve(&r.state, &c, j, &mut pool)?;
         let mut methods = BTreeMap::<String, usize>::new();
         let mut failures = Vec::new();
         let mut warnings = 0usize;
+        let mut infos = 0usize;
+        let mut fallbacks = 0usize;
+        let mut details = Vec::new();
         let count = stream_with_pool(
             &mut pool,
             &r.state,
@@ -327,23 +342,32 @@ fn execute(r: &Request, j: &Job, report: &mut Value) -> Result<()> {
                 for (i, mut p) in rx {
                     for u in &p.rows {
                         *methods.entry(u.method.clone()).or_default() += 1;
-                        let mut issues = validate(u, &u.cn, &p.dict);
-                        if hangul(&u.cn) {
-                            issues.push("残留韩文".into());
+                        let checked = check(u, &u.cn, &p.dict);
+                        buff_stats.record(u, &checked);
+                        let mut issues = checked.issues;
+                        // Keep scheduler diagnostics alongside the independent final check.
+                        issues.extend(u.issues.iter().cloned());
+                        issues.sort();
+                        issues.dedup();
+                        if u.method.starts_with("回退") {
+                            fallbacks += 1;
                         }
-                        issues.retain(|v| {
-                            if v == "韩英数值不同，请复核" {
-                                warnings += 1;
-                                false
-                            } else {
-                                true
+                        if let Some(level) = highest(&issues) {
+                            let entry = json!({"file":p.relative,"field":u.label,"severity":level,
+                                "method":u.method,"issues":issues});
+                            match level {
+                                Severity::Error => failures.push(entry),
+                                Severity::Warning => {
+                                    warnings += 1;
+                                    details.push(entry);
+                                }
+                                Severity::Info => {
+                                    infos += 1;
+                                    details.push(entry);
+                                }
                             }
-                        });
-                        if !issues.is_empty() && failures.len() < 100 {
-                            failures
-                                .push(json!({"file":p.relative,"field":u.label,"issues":issues}));
                         }
-                        *p.doc.pointer_mut(&u.path).context("输出字段丢失")? = json!(u.cn);
+                        *p.doc.pointer_mut(&u.path).context("输出字段丢失")? = json!(checked.text);
                     }
                     save(&r.output.join(&tasks[i].relative), &p.doc)?;
                     n += 1;
@@ -352,11 +376,17 @@ fn execute(r: &Request, j: &Job, report: &mut Value) -> Result<()> {
             },
         )?;
         report["methods"] = json!(methods);
+        report["buffs"] = json!(buff_stats);
         report["warnings"] = json!(warnings);
+        report["infos"] = json!(infos);
+        report["fallbacks"] = json!(fallbacks);
+        report["errors"] = json!(failures.len());
+        let safe = failures.is_empty();
+        failures.extend(details);
         report["issues"] = json!(failures);
         ensure!(
-            count == tasks.len() && failures.is_empty(),
-            "存在未通过校验的字段，已阻止发布"
+            count == tasks.len() && safe,
+            "文件处理不完整或存在未修复的结构错误，已阻止发布"
         );
     }
     save(&r.state.join("candidate.json"), &next)?;

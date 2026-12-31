@@ -69,7 +69,12 @@ const preview = computed(() =>
 );
 const needs = (i: number) =>
   !rows.value[i].cn || rows.value[i].issues.length > 0;
-const remaining = computed(() => rows.value.filter((_, i) => needs(i)).length);
+const remaining = computed(() =>
+  rows.value.filter((r) => !r.cn?.trim() || r.severity === "error").length,
+);
+const warnings = computed(() =>
+  rows.value.filter((r) => r.severity === "warning").length,
+);
 const results = computed(() =>
   rows.value
     .map((_, i) => i)
@@ -221,7 +226,7 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
     </section>
     <div v-if="project?.batchResult" class="flow-note">
       已通过 {{ project.batchResult.finished }} 份 ·
-      {{ project.batchResult.issues }} 份需复核
+      {{ project.batchResult.issues }} 份需复核，{{ project.batchResult.warnings ?? 0 }} 条警告
     </div>
     <section class="card flow-row" v-if="status.generated || status.canApply">
       <div class="grow">
@@ -329,6 +334,7 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
           <Download />导出
         </button>
       </div>
+      <small v-if="warnings">{{ warnings }} 条警告，可导出后复核</small>
       <progress :value="rows.length - remaining" :max="rows.length || 1" />
     </section>
     <div class="editor card" v-if="row">
@@ -398,7 +404,7 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
           placeholder="输入译文，保留引擎标签和关键词空格"
         />
         <p class="issue" v-if="row.issues.length">
-          △ {{ row.issues.join(" · ") }}
+          {{ row.severity === "error" ? "错误" : row.severity === "info" ? "提示" : "警告" }} · {{ row.issues.join(" · ") }}
         </p>
         <p v-else-if="row.cn">✓ 已通过结构检查</p>
         <div class="bar">
@@ -422,7 +428,7 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
             ? "示例仅供预览。打开真实原文后可导出。"
             : project.file.startsWith("noticeDetail_")
               ? "已选择公告输出目录。"
-              : "仅导出校验通过的译文，保留原文件结构。"
+              : "结构错误会阻止导出。警告可在导出前复核。"
         }}
       </p>
       <button

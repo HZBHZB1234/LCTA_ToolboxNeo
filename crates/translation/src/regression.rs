@@ -128,3 +128,44 @@ fn scale_and_sum_bind_potency() {
     )
     .is_empty());
 }
+
+#[test]
+fn validation_levels_and_dialogue() {
+    let d = Glossary::new();
+    let mut u = Unit {
+        kr: "<여보세요?>".into(),
+        kind: "剧情".into(),
+        ..Unit::default()
+    };
+    assert!(rule(&u).is_none());
+    assert_eq!(protection::Protected::new(&u.kr).mask(&u.kr), u.kr);
+    assert!(validate(&u, "<你好？>", &d).is_empty());
+    assert_eq!(highest(&validate(&u, &u.kr, &d)), Some(Severity::Warning));
+    assert!(!untranslated("하나协会，有件事需要确认。"));
+    assert!(untranslated("하나协会 한글"));
+    u.kr = "1,708개".into();
+    assert!(validate(&u, "1708个", &d).is_empty());
+    assert_eq!(
+        highest(&validate(&u, "1709个", &d)),
+        Some(Severity::Warning)
+    );
+    u.kr = "<color=#abcdef>2</color>{0} <1>".into();
+    for bad in [
+        "",
+        "2{0} <1>",
+        "<color=#abcdef>2</color>{0}",
+        "⟦T0⟧",
+        "<color=#abcdef>2</color>{1} <1>",
+    ] {
+        assert_eq!(
+            highest(&validate(&u, bad, &d)),
+            Some(Severity::Error),
+            "{bad}"
+        );
+    }
+    u.kr = r#"<style="highlight">2</style>"#.into();
+    assert_eq!(highest(&validate(&u, "2", &d)), Some(Severity::Error));
+    let changed = r#"<style="highlight">3</style>"#;
+    assert_eq!(highest(&validate(&u, changed, &d)), Some(Severity::Warning));
+    assert_eq!(severity("韩英数值不同，请复核"), Severity::Info);
+}

@@ -1,4 +1,5 @@
 //! Pure, deterministic translation primitives. Never sends files or touches disk.
+pub mod buffs;
 pub mod mechanics;
 pub mod protection;
 #[cfg(test)]
@@ -25,11 +26,21 @@ pub struct Unit {
     pub cn: String,
     pub method: String,
     pub issues: Vec<String>,
+    /// A matching upstream translation, never sent to the model or saved as memory.
+    #[serde(skip)]
+    pub fallback: Option<String>,
     pub speaker: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hints: Glossary,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buffs: Vec<buffs::Reference>,
+    #[serde(skip)]
+    pub buff_stats: buffs::Stats,
 }
 impl Unit {
+    pub fn trusted(&self) -> bool {
+        !self.cn.trim().is_empty() && self.issues.iter().all(|s| s == buffs::FIXED)
+    }
     pub fn source(&self) -> &str {
         [&self.kr, &self.en, &self.jp]
             .into_iter()
@@ -215,9 +226,10 @@ pub fn terms(doc: &Value, dict: &mut Glossary) {
     }
 }
 static CODES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[[A-Za-z0-9_:.-]+\]|</?[^<>\n]+>|\{\{?[^{}\n]+\}?\}|\\n").unwrap()
+    Regex::new(r"\[[A-Za-z0-9_:.-]+\]|<(?:/?[A-Za-z][A-Za-z0-9_-]*(?:=[^<>\n]+| [a-zA-Z][\w-]*=[^<>\n]+)?\s*/?|/?[0-9]+|#[a-fA-F0-9]{3,8})>|\{\{?[^{}\n]+\}?\}|\\n").unwrap()
 });
-static NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[+\-]?\d+(?:\.\d+)?%?").unwrap());
+static NUM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[+\-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\[[A-Za-z0-9_]+\]\s*)*").unwrap());
 static STATUS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(inflict|gain) (\+?)(\d+) (\[?[a-zA-Z]+\]?)( Count| Potency)?(?: and \+?(\d+) (\[?[a-zA-Z]+\]?) Count)?( next turn)?[.]?$").unwrap()
@@ -236,7 +248,7 @@ fn nums(t: &str) -> Vec<String> {
         .replace("max +", "max ");
     let mut v = NUM
         .find_iter(&raw)
-        .map(|m| m.as_str().to_string())
+        .map(|m| m.as_str().replace(',', ""))
         .collect::<Vec<_>>();
     v.sort();
     v
@@ -376,11 +388,80 @@ fn single(u: &Unit) -> Option<String> {
     }
     Some(out)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+pub fn severity(issue: &str) -> Severity {
+    match issue {
+        "缺少译文"
+        | "保护标记损坏"
+        | "占位符不匹配"
+        | "引擎标签缺失或顺序变化"
+        | "高亮标签数量不一致"
+        | "待审校" => Severity::Error,
+        "韩英数值不同，请复核" | buffs::FIXED => Severity::Info,
+        s if s.starts_with("额外或错位标签 ") => Severity::Error,
+        _ => Severity::Warning,
+    }
+}
+
+pub fn highest(issues: &[String]) -> Option<Severity> {
+    issues.iter().map(|s| severity(s)).max()
+}
+
+pub fn untranslated(text: &str) -> bool {
+    // LLC uses this mixed-script spelling as a proper noun.
+    text.split("하나协会")
+        .any(|part| part.chars().any(|c| ('가'..='힣').contains(&c)))
+}
+
 pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
-    let src = u.source();
-    let mut errors = vec![];
+    let mut checked = check(u, cn, dict);
+    if checked.stats.spaces > 0 {
+        checked.issues.retain(|s| s != buffs::FIXED);
+        checked.issues.push("Buff 名称后缺少半角空格".into());
+    }
+    checked.issues
+}
+
+pub struct Checked {
+    pub text: String,
+    pub issues: Vec<String>,
+    pub stats: buffs::Stats,
+}
+impl Checked {
+    pub fn apply(self, u: &mut Unit) {
+        u.cn = self.text;
+        u.issues = self.issues;
+        u.buff_stats = self.stats;
+    }
+}
+
+/// Only the mechanical checks may see semantic IDs. Structural checks always
+/// inspect the literal candidate so no name can stand in for a lost source tag.
+pub fn check(u: &Unit, cn: &str, dict: &Glossary) -> Checked {
+    let mut checked = Checked {
+        text: cn.to_owned(),
+        issues: vec![],
+        stats: Default::default(),
+    };
     if cn.trim().is_empty() {
-        return vec!["缺少译文".into()];
+        checked.issues.push("缺少译文".into());
+        return checked;
+    }
+    let generated = rule(u);
+    let semantic = buffs::analyze(u, cn, dict, generated.as_deref(), &mut checked);
+    let cn = checked.text.as_str();
+    let semantic = semantic.as_deref().unwrap_or(cn);
+    let src = u.source();
+    let errors = &mut checked.issues;
+    if untranslated(cn) {
+        errors.push("残留韩文".into())
     }
     let mut d = nums(cn);
     let mut expected = nums(src);
@@ -424,7 +505,11 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         }
         pp.sort()
     }
-    if protection::signature(src).1 != protection::signature(cn).1 {
+    let highlights = protection::signature(src).1;
+    let translated_highlights = protection::signature(cn).1;
+    if highlights.len() != translated_highlights.len() {
+        errors.push("高亮标签数量不一致".into())
+    } else if highlights != translated_highlights {
         errors.push("高亮数字与原文不一致".into())
     }
     if u.kind == "剧情"
@@ -437,7 +522,6 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         errors.push("占位符不匹配".into())
     }
     // New keywords must be justified by a known deterministic rule or glossary.
-    let generated = rule(u);
     let allowed = generated
         .as_deref()
         .map(|s| protection::signature(s).0)
@@ -462,7 +546,7 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         if allowed
             .iter()
             .filter(|s| s.starts_with('['))
-            .any(|s| cn.matches(*s).count() != suggested.matches(*s).count())
+            .any(|s| semantic.matches(*s).count() != suggested.matches(*s).count())
         {
             errors.push("状态标签数量不一致".into())
         }
@@ -476,7 +560,7 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         errors.push("引擎标签缺失或顺序变化".into())
     }
     if matches!(u.kind.as_str(), "技能" | "状态") {
-        mechanics::check(u, cn, &mut errors);
+        mechanics::check(u, semantic, errors);
         let en = u.en.to_lowercase();
         for (key, word) in [
             ("clash power", "拼点威力"),
@@ -491,17 +575,6 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
         }
         if u.kr.contains("횟수") && !cn.contains("层") && !cn.contains("次数") {
             errors.push("核对层数".into())
-        }
-        for name in dict.values() {
-            if cn.contains(&format!("[{name}]")) {
-                errors.push(format!("中文关键词 {name} 不能倒推 ID"))
-            }
-            if cn.lines().any(|line| line.ends_with(name))
-                && !name.is_empty()
-                && !mechanics::is_name(u)
-            {
-                errors.push(format!("关键词 {name} 末尾缺少空格"))
-            }
         }
         let comparable = |s: &str| {
             let normalized = s
@@ -529,7 +602,8 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
     }
     errors.sort();
     errors.dedup();
-    errors
+    checked.stats.classify(errors);
+    checked
 }
 pub fn normalize(kind: &str, text: &str) -> String {
     let convert = |s: &str| {
@@ -616,7 +690,7 @@ pub fn voice(name: &str) -> Option<&'static str> {
 }
 pub fn instruction(kind: &str) -> &'static str {
     match kind{
- "技能"|"状态"=>"遵照边狱公司技能文本格式。触发标签和效果 ID 原样保留。强度用增加N级，层数用N层，正面效果获得、负面效果施加。中文效果名末尾留半角空格。区分自身、目标、主目标、本硬币、上回合、下回合。区分拼点/最终/硬币威力，明确包含边界或严格边界。保留最大值、消耗、额外、次数。简练，半角括号。",
+ "技能"|"状态"=>"遵照边狱公司技能文本格式。触发标签和效果 ID 原样保留。expected_effects 中 name 类型优先用中文效果名，名称后留半角空格，标点前和行末也要保留。候选 ID 仅供参考，禁止反推或新增标签。强度用增加N级，层数用N层，正面效果获得、负面效果施加。区分自身、目标、主目标、本硬币、上回合、下回合。区分拼点/最终/硬币威力，明确包含边界或严格边界。保留最大值、消耗、额外、次数。简练，半角括号。",
  "术语"=>"翻译角色、组织、状态或技能专名，仅输出一个简短的简体中文名。韩文附带的汉字是命名依据，不要输出重复汉字或译注。优先采用命中的规范名称。",
  "剧情"=>"尊重韩文原文的省略和刻意重复的自我指涉，不借英语补出性别、主语、强调格式或隐含动机。根据说话人、对象和上下文保持角色口吻与人称。李箱偏文雅白话，浮士德常以姓名自称且语气理性，堂吉诃德按场合用汝。保留典故和情绪，不添加设定。全角中文标点及六点省略号。",
  _=>"界面文字简短自然，保留变量含义、顺序关系和必要空格。"

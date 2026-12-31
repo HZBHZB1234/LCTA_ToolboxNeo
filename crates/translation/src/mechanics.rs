@@ -7,7 +7,7 @@ macro_rules! pattern {
 }
 pattern!(
     EFFECT,
-    r"(?i)\b(gain|inflict)\s+\+?(\d+)\s+(\[[a-z0-9_.:-]+\]|Poise|Bleed|Burn|Tremor|Rupture|Sinking|Charge)\s*(Count\b|Potency\b)?"
+    r"(?i)\b(gain|inflict)\s+\+?(\d+)\s+(\[[a-z0-9_.:-]+\]|(?:Poise|Bleed|Burn|Tremor|Rupture|Sinking|Charge)\b)(?:\s+(Count\b|Potency\b))?(?:\s+and\s+\+?(\d+)\s+(\[[a-z0-9_.:-]+\]|\w+)\s+Count\b)?"
 );
 pattern!(ORDINAL, r"(?i)\bCoin\s+([1-9]\d*)\b");
 pattern!(LIMIT, r"(?i)(?:\bmax(?:imum)?\.?|\bup to)\s*\+?(\d+%?)");
@@ -399,7 +399,46 @@ pub fn parse(u: &Unit) -> Mechanics {
                 amount: c[2].into(),
                 unit: what.into(),
                 target: target.into(),
-            })
+            });
+            if let (Some(n), Some(second)) = (c.get(5), c.get(6)) {
+                if tag_for(second.as_str()) == tag {
+                    m.effects.push(Effect {
+                        status: tag.into(),
+                        amount: n.as_str().into(),
+                        unit: "层".into(),
+                        target: target.into(),
+                    });
+                }
+            }
+        }
+    }
+    // For an exact Korean clause the source dictionary supplies the ID even
+    // without an English translation. Do not infer a target for an unknown verb.
+    if m.effects.is_empty() && u.buffs.len() == 1 && u.buffs[0].ids.len() == 1 {
+        let reference = &u.buffs[0];
+        let tag = format!("[{}]", reference.ids[0]);
+        let body = TRIGGER.replace(&kr, "");
+        if let Some(rest) = body.strip_prefix(&reference.word) {
+            if let Some(c) = KR_EFFECT.captures(&format!("{tag}{rest}")) {
+                let explicit = match c.get(2).map(|v| v.as_str().trim()) {
+                    Some("횟수") => "Count",
+                    Some("위력") => "Potency",
+                    _ => "",
+                };
+                if let Some(what) = unit(&tag, explicit) {
+                    let target = match &c[4] {
+                        "얻음" => "自身",
+                        "부여" => "目标",
+                        _ => "",
+                    };
+                    m.effects.push(Effect {
+                        status: tag,
+                        amount: c[3].into(),
+                        unit: what.into(),
+                        target: target.into(),
+                    });
+                }
+            }
         }
     }
     for c in THRESHOLD.captures_iter(&kr) {
@@ -505,6 +544,9 @@ pub fn check(u: &Unit, cn: &str, errors: &mut Vec<String>) {
             };
             if correct {
                 associated = true;
+                if e.target.is_empty() {
+                    continue;
+                }
                 let target = if e.target == "自身" {
                     "目标"
                 } else {

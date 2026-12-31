@@ -9,7 +9,7 @@ use tokio::task::JoinSet;
 struct Batch {
     file: usize,
     ids: Vec<usize>,
-    review: bool,
+    pass: Pass,
     attempt: u8,
     ready: Instant,
 }
@@ -96,7 +96,7 @@ fn plan(p: &Project, todo: &[usize], idx: usize, q: &mut VecDeque<Batch>, c: &Co
         q.push_back(Batch {
             file: idx,
             ids: todo[at..end].to_vec(),
-            review: false,
+            pass: Pass::Draft,
             attempt: 0,
             ready: Instant::now(),
         });
@@ -125,8 +125,11 @@ fn seed(
             if i != ix {
                 continue;
             }
-        } else if !u.cn.is_empty() && u.issues.is_empty() {
-            continue;
+        } else if u.trusted() {
+            check(u, &u.cn, &p.dict).apply(u);
+            if u.trusted() {
+                continue;
+            }
         }
         let k = &keys[i];
         if only.is_none() {
@@ -153,8 +156,8 @@ fn seed(
                 .into()
             }
         }
-        u.issues = validate(u, &u.cn, &p.dict);
-        if only.is_some() || !u.issues.is_empty() {
+        check(u, &u.cn, &p.dict).apply(u);
+        if only.is_some() || !u.trusted() {
             let ids = copies.entry(k.clone()).or_default();
             if ids.is_empty() {
                 todo.push(i)
@@ -323,6 +326,97 @@ fn metrics(
         percent as u32,
     )
 }
+fn rank(issues: &[String]) -> (usize, usize, usize) {
+    let mut counts = (0, 0, 0);
+    for issue in issues {
+        match neo_translation::severity(issue) {
+            Severity::Error => counts.0 += 1,
+            Severity::Warning => counts.1 += 1,
+            Severity::Info if issue != buffs::FIXED => counts.2 += 1,
+            Severity::Info => (),
+        }
+    }
+    counts
+}
+
+fn fallback(u: &mut Unit, dict: &Glossary) {
+    let reference = u
+        .fallback
+        .as_ref()
+        .filter(|cn| highest(&validate(u, cn, dict)) != Some(Severity::Error));
+    let (method, text) = match reference {
+        Some(cn) => ("回退零协", cn.as_str()),
+        None => ("回退原文", u.source()),
+    };
+    let text = text.to_string();
+    u.issues = validate(u, &text, dict);
+    u.buff_stats = Default::default();
+    u.cn = text;
+    u.method = method.into();
+    u.issues.push(method.into());
+}
+
+/// Every candidate is checked locally. Only a structural failure can request
+/// a third pass, and the scheduler dispatches it as a single independent row.
+fn evaluate(u: &mut Unit, dict: &Glossary, c: &Config, pass: Pass, answer: Answer) -> Option<Pass> {
+    match answer {
+        Answer::Fix(raw) => {
+            let restored = Protected::new(u.source()).restore(&raw);
+            let mut text = if c.short {
+                normalize(&u.kind, &restored)
+            } else {
+                restored
+            };
+            if u.kind == "术语" || mechanics::is_name(u) {
+                text = mechanics::simplify_name(&text)
+            }
+            let mut checked = check(u, &text, dict);
+            if pass == Pass::Draft || rank(&checked.issues) <= rank(&u.issues) {
+                if pass != Pass::Draft {
+                    let old = &u.buff_stats;
+                    checked.stats.ambiguous = checked.stats.ambiguous.max(old.ambiguous);
+                    checked.stats.mismatches = checked.stats.mismatches.max(old.mismatches);
+                    if old.errors + old.warnings > 0
+                        && checked.stats.warnings + checked.stats.errors == 0
+                        && highest(&checked.issues) < Some(Severity::Warning)
+                    {
+                        checked.stats.repaired = 1;
+                    }
+                }
+                checked.apply(u);
+                u.method = match pass {
+                    Pass::Draft => "模型",
+                    Pass::Retranslate => "单条重译",
+                    _ => "审校",
+                }
+                .into()
+            }
+        }
+        Answer::Fallback if highest(&u.issues) == Some(Severity::Warning) => {
+            fallback(u, dict);
+            return None;
+        }
+        Answer::Unavailable if pass == Pass::Review => {
+            u.issues.push("审校未完成，保留初稿".into());
+        }
+        Answer::Unavailable | Answer::Keep | Answer::Fallback => {}
+    }
+    match (pass, highest(&u.issues)) {
+        (Pass::Draft, Some(Severity::Error)) => Some(Pass::Repair),
+        (Pass::Draft, level)
+            if c.mode == "quality" || c.mode == "standard" && level == Some(Severity::Warning) =>
+        {
+            Some(Pass::Review)
+        }
+        (Pass::Repair, Some(Severity::Error)) => Some(Pass::Retranslate),
+        (Pass::Retranslate, Some(Severity::Error)) => {
+            fallback(u, dict);
+            None
+        }
+        _ => None,
+    }
+}
+
 async fn pump(
     root: &Path,
     c: &Config,
@@ -439,7 +533,7 @@ async fn pump(
                 }
                 j.check()?;
                 let p = &states[&b.file].p;
-                let body = payload(c, p, &b.ids, b.review);
+                let body = payload(c, p, &b.ids, b.pass);
                 let cost = if c.tpm == 0 {
                     0
                 } else {
@@ -508,7 +602,7 @@ async fn pump(
                 if trace {
                     println!(
                         "METER {}",
-                        json!({"file":states[&batch.file].p.relative,"audit":batch.review,"model":reply["model"],"rows":batch.ids.len(),"in":reply["usage"]["prompt_tokens"],"out":reply["usage"]["completion_tokens"],"reasoning":reply["usage"]["completion_tokens_details"]["reasoning_tokens"],"duration":sent.elapsed().as_secs_f64()})
+                        json!({"file":states[&batch.file].p.relative,"audit":batch.pass.reviews(),"model":reply["model"],"rows":batch.ids.len(),"in":reply["usage"]["prompt_tokens"],"out":reply["usage"]["completion_tokens"],"reasoning":reply["usage"]["completion_tokens_details"]["reasoning_tokens"],"duration":sent.elapsed().as_secs_f64()})
                     );
                 }
                 limits.account(sent, reply["usage"]["total_tokens"].as_u64());
@@ -519,7 +613,7 @@ async fn pump(
                 }
                 tx.send(Save::Usage(lane.current.clone(), reply["usage"].clone()))
                     .map_err(|_| anyhow!("用量记录失败"))?;
-                decode(&reply, &batch.ids)
+                decode(&reply, &batch.ids, batch.pass)
             }
             Err(e) => {
                 let too_large = status == 413;
@@ -571,12 +665,20 @@ async fn pump(
                 }
                 if too_large {
                     Err(e)
+                } else if batch.pass != Pass::Draft {
+                    // Retries and any provider failover have been exhausted.
+                    // Keep a safe draft or advance the bounded repair sequence.
+                    Ok(batch
+                        .ids
+                        .iter()
+                        .map(|i| (*i, Answer::Unavailable))
+                        .collect())
                 } else {
                     return Err(e);
                 }
             }
         };
-        let out = match decoded {
+        let mut out = match decoded {
             Ok(o) => o,
             Err(_) if batch.ids.len() > 1 => {
                 split(q, batch);
@@ -587,52 +689,39 @@ async fn pump(
                 q.push_back(batch);
                 continue;
             }
+            // A malformed optional review must not discard a usable draft.
+            Err(_) if batch.pass != Pass::Draft => {
+                HashMap::from([(batch.ids[0], Answer::Unavailable)])
+            }
             Err(e) => return Err(e),
         };
         let s = states.get_mut(&batch.file).unwrap();
         let mut review = vec![];
+        let mut repair = vec![];
         let mut keys = vec![];
         let mut rows = vec![];
         for &i in &batch.ids {
             let u = &mut s.p.rows[i];
-            let restored = Protected::new(u.source()).restore(&out[&i]);
-            let mut text = if c.short {
-                normalize(&u.kind, &restored)
-            } else {
-                restored
-            };
-            if u.kind == "术语" || mechanics::is_name(u) {
-                text = mechanics::simplify_name(&text)
-            }
-            let issues = validate(u, &text, &s.p.dict);
-            let rank = |issues: &[String]| {
-                (
-                    issues
-                        .iter()
-                        .filter(|v| {
-                            v.contains("标签")
-                                || v.contains("保护标记")
-                                || v.contains("占位符")
-                                || v.contains("缺少译文")
-                        })
-                        .count(),
-                    issues.len(),
-                )
-            };
-            if !batch.review || rank(&issues) <= rank(&u.issues) {
-                u.cn = text;
-                u.issues = issues;
-                u.method = if batch.review { "审校" } else { "模型" }.into()
-            }
-            let actionable = u.issues.iter().any(|x| x != "韩英数值不同，请复核");
-            if !batch.review && (c.mode == "quality" || c.mode == "standard" && actionable) {
-                review.push(i);
+            let next = evaluate(u, &s.p.dict, c, batch.pass, out.remove(&i).unwrap());
+            if let Some(pass) = next {
+                match pass {
+                    Pass::Review => review.push(i),
+                    Pass::Repair => repair.push(i),
+                    Pass::Retranslate => q.push_front(Batch {
+                        file: batch.file,
+                        ids: vec![i],
+                        pass,
+                        attempt: 0,
+                        ready: Instant::now(),
+                    }),
+                    Pass::Draft => unreachable!(),
+                }
                 continue;
             }
             s.remaining -= 1;
             let key = &s.keys[i];
             done += s.copies[key].len();
-            if u.issues.is_empty() {
+            if u.trusted() {
                 keys.push(if lane.index == 0 {
                     key.clone()
                 } else {
@@ -641,11 +730,25 @@ async fn pump(
                 rows.push(u.clone());
             }
             let cn = u.cn.clone();
+            let stats = u.buff_stats.clone();
+            let method = u.method.clone();
+            let review_failed = u.issues.iter().any(|s| s == "审校未完成，保留初稿");
             for &target in s.copies[key].iter().skip(1) {
                 let copy = &mut s.p.rows[target];
                 copy.cn = cn.clone();
-                copy.method = "同组复用".into();
-                copy.issues = validate(copy, &cn, &s.p.dict);
+                if method.starts_with("回退") {
+                    fallback(copy, &s.p.dict);
+                } else {
+                    copy.method = "同组复用".into();
+                    copy.issues = validate(copy, &cn, &s.p.dict);
+                    copy.buff_stats = stats.clone();
+                    if stats.spaces > 0 {
+                        copy.issues.push(buffs::FIXED.into());
+                    }
+                    if review_failed {
+                        copy.issues.push("审校未完成，保留初稿".into());
+                    }
+                }
             }
         }
         if !rows.is_empty() {
@@ -657,14 +760,16 @@ async fn pump(
                 f.finish(batch.file, states.remove(&batch.file).unwrap().p)?;
             }
         }
-        if !review.is_empty() {
-            q.push_front(Batch {
-                ids: review,
-                review: true,
-                attempt: 0,
-                ready: Instant::now(),
-                ..batch
-            })
+        for (pass, ids) in [(Pass::Review, review), (Pass::Repair, repair)] {
+            if !ids.is_empty() {
+                q.push_front(Batch {
+                    ids,
+                    pass,
+                    file: batch.file,
+                    attempt: 0,
+                    ready: Instant::now(),
+                })
+            }
         }
     }
     Ok(())

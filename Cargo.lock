@@ -2737,6 +2737,7 @@ dependencies = [
 name = "neo-translation"
 version = "0.4.0"
 dependencies = [
+ "aho-corasick",
  "regex",
  "serde",
  "serde_json",

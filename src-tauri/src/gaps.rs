@@ -510,7 +510,7 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
         }
         Ok(project)
     };
-    let (outputs, issues, project) = workbench::scheduler::stream_with_pool(
+    let (outputs, issues, warnings, project) = workbench::scheduler::stream_with_pool(
         &mut pool,
         root,
         c,
@@ -520,6 +520,7 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
         |rx| {
             let mut outputs = Vec::new();
             let mut issues = 0;
+            let mut warnings = 0;
             let mut current: Option<(usize, workbench::Project)> = None;
             for (i, p) in rx {
                 #[cfg(test)]
@@ -529,10 +530,18 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
                         &workbench::present(&p),
                     )?;
                 }
-                let invalid = p
+                warnings += p
                     .rows
                     .iter()
-                    .any(|u| !u.issues.is_empty() || u.cn.is_empty());
+                    .filter(|u| {
+                        neo_translation::highest(&u.issues)
+                            == Some(neo_translation::Severity::Warning)
+                    })
+                    .count();
+                let invalid = p.rows.iter().any(|u| {
+                    neo_translation::highest(&u.issues) == Some(neo_translation::Severity::Error)
+                        || u.cn.is_empty()
+                });
                 if invalid {
                     issues += 1
                 } else {
@@ -545,7 +554,7 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
                     current = Some((i, p))
                 }
             }
-            Ok((outputs, issues, current))
+            Ok((outputs, issues, warnings, current))
         },
     )?;
     j.check()?;
@@ -572,7 +581,8 @@ pub fn batch(root: &Path, c: &Config, a: &Value, j: &Job) -> Result<Value> {
     if auto {
         v["message"] = json!("补译完成，已生成完整汉化包，可直接启用");
     }
-    v["batchResult"] = json!({"finished":finished,"issues":issues,"generated":auto});
+    v["batchResult"] =
+        json!({"finished":finished,"issues":issues,"warnings":warnings,"generated":auto});
     Ok(v)
 }
 #[test]

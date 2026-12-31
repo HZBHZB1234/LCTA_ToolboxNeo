@@ -9,11 +9,13 @@ use neo_translation::{
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub struct Planner {
+    keyword_sources: Glossary,
     candidates: BTreeMap<(Domain, String), Unit>,
     existing: Words,
     chapters: BTreeMap<String, String>,
 }
 pub struct Plan {
+    keywords: Glossary,
     index: Index,
     briefs: BTreeMap<String, String>,
 }
@@ -30,6 +32,16 @@ impl Planner {
         let mut roles = BTreeSet::new();
         for u in &p.rows {
             if eligible(u) {
+                if p.file.starts_with("BattleKeywords") && u.path.ends_with("/name") {
+                    if let Some(id) = p
+                        .doc
+                        .pointer(u.path.trim_end_matches("/name"))
+                        .and_then(|v| v["id"].as_str())
+                    {
+                        self.keyword_sources
+                            .insert(id.to_owned(), u.source().to_owned());
+                    }
+                }
                 let d = domain(&p.file, u);
                 if let Some(n) = known_name(u) {
                     self.existing.add(d, u.source(), n);
@@ -127,7 +139,18 @@ impl Planner {
                 }
             }
         }
+        // Only accepted, unambiguous name translations may supply a new ID.
+        let keywords = self
+            .keyword_sources
+            .into_iter()
+            .filter_map(|(id, source)| {
+                self.existing
+                    .get(Domain::Status, &source)
+                    .map(|name| (id, name.clone()))
+            })
+            .collect();
         Ok(Plan {
+            keywords,
             index: self.existing.compile(),
             briefs: self.chapters,
         })
@@ -135,6 +158,9 @@ impl Planner {
 }
 impl Plan {
     pub fn apply(&self, p: &mut Project) {
+        for (id, name) in &self.keywords {
+            p.dict.entry(id.clone()).or_insert_with(|| name.clone());
+        }
         p.chapter = self.briefs.get(&p.relative).cloned().unwrap_or_default();
         for row in &mut p.rows {
             self.index.apply(&p.file, row);
@@ -162,6 +188,7 @@ fn chapter_and_canonical_titles() -> Result<()> {
     let mut words = Words::default();
     words.add(Domain::Entity, "인물 명칭", "人物称谓");
     let plan = Plan {
+        keywords: Glossary::new(),
         index: words.compile(),
         briefs: prep.chapters,
     };
