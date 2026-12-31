@@ -1,5 +1,6 @@
 //! Pure, deterministic translation primitives. Never sends files or touches disk.
 pub mod buffs;
+mod literal;
 pub mod mechanics;
 pub mod protection;
 #[cfg(test)]
@@ -39,7 +40,7 @@ pub struct Unit {
 }
 impl Unit {
     pub fn trusted(&self) -> bool {
-        !self.cn.trim().is_empty() && self.issues.iter().all(|s| s == buffs::FIXED)
+        !self.cn.trim().is_empty() && self.issues.iter().all(|s| buffs::automatic(s))
     }
     pub fn source(&self) -> &str {
         [&self.kr, &self.en, &self.jp]
@@ -264,6 +265,9 @@ pub fn rule(u: &Unit) -> Option<String> {
     if !src.is_empty() && CODES.replace_all(src, "").trim().is_empty() {
         return Some(src.into());
     }
+    if literal::present(src) || u.buffs.iter().any(|r| r.literal_hint || r.category) {
+        return None;
+    }
     if let Some(n) = mechanics::known_name(u) {
         return Some(n.to_owned());
     }
@@ -403,8 +407,9 @@ pub fn severity(issue: &str) -> Severity {
         | "占位符不匹配"
         | "引擎标签缺失或顺序变化"
         | "高亮标签数量不一致"
-        | "待审校" => Severity::Error,
-        "韩英数值不同，请复核" | buffs::FIXED => Severity::Info,
+        | "待审校"
+        | literal::INVALID => Severity::Error,
+        "韩英数值不同，请复核" | buffs::FIXED | buffs::WRAPPED => Severity::Info,
         s if s.starts_with("额外或错位标签 ") => Severity::Error,
         _ => Severity::Warning,
     }
@@ -425,6 +430,10 @@ pub fn validate(u: &Unit, cn: &str, dict: &Glossary) -> Vec<String> {
     if checked.stats.spaces > 0 {
         checked.issues.retain(|s| s != buffs::FIXED);
         checked.issues.push("Buff 名称后缺少半角空格".into());
+    }
+    if checked.stats.wraps > 0 {
+        checked.issues.retain(|s| s != buffs::WRAPPED);
+        checked.issues.push("Buff 泛称需要纯文本保护".into());
     }
     checked.issues
 }
@@ -460,6 +469,10 @@ pub fn check(u: &Unit, cn: &str, dict: &Glossary) -> Checked {
     let semantic = semantic.as_deref().unwrap_or(cn);
     let src = u.source();
     let errors = &mut checked.issues;
+    let structural = literal::structural_view(u, cn, dict).unwrap_or_else(|| {
+        errors.push(literal::INVALID.into());
+        std::borrow::Cow::Borrowed(cn)
+    });
     if untranslated(cn) {
         errors.push("残留韩文".into())
     }
@@ -492,7 +505,7 @@ pub fn check(u: &Unit, cn: &str, dict: &Glossary) -> Checked {
     let mut original = vec![];
     for (text, pp, tt) in [
         (src, &mut params, &mut original),
-        (cn, &mut target_params, &mut tags),
+        (structural.as_ref(), &mut target_params, &mut tags),
     ] {
         for t in protection::signature(text).0 {
             if t.starts_with('{')
@@ -560,8 +573,9 @@ pub fn check(u: &Unit, cn: &str, dict: &Glossary) -> Checked {
         errors.push("引擎标签缺失或顺序变化".into())
     }
     if matches!(u.kind.as_str(), "技能" | "状态") {
-        mechanics::check(u, semantic, errors);
-        let en = u.en.to_lowercase();
+        let semantic = literal::masked(semantic);
+        mechanics::check(u, &semantic, errors);
+        let en = literal::masked(&u.en).to_lowercase();
         for (key, word) in [
             ("clash power", "拼点威力"),
             ("coin power", "硬币威力"),
@@ -573,7 +587,8 @@ pub fn check(u: &Unit, cn: &str, dict: &Glossary) -> Checked {
                 errors.push(format!("请核对 {word}"))
             }
         }
-        if u.kr.contains("횟수") && !cn.contains("层") && !cn.contains("次数") {
+        if literal::masked(&u.kr).contains("횟수") && !cn.contains("层") && !cn.contains("次数")
+        {
             errors.push("核对层数".into())
         }
         let comparable = |s: &str| {
@@ -619,8 +634,19 @@ pub fn normalize(kind: &str, text: &str) -> String {
     };
     let mut result = String::new();
     let mut pos = 0;
+    let mut verbatim = false;
     for m in CODES.find_iter(text) {
-        result += &convert(&text[pos..m.start()]);
+        if verbatim {
+            result += &text[pos..m.start()];
+        } else {
+            result += &convert(&text[pos..m.start()]);
+        }
+        if m.as_str().eq_ignore_ascii_case(literal::OPEN) {
+            verbatim = true;
+        }
+        if m.as_str().eq_ignore_ascii_case(literal::CLOSE) {
+            verbatim = false;
+        }
         result += m.as_str();
         pos = m.end()
     }
@@ -690,7 +716,7 @@ pub fn voice(name: &str) -> Option<&'static str> {
 }
 pub fn instruction(kind: &str) -> &'static str {
     match kind{
- "技能"|"状态"=>"遵照边狱公司技能文本格式。触发标签和效果 ID 原样保留。expected_effects 中 name 类型优先用中文效果名，名称后留半角空格，标点前和行末也要保留。候选 ID 仅供参考，禁止反推或新增标签。强度用增加N级，层数用N层，正面效果获得、负面效果施加。区分自身、目标、主目标、本硬币、上回合、下回合。区分拼点/最终/硬币威力，明确包含边界或严格边界。保留最大值、消耗、额外、次数。简练，半角括号。",
+ "技能"|"状态"=>"遵照边狱公司技能文本格式。触发标签和效果 ID 原样保留。expected_effects 中 name 类型的具体效果优先用中文效果名，后留半角空格，标点前和行末也要保留。literal 类型和 noparse 范围内原文照常翻译，保留两端标记，内部不添加关键词空格。category 表示泛称，literal_hint 表示对照语言中存在纯文本用法，结合上下文判断。候选 ID 仅供参考，禁止反推或新增标签。强度用增加N级，层数用N层，正面效果获得、负面效果施加。区分自身、目标、主目标、本硬币、上回合、下回合。区分拼点/最终/硬币威力，明确包含边界或严格边界。保留最大值、消耗、额外、次数。简练，半角括号。",
  "术语"=>"翻译角色、组织、状态或技能专名，仅输出一个简短的简体中文名。韩文附带的汉字是命名依据，不要输出重复汉字或译注。优先采用命中的规范名称。",
  "剧情"=>"尊重韩文原文的省略和刻意重复的自我指涉，不借英语补出性别、主语、强调格式或隐含动机。根据说话人、对象和上下文保持角色口吻与人称。李箱偏文雅白话，浮士德常以姓名自称且语气理性，堂吉诃德按场合用汝。保留典故和情绪，不添加设定。全角中文标点及六点省略号。",
  _=>"界面文字简短自然，保留变量含义、顺序关系和必要空格。"

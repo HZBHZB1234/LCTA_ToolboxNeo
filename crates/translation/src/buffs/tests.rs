@@ -2,6 +2,9 @@ use super::*;
 
 fn fixture(kr: &str, en: &str) -> (Unit, Glossary) {
     let entries = [
+        ("Sinking", "침잠", "Sinking", "沉沦"),
+        ("Charge", "충전", "Charge", "充能"),
+        ("Vulnerable", "취약", "Fragile", "易损"),
         ("KCorpSerum", "K사 앰플", "K Corp Ampule", "K公司的安瓿"),
         ("Burst", "파열", "Rupture", "破裂"),
         ("Bullet", "탄환", "Ammo", "弹药"),
@@ -51,6 +54,148 @@ fn fixture(kr: &str, en: &str) -> (Unit, Glossary) {
 }
 
 #[test]
+fn translate_visible_literals_without_linking_or_reformatting() {
+    let (u, d) = fixture(
+        "[WhenUse] <noparse>침잠 횟수 2</noparse> 진동 3 부여",
+        "[WhenUse] <noparse>Inflict 2 Sinking Count</noparse> Inflict 3 Tremor",
+    );
+    assert_eq!(u.buffs.len(), 1);
+    assert_eq!(mechanics::parse(&u).effects.len(), 1);
+    let slots = protection::Protected::new(u.source());
+    assert_eq!(
+        slots.mask(u.source()),
+        "⟦T0⟧ ⟦T1⟧침잠 횟수 2⟦T2⟧ 진동 3 부여"
+    );
+    let cn = slots.restore("⟦T0⟧ ⟦T1⟧施加2层沉沦⟦T2⟧使目标增加3级震颤强度");
+    let c = check(&u, &cn, &d);
+    assert_eq!(
+        c.text,
+        "[WhenUse] <noparse>施加2层沉沦</noparse>使目标增加3级震颤 强度"
+    );
+    assert_eq!(c.issues, [FIXED]);
+    assert_eq!(c.stats.literals, 1);
+    assert!(validate(&u, &c.text, &d).is_empty());
+    assert_eq!(
+        normalize("状态", "<noparse>～（...）</noparse>～"),
+        "<noparse>～（...）</noparse>~"
+    );
+    for bad in [
+        "[WhenUse] 施加2层沉沦使目标增加3级震颤 强度",
+        "<noparse>施加2层沉沦</noparse>[WhenUse]使目标增加3级震颤 强度",
+    ] {
+        assert_eq!(highest(&validate(&u, bad, &d)), Some(Severity::Error));
+    }
+}
+
+#[test]
+fn optional_scopes_are_narrow_and_cannot_hide_codes() {
+    let (mixed, dict) = fixture("특수 침잠과 <noparse>일반 문구</noparse>", "");
+    let combined = "特殊<noparse>沉沦</noparse>和<noparse>普通文字</noparse>";
+    assert!(check(&mixed, combined, &dict).issues.is_empty());
+    let (u, d) = fixture("[WhenUse] {0} 특수 침잠", "");
+    let valid = "[WhenUse] {0} 特殊<noparse>沉沦</noparse>";
+    assert!(validate(&u, valid, &d).is_empty());
+    for body in [
+        "<noparse>{0}沉沦</noparse>",
+        "{0}<noparse>[Sinking]</noparse>",
+        "{0}<noparse><b>沉沦</b></noparse>",
+        "{0}<noparse>整句都不解析沉沦</noparse>",
+        "{0}<noparse><noparse>沉沦</noparse></noparse>",
+        "{0}<noparse></noparse>",
+        "{0}<noparse>沉沦",
+        "{0}沉沦</noparse>",
+        "{0}<noparse=1>沉沦</noparse>",
+        "{0}<noparse>沉沦\n</noparse>",
+        "{0}<noparse>沉沦 </noparse>",
+    ] {
+        let bad = format!("[WhenUse] {body}");
+        assert_eq!(
+            highest(&check(&u, &bad, &d).issues),
+            Some(Severity::Error),
+            "{bad}"
+        );
+    }
+    let (u, d) = fixture("[Sinking] {0}", "");
+    for bad in [
+        "<noparse>[Sinking]</noparse> {0}",
+        "<noparse>沉沦</noparse> {0}",
+        "[Sinking] <noparse>{0}</noparse>",
+    ] {
+        assert_eq!(highest(&validate(&u, bad, &d)), Some(Severity::Error));
+    }
+    let (u, d) = fixture(r#"<link="Sinking">침잠</link>"#, "");
+    assert_eq!(
+        highest(&validate(
+            &u,
+            r#"<link="Sinking"><noparse>沉沦</noparse></link>"#,
+            &d
+        )),
+        Some(Severity::Error)
+    );
+}
+
+#[test]
+fn category_and_real_reference_share_a_name() {
+    let (u, d) = fixture("가장 높은 공명 속성의 취약을 1 부여", "");
+    let generic = check(&u, "对目标施加1层最大共鸣数罪孽属性的易损", &d);
+    assert_eq!(
+        generic.text,
+        "对目标施加1层最大共鸣数罪孽属性的<noparse>易损</noparse>"
+    );
+    assert_eq!(generic.issues, [WRAPPED]);
+    let (u, d) = fixture(
+        "침잠 3 부여. 특수 침잠 포함",
+        "Inflict 3 Sinking (including Unique Sinking)",
+    );
+    let c = check(&u, "使目标增加3级沉沦强度（包括特殊沉沦）", &d);
+    assert_eq!(
+        c.text,
+        "使目标增加3级沉沦 强度（包括特殊<noparse>沉沦</noparse>）"
+    );
+    assert_eq!((c.stats.names, c.stats.spaces, c.stats.wraps), (1, 1, 1));
+    assert_eq!(highest(&c.issues), Some(Severity::Info));
+    let again = check(&u, &c.text, &d);
+    assert_eq!(again.text, c.text);
+    assert!(again.issues.is_empty(), "{:?}", again.issues);
+    let (u, d) = fixture("진동 3 부여", "");
+    let hidden = check(&u, "使目标增加3级<noparse>震颤</noparse>强度", &d);
+    assert_eq!(highest(&hidden.issues), Some(Severity::Warning));
+}
+
+#[test]
+fn auxiliary_evidence_and_review_decisions_are_occurrence_specific() {
+    let (mut u, d) = fixture("침잠 및 침잠", "<noparse>Sinking</noparse> and Sinking");
+    assert!(u.buffs[0].literal_hint);
+    check(&u, "沉沦和沉沦", &d).apply(&mut u);
+    assert_eq!(highest(&u.issues), Some(Severity::Warning));
+    let decisions:Vec<Decision>=serde_json::from_str(r#"[{"index":0,"name":"沉沦","intent":"LITERAL"},{"index":1,"name":"沉沦","intent":"LINK"}]"#).unwrap();
+    let text = resolve(&u, &d, &decisions).unwrap();
+    assert_eq!(text, "<noparse>沉沦</noparse>和沉沦 ");
+    assert!(check(&u, &text, &d).issues.is_empty());
+    for invalid in [
+        r#"[{"index":0,"name":"震颤","intent":"LITERAL"}]"#,
+        r#"[{"index":2,"name":"沉沦","intent":"LINK"}]"#,
+        r#"[{"index":0,"name":"沉沦","intent":"LINK"},{"index":0,"name":"沉沦","intent":"LITERAL"}]"#,
+    ] {
+        assert!(resolve(
+            &u,
+            &d,
+            &serde_json::from_str::<Vec<Decision>>(invalid).unwrap()
+        )
+        .is_none());
+    }
+    let (u, d) = fixture(
+        "[Charge]이 3 이상이면 [Charge] 횟수가 10 이상",
+        "At 3+ [Charge], at 10+ [Charge] Count",
+    );
+    assert!(
+        check(&u, "[Charge]强度不低于3级，[Charge]层数不低于10层", &d)
+            .issues
+            .is_empty()
+    );
+}
+
+#[test]
 fn formula_and_quantity_both_need_keyword_spaces() {
     let (u, d) = fixture(
         "K사 앰플 만큼 파열 횟수 증가. (K사 앰플 x 5)% 만큼 피해량이 증가함",
@@ -72,6 +217,22 @@ fn formula_and_quantity_both_need_keyword_spaces() {
 
 #[test]
 fn status_threshold_respects_rich_link_and_explicit_count() {
+    let (charge, d) = fixture(
+        "충전이 10 이상이면",
+        "If Charge Count is at 10+, change behavior.",
+    );
+    let wrong = check(&charge, "若充能 强度不低于10级", &d);
+    assert!(wrong.issues.iter().any(|s| s.contains("应对应层")));
+    let (multiple, d) = fixture(
+        "[Sinking] 횟수 또는 특수 침잠 5인 이상. [Sinking] 위력이 5 이상이면",
+        "",
+    );
+    let correct = check(
+        &multiple,
+        "若拥有[Sinking]层数或特殊沉沦的人格不低于5名，且[Sinking]强度不低于5级",
+        &d,
+    );
+    assert!(!correct.issues.iter().any(|s| s.contains("应对应强度")));
     let (u, d) = fixture("대상의 진동 이 5 이상이면", "If target has 5+ Tremor");
     let wrong = check(&u, "若目标带有5层以上震颤", &d);
     assert!(wrong.issues.iter().any(|s| s.contains("应对应强度")));

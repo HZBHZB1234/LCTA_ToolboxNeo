@@ -450,6 +450,70 @@ fn newly_resolved_keyword_is_available_to_other_files_in_this_job() -> Result<()
 }
 
 #[test]
+fn scope_review_uses_actual_draft_positions_and_checks_each_choice() -> Result<()> {
+    let (tmp, mut c, _) = test_config()?;
+    c.mode = "standard".into();
+    let mut p = sample(tmp.path(), &c, 0)?;
+    p.dict.insert("Sinking".into(), "沉沦".into());
+    let mut u = Unit {
+        kind: "技能".into(),
+        label: "/dataList/=1/desc".into(),
+        kr: "[WhenUse] 침잠 및 침잠".into(),
+        en: "[WhenUse] <noparse>Sinking</noparse> and Sinking".into(),
+        ..Default::default()
+    };
+    let index = |name: &str| buffs::Index::new(Glossary::from([("Sinking".into(), name.into())]));
+    buffs::annotate(&mut u, &[index("침잠"), index("Sinking"), None]);
+    assert_eq!(
+        evaluate(
+            &mut u,
+            &p.dict,
+            &c,
+            Pass::Draft,
+            Answer::Fix("⟦T0⟧沉沦和沉沦".into())
+        ),
+        Some(Pass::Review)
+    );
+    p.rows[0] = u.clone();
+    let req = payload(&c, &p, &[0], Pass::Review);
+    let content: Value = serde_json::from_str(req["messages"][1]["content"].as_str().unwrap())?;
+    let choices = content["items"][0]["reference_choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[1]["index"], 1);
+    let response = |index| {
+        let content = json!({"items":[{"id":0,"decision":"KEEP","references":[
+             {"index":0,"name":"沉沦","intent":"LITERAL"},{"index":index,"name":"沉沦","intent":"LINK"}]}]});
+        json!({"choices":[{"message":{"content":content.to_string()}}]})
+    };
+    for i in [0, 7, 1] {
+        let answer = decode(&response(i), &[0], Pass::Review)?
+            .remove(&0)
+            .unwrap();
+        let mut candidate = u.clone();
+        evaluate(&mut candidate, &p.dict, &c, Pass::Review, answer);
+        if i == 1 {
+            assert_eq!(candidate.cn, "[WhenUse]<noparse>沉沦</noparse>和沉沦 ");
+            assert!(candidate.trusted());
+            assert_eq!(candidate.buff_stats.repaired, 1);
+        } else {
+            assert_eq!(candidate.cn, u.cn);
+            assert!(!candidate.trusted());
+        }
+    }
+    assert_eq!(
+        evaluate(
+            &mut u,
+            &p.dict,
+            &c,
+            Pass::Draft,
+            Answer::Fix("<noparse>⟦T0⟧</noparse>沉沦".into())
+        ),
+        Some(Pass::Repair)
+    );
+    Ok(())
+}
+
+#[test]
 fn review_payload_and_decisions() -> Result<()> {
     let (tmp, mut c, _) = test_config()?;
     c.mode = "standard".into();

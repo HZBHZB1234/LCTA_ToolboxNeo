@@ -379,10 +379,12 @@ impl Mechanics {
 }
 pub fn parse(u: &Unit) -> Mechanics {
     let mut m = Mechanics::default();
-    let en = STYLE.replace_all(&u.en, "");
-    let kr = STYLE.replace_all(&u.kr, "");
+    let visible_en = literal::masked(&u.en);
+    let visible_kr = literal::masked(&u.kr);
+    let en = STYLE.replace_all(&visible_en, "");
+    let kr = STYLE.replace_all(&visible_kr, "");
     m.next_turn = kr.contains("다음 턴") || en.to_ascii_lowercase().contains("next turn");
-    for line in u.source().lines() {
+    for line in literal::masked(u.source()).lines() {
         if let Some(c) = TRIGGER.captures(&STYLE.replace_all(line, "")) {
             m.triggers.push(c[1].into())
         }
@@ -497,6 +499,10 @@ pattern!(THRESHOLD_TAG, r"\[[\w.-]+\]$");
 pattern!(AMMO_COST, r"消耗\d+\[Bullet\]");
 pattern!(BEFORE_STATUS, r"(\d+)(层|级)(及?以上|及?以下)?$");
 pattern!(
+    CHARGE_COUNT,
+    r"(?i)(?:\b(?:at|has)\s+(\d+)\+\s+(?:\[Charge\]|Charge) Count\b|(?:\[Charge\]|\bCharge) Count (?:is )?(?:at )?(\d+)\+)"
+);
+pattern!(
     COMPARISON,
     r"(?:不低于|不少于|至少|达到|不高于|不超过|至多|高于|超过|低于|少于|[≥≤<>])$"
 );
@@ -508,7 +514,8 @@ fn check_status_units(u: &Unit, target: &str, errors: &mut Vec<String>) {
     if u.kr.is_empty() || !THRESHOLD.is_match(&u.kr) {
         return;
     }
-    let source = LINKED_STATUS.replace_all(&u.kr, "[$1]");
+    let visible = literal::masked(&u.kr);
+    let source = LINKED_STATUS.replace_all(&visible, "[$1]");
     for c in THRESHOLD.captures_iter(&source) {
         let n = &c[1];
         let before = source[..c.get(0).unwrap().start()].trim_end();
@@ -536,6 +543,21 @@ fn check_status_units(u: &Unit, target: &str, errors: &mut Vec<String>) {
         } else {
             continue;
         };
+        // Charge thresholds can refer to either potency or count. Its default
+        // application unit is not evidence about an unqualified condition.
+        let explicit = if explicit.is_empty() && tag == "[Charge]" {
+            let en = literal::masked(&u.en);
+            if !CHARGE_COUNT.captures_iter(&en).any(|m| {
+                m.get(1)
+                    .or_else(|| m.get(2))
+                    .is_some_and(|v| v.as_str() == n)
+            }) {
+                continue;
+            }
+            "Count"
+        } else {
+            explicit
+        };
         let Some(expected) = unit(tag, explicit) else {
             continue;
         };
@@ -562,6 +584,8 @@ fn check_status_units(u: &Unit, target: &str, errors: &mut Vec<String>) {
                 .unwrap_or_default();
             CN_NUMBER.find(clause).is_some_and(|v| {
                 v.as_str() == n
+                    && (v.start() == 0 || COMPARISON.is_match(&clause[..v.start()]))
+                    && !clause[v.end()..].starts_with(['名', '个', '次', '人', '枚'])
                     && bound(
                         clause,
                         match &c[2] {

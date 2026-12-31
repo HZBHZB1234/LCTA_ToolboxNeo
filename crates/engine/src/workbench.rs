@@ -266,6 +266,12 @@ fn payload(c: &Config, p: &Project, ids: &[usize], pass: Pass) -> Value {
             }
         }
         if review {
+            if pass == Pass::Review {
+                let choices = buffs::choices(u, &p.dict);
+                if !choices.is_empty() {
+                    entry["reference_choices"] = json!(choices);
+                }
+            }
             // Provide the actual draft, including broken tags, so the reviewer can diagnose it.
             entry["draft"] = json!(u.cn);
             entry["warnings"] = json!(u.issues);
@@ -279,7 +285,9 @@ fn payload(c: &Config, p: &Project, ids: &[usize], pass: Pass) -> Value {
         .collect::<Vec<_>>();
     let glossary = memory::terms(ids.iter().map(|&i| &p.rows[i]).chain(related), &p.dict);
     let role = match pass {
-        Pass::Review | Pass::Repair => "对照原文核实草稿和告警。正确或误报选 KEEP，有错误选 FIX 并在 cn 给出完整修订译文，无法安全修复选 FALLBACK。修订时用原文 slots 的保护标记替代草稿中的实际标签。",
+        Pass::Review | Pass::Repair => {
+            r#"对照原文核实草稿和告警。正确或误报选 KEEP，有错误选 FIX 并在 cn 给出完整修订译文，无法安全修复选 FALLBACK。修订时用原文 slots 的保护标记替代草稿中的实际标签。若只需判断关键词引用，选 KEEP 并附加 "references":[{"index":0,"name":"原词","intent":"LITERAL"}]。从 reference_choices 复制对应的 index 和 name。具体效果用 LINK，泛称、同名普通词或不应触发链接的名称用 LITERAL，保持原样用 KEEP。勿输出标签。"#
+        }
         Pass::Retranslate => "重新独立翻译本条原文，尤其检查保护标记和占位符，严禁遗漏或增加。",
         Pass::Draft => "翻译边狱公司中文游戏文本。",
     };
@@ -326,6 +334,7 @@ fn record(conn: &rusqlite::Connection, c: &Config, usage: &Value) -> Result<()> 
 enum Answer {
     Unavailable,
     Keep,
+    References(Vec<buffs::Decision>),
     Fix(String),
     Fallback,
 }
@@ -347,6 +356,12 @@ fn decode(reply: &Value, ids: &[usize], pass: Pass) -> Result<HashMap<usize, Ans
         let id = *ids.get(id).context("模型序号超出本批范围")?;
         ensure!(!found.contains_key(&id), "模型序号重复或错位");
         let answer = match v.get("decision").map(Value::as_str) {
+            Some(Some("KEEP")) if pass == Pass::Review && v.get("references").is_some() => {
+                Answer::References(
+                    serde_json::from_value(v["references"].clone())
+                        .context("关键词审校决策无效")?,
+                )
+            }
             Some(Some("KEEP")) if pass.reviews() => Answer::Keep,
             Some(Some("FALLBACK")) if pass.reviews() => Answer::Fallback,
             // Older models may respond with the original cn-only schema.

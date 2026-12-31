@@ -53,6 +53,14 @@ chmod +x lcta-engine-linux-x64
 
 批处理报告中的 buffs 仅统计本轮补译范围。source_ids、names 和 spaces 分别统计词典中可识别的原文 ID、确认的中文名称引用和自动补空格处数。ambiguous 和 mismatches 统计存疑及疑似漏译或误译的引用，包括后来修好的情况。repaired 统计经审校或重译解决问题的字段数。warnings 和 errors 反映最终仍有 Buff 相关问题的字段数。这些统计和全局诊断有重叠。
 
+### 纯文本与同名效果
+
+- 保留原文 `<noparse>…</noparse>` 的边界，正文照常翻译。保护范围内跳过 Buff 匹配、补空格和标点替换。外部的相同名称仍可链接。原有 ID、变量、标签顺序和数字检查仍然生效。
+- 当原文和中文都指向特殊类别或随共鸣变化的属性，且候选译名一致时，规则会保护泛称，例如 `特殊<noparse>沉沦</noparse>` 和 `最大共鸣数罪孽属性的<noparse>易损</noparse>`。已存在的链接、名称定义和剧情不做这种改写。对照语言中的纯文本用法是判断线索，不能覆盖主原文的明确 ID。
+- 引用存疑时保留原文案并提示审校。审校模型可以在 KEEP 决策下附带 `references` 数组，每项包含 `index`、`name` 和 `intent`。前两项必须匹配草稿中列出的同一次出现。LINK 补名称空格，LITERAL 添加纯文本保护，KEEP 不动该处。重复、越界或名称不一致的选择会整组作废。
+- 只允许在效果描述中为完整的词典名称新增成对保护。禁止空范围、嵌套、遮盖引擎标记或占位符，以及改动原有保护边界。非法结构按错误修复。合法保护不能豁免具体效果缺失的校验。
+- 报告中的 `buffs.literals` 统计最终保护区间数，`buffs.wraps` 统计规则自动添加的区间数。自动保护和补空格同属提示。充能条件的强度与层数按明确的单位线索核对。
+
 ## 本地构建
 
 - 构建命令为 cargo build --locked --release -p lcta-engine。单独构建 CLI 无需编译 Tauri。测试命令为 cargo test --locked --release -p neo-engine -p neo-translation。

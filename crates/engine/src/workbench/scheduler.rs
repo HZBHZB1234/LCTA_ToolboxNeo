@@ -332,7 +332,7 @@ fn rank(issues: &[String]) -> (usize, usize, usize) {
         match neo_translation::severity(issue) {
             Severity::Error => counts.0 += 1,
             Severity::Warning => counts.1 += 1,
-            Severity::Info if issue != buffs::FIXED => counts.2 += 1,
+            Severity::Info if !buffs::automatic(issue) => counts.2 += 1,
             Severity::Info => (),
         }
     }
@@ -359,13 +359,30 @@ fn fallback(u: &mut Unit, dict: &Glossary) {
 /// Every candidate is checked locally. Only a structural failure can request
 /// a third pass, and the scheduler dispatches it as a single independent row.
 fn evaluate(u: &mut Unit, dict: &Glossary, c: &Config, pass: Pass, answer: Answer) -> Option<Pass> {
+    let reference_edit = matches!(answer, Answer::References(_));
+    let answer = match answer {
+        Answer::References(decisions) if pass == Pass::Review => {
+            match buffs::resolve(u, dict, &decisions) {
+                Some(text) if text == u.cn => Answer::Keep,
+                Some(text) => Answer::Fix(text),
+                None => Answer::Unavailable,
+            }
+        }
+        other => other,
+    };
     match answer {
         Answer::Fix(raw) => {
-            let restored = Protected::new(u.source()).restore(&raw);
-            let mut text = if c.short {
-                normalize(&u.kind, &restored)
+            // Reference decisions edit an already restored draft. Do not run
+            // a second normalization pass over unrelated portions of it.
+            let mut text = if reference_edit {
+                raw
             } else {
-                restored
+                let restored = Protected::new(u.source()).restore(&raw);
+                if c.short {
+                    normalize(&u.kind, &restored)
+                } else {
+                    restored
+                }
             };
             if u.kind == "术语" || mechanics::is_name(u) {
                 text = mechanics::simplify_name(&text)
@@ -374,6 +391,15 @@ fn evaluate(u: &mut Unit, dict: &Glossary, c: &Config, pass: Pass, answer: Answe
             if pass == Pass::Draft || rank(&checked.issues) <= rank(&u.issues) {
                 if pass != Pass::Draft {
                     let old = &u.buff_stats;
+                    if reference_edit {
+                        checked.stats.wraps += old.wraps;
+                        checked.stats.spaces += old.spaces;
+                        for issue in &u.issues {
+                            if buffs::automatic(issue) && !checked.issues.contains(issue) {
+                                checked.issues.push(issue.clone());
+                            }
+                        }
+                    }
                     checked.stats.ambiguous = checked.stats.ambiguous.max(old.ambiguous);
                     checked.stats.mismatches = checked.stats.mismatches.max(old.mismatches);
                     if old.errors + old.warnings > 0
@@ -399,7 +425,7 @@ fn evaluate(u: &mut Unit, dict: &Glossary, c: &Config, pass: Pass, answer: Answe
         Answer::Unavailable if pass == Pass::Review => {
             u.issues.push("审校未完成，保留初稿".into());
         }
-        Answer::Unavailable | Answer::Keep | Answer::Fallback => {}
+        Answer::Unavailable | Answer::Keep | Answer::Fallback | Answer::References(_) => {}
     }
     match (pass, highest(&u.issues)) {
         (Pass::Draft, Some(Severity::Error)) => Some(Pass::Repair),
@@ -744,6 +770,9 @@ async fn pump(
                     copy.buff_stats = stats.clone();
                     if stats.spaces > 0 {
                         copy.issues.push(buffs::FIXED.into());
+                    }
+                    if stats.wraps > 0 {
+                        copy.issues.push(buffs::WRAPPED.into());
                     }
                     if review_failed {
                         copy.issues.push("审校未完成，保留初稿".into());
