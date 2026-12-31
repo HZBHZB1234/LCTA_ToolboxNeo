@@ -6,7 +6,10 @@ use std::io::Read;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
-const HOST: &str = "download.limbuscompanycdn.org";
+mod manifest;
+use network::cdn::{Routes, BUNDLES as HOST};
+use std::{cmp::Reverse, sync::atomic::AtomicU64, time::Instant};
+use transfer::limit::{Limit, MAX};
 #[derive(Debug, Clone, Serialize)]
 struct Entry {
     file: String,
@@ -18,6 +21,25 @@ struct Plan {
     entries: Vec<Entry>,
     unknown: Vec<String>,
     local: usize,
+}
+// Special bundles store two length-prefixed fragments followed by the
+// composite name reference. Do not assume either component has a fixed width.
+fn special_size(tail: &[u8], prefix: &str) -> Option<u64> {
+    let (head, suffix) = prefix.rsplit_once('_')?;
+    let mut offset = 0;
+    for fragment in [suffix, head] {
+        let len = u32::from_le_bytes(tail.get(offset..offset + 4)?.try_into().ok()?) as usize;
+        offset += 4;
+        if fragment.len() != len || tail.get(offset..offset + len)? != fragment.as_bytes() {
+            return None;
+        }
+        offset += len;
+    }
+    if tail.get(offset + 4..offset + 8)? != [255; 4] {
+        return None;
+    }
+    let len = u32::from_le_bytes(tail.get(offset + 28..offset + 32)?.try_into().ok()?);
+    (len > 0).then_some(len as u64)
 }
 fn catalog(data: &[u8]) -> Result<Plan> {
     let names =
@@ -50,7 +72,7 @@ fn catalog(data: &[u8]) -> Result<Plan> {
         let tail = &bytes[ix + 16..];
         let (outer, size) =
             if prefix.ends_with("_monoscripts") || prefix == "vfx__unitybuiltinassets" {
-                (prefix.to_owned(), None)
+                (prefix.to_owned(), special_size(tail, prefix))
             } else if tail.len() >= 52
                 && tail[0..4] == 32u32.to_le_bytes()
                 && tail[4..36].iter().all(u8::is_ascii_hexdigit)
@@ -193,51 +215,15 @@ pub fn static_bundle(root: &Path, c: &Config) -> Result<PathBuf> {
     Ok(path)
 }
 pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
+    let clock = Instant::now();
     let aa = lang(c)?.parent().unwrap().join("StreamingAssets/aa");
     let (ver, url) = remote(&aa)?;
     let dir = migration::cache(root)?;
     plain(&dir)?;
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert("X-Requested-With", "this_is_header_value".parse()?);
-    let mut builder = Client::builder();
-    if let Some(addr) = c
-        .optimize_cdn
-        .then(|| network::best_endpoint(root, HOST, j))
-        .flatten()
-    {
-        builder = builder.resolve(HOST, addr)
-    }
-    let client = builder
-        .default_headers(headers)
-        .user_agent("UnityPlayer/6000.3.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)")
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(600))
-        .build()?;
+    j.check()?;
+    let mut routes = Routes::new(root, HOST, c.optimize_cdn)?;
     j.set("读取官方资源清单", 1);
-    let live = (|| -> Result<Plan> {
-        let mut body = vec![];
-        client
-            .get(&url)
-            .timeout(Duration::from_secs(25))
-            .send()?
-            .error_for_status()?
-            .take(64 << 20)
-            .read_to_end(&mut body)?;
-        let plan = catalog(&body)?;
-        write(&root.join(format!("cache/{ver}.bin")), &body)?;
-        Ok(plan)
-    })();
-    let (p, source) = match live {
-        Ok(r) => (r, "在线清单"),
-        Err(_) => {
-            let cached = root.join(format!("cache/{ver}.bin"));
-            if cached.exists() {
-                (catalog(&fs::read(cached)?)?, "上次在线清单")
-            } else {
-                (catalog(&fs::read(aa.join("catalog.bin"))?)?, "游戏内置清单")
-            }
-        }
-    };
+    let (p, source, reused) = manifest::load(root, &aa, &ver, &url, &routes, j)?;
     let mut missing = vec![];
     for e in &p.entries {
         j.check()?;
@@ -246,8 +232,9 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
             missing.push(e)
         }
     }
+    missing.sort_by_key(|e| Reverse(e.size.unwrap_or(0)));
     let bytes = missing.iter().filter_map(|e| e.size).sum::<u64>();
-    let mut report = json!({"source":source,"total":p.entries.len(),"missing":missing.len(),"bytes":bytes,"unmapped":p.unknown,"local":p.local,"time":stamp() as u64});
+    let mut report = json!({"source":source,"catalogReused":reused,"scanMs":clock.elapsed().as_millis() as u64,"total":p.entries.len(),"missing":missing.len(),"bytes":bytes,"unmapped":p.unknown,"local":p.local,"time":stamp() as u64});
     let log = root.join("logs/bundles.json");
     save(&log, &report)?;
     if !perform {
@@ -256,27 +243,42 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
         );
     }
     packages::available()?;
+    if let Some(e) = missing
+        .first()
+        .filter(|e| e.size.is_some_and(|n| n >= 512 << 10))
+    {
+        routes.select(&format!("https://{HOST}/{ver}/{}", e.file), b"UnityFS\0", j)?;
+    }
+    let limit = Limit::new();
+    let download_start = Instant::now();
+    let parse = Mutex::new(());
+    let written = AtomicU64::new(0);
     let count = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let failed = Mutex::new(Vec::new());
     let batch = || loop {
-        if j.check().is_err() {
+        if count.load(Ordering::Relaxed) >= missing.len() {
             break;
         }
         let i = count.fetch_add(1, Ordering::Relaxed);
         let Some(e) = missing.get(i) else { break };
         let out = root.join("cache/bundles").join(&e.inner);
         let result = (|| -> Result<()> {
-            transfer::get(
+            transfer::resource(
                 root,
-                &client,
+                &routes,
                 &format!("https://{HOST}/{ver}/{}", e.file),
                 &out,
                 j,
-                false,
+                Some(&limit),
+                e.size,
             )?;
+            let len = out.metadata()?.len();
+            // Limit peak memory independently of connection count.
+            let _parser = parse.lock().unwrap();
             j.check()?;
             put(&dir, &out, e)?;
+            written.fetch_add(len, Ordering::Relaxed);
             let _ = fs::remove_file(out);
             Ok(())
         })();
@@ -293,17 +295,15 @@ pub fn run(root: &Path, c: &Config, j: &Job, perform: bool) -> Result<Value> {
         )
     };
     std::thread::scope(|s| {
-        let width = if missing.iter().any(|e| e.size.is_none_or(|s| s > 128 << 20)) {
-            2
-        } else {
-            std::thread::available_parallelism()
-                .map_or(3, usize::from)
-                .clamp(2, 6)
-        };
-        for _ in 0..missing.len().min(width) {
+        for _ in 0..missing.len().min(MAX) {
             s.spawn(batch);
         }
     });
+    report["downloadMs"] = json!(download_start.elapsed().as_millis() as u64);
+    report["elapsedMs"] = json!(clock.elapsed().as_millis() as u64);
+    report["writtenBytes"] = json!(written.load(Ordering::Relaxed));
+    report["transfer"] = limit.summary();
+    report["cdn"] = routes.summary();
     let errors = failed.into_inner().unwrap();
     let ok = done.load(Ordering::Relaxed) - errors.len();
     report["failed"] = json!(errors);
@@ -365,4 +365,88 @@ mod tests {
         assert!(inspect(tmp.path(), fixture));
         Ok(())
     }
+}
+
+#[test]
+fn special_sizes_are_optional_and_checked() {
+    for (head, suffix, n) in [
+        ("vfx_", "unitybuiltinassets", 60565u32),
+        ("a1d6854c8735f72d1361b49be9648465", "monoscripts", 90737),
+    ] {
+        let mut tail = Vec::new();
+        for fragment in [suffix, head] {
+            tail.extend((fragment.len() as u32).to_le_bytes());
+            tail.extend(fragment.as_bytes());
+        }
+        let p = format!("{head}_{suffix}");
+        tail.extend([0; 4]);
+        tail.extend([255; 4]);
+        tail.extend([0; 20]);
+        tail.extend(n.to_le_bytes());
+        assert_eq!(special_size(&tail, &p), Some(u64::from(n)));
+        for i in 0..tail.len() {
+            assert_eq!(special_size(&tail[..i], &p), None)
+        }
+        tail[0] = 0xff;
+        assert_eq!(special_size(&tail, &p), None);
+    }
+}
+
+/// Writes only to temporary caches. Transfers one 32–64 MiB graphics asset.
+#[test]
+#[ignore = "Official CDN and installed game required"]
+fn online_prewarm() -> Result<()> {
+    let c = Config {
+        game: find_game(),
+        optimize_cdn: true,
+        ..Config::default()
+    };
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let j = Job::default();
+    for second in [false, true] {
+        run(root, &c, &j, false)?;
+        let report = read(&root.join("logs/bundles.json"))?;
+        println!("scan {report}");
+        ensure!(report["source"] == "在线清单" && report["catalogReused"] == second);
+    }
+    let (ver, _) = remote(&lang(&c)?.parent().unwrap().join("StreamingAssets/aa"))?;
+    let p = catalog(&fs::read(root.join(format!("cache/{ver}.bin")))?)?;
+    let e = p
+        .entries
+        .iter()
+        .find(|e| {
+            e.file.starts_with("shader_assets_")
+                && e.size.is_some_and(|n| n > 32 << 20 && n <= 64 << 20)
+        })
+        .context("未找到指定大小的 shader 资源")?;
+    let url = format!("https://{HOST}/{ver}/{}", e.file);
+    let mut routes = Routes::new(root, HOST, true)?;
+    routes.select(&url, b"UnityFS\0", &j)?;
+    println!("selection {}", routes.summary());
+    let budget = Limit::new();
+    let out = root.join("cache/download");
+    let start = Instant::now();
+    transfer::resource(root, &routes, &url, &out, &j, Some(&budget), e.size)?;
+    println!(
+        "elapsed={:.3} bytes={} transfer={} routes={}",
+        start.elapsed().as_secs_f64(),
+        out.metadata()?.len(),
+        budget.summary(),
+        routes.summary()
+    );
+    let dir = root.join("unity");
+    put(&dir, &out, e)?;
+    assert!(inspect(&dir, e));
+    let installed = migration::cache(&user_root()?)?
+        .join(&e.outer)
+        .join(&e.inner)
+        .join("__data");
+    if installed.is_file() {
+        println!(
+            "installed_bytes_match={}",
+            fs::read(installed)? == fs::read(out)?
+        );
+    }
+    Ok(())
 }

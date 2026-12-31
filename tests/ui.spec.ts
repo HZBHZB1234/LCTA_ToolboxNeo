@@ -212,6 +212,11 @@ test("downloads require confirmation and update controls are absent from setting
         bytes: 1048576,
         unmapped: [],
         source: "测试清单",
+        catalogReused: true,
+        written: 3,
+        elapsedMs: 4500,
+        downloadMs: 4000,
+        transfer: { received: 8388608, peak: 4, splits: 1, retries: 2 },
       },
       packages: [],
       enabled: [],
@@ -231,6 +236,13 @@ test("downloads require confirmation and update controls are absent from setting
   await page.locator("nav").getByText("设置", { exact: true }).click();
   await page.getByText("资源与其他工具").click();
   await expect(page.getByText(/共 16 个远程包/)).toBeVisible();
+  const report = page.locator(".bundleReport");
+  await expect(report).toContainText("测试清单（版本未变）");
+  await expect(report).toContainText("2.00 MiB/s");
+  await expect(report).toContainText("总耗时 4.5 秒");
+  await expect(report).toContainText(
+    /峰值并发 4\s+分段完成\s*1 个\s+重试\s*2 次/,
+  );
   await page.getByRole("button", { name: "预下载", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("流量");
   await page.keyboard.press("Escape");

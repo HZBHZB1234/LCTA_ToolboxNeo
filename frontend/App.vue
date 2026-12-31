@@ -719,7 +719,9 @@ watch(
           </div>
           <div v-if="s.bundles" class="bundleReport">
             <small
-              >{{ s.bundles.source }} · {{ time(s.bundles.time / 1000) }}</small
+              >{{ s.bundles.source
+              }}{{ s.bundles.catalogReused ? "（版本未变）" : "" }} ·
+              {{ time(s.bundles.time / 1000) }}</small
             >
             <p>
               共 {{ s.bundles.total }} 个远程包　缺少
@@ -728,6 +730,27 @@ watch(
               <span v-if="s.bundles.written == null"
                 >　预计 {{ (s.bundles.bytes / 1048576).toFixed(1) }} MiB</span
               ><span v-else>　已写入 {{ s.bundles.written }} 个</span>
+            </p>
+            <p
+              v-if="
+                s.bundles.transfer?.received &&
+                s.bundles.downloadMs &&
+                s.bundles.elapsedMs
+              "
+            >
+              接收 {{ (s.bundles.transfer.received / 1048576).toFixed(1) }} MiB
+              　平均
+              {{
+                (
+                  (s.bundles.transfer.received * 1000) /
+                  s.bundles.downloadMs /
+                  1048576
+                ).toFixed(2)
+              }}
+              MiB/s　总耗时 {{ (s.bundles.elapsedMs / 1000).toFixed(1) }} 秒
+              <br />峰值并发 {{ s.bundles.transfer.peak }}　分段完成
+              {{ s.bundles.transfer.splits }} 个　重试
+              {{ s.bundles.transfer.retries }} 次
             </p>
             <p v-if="s.bundles.cancelled">
               已取消。下次运行将重新检查已有文件并继续下载。
@@ -854,7 +877,10 @@ watch(
           <label class="line"
             ><div class="grow">
               <b>优选 CDN 节点</b>
-              <p>用于下载游戏资源和三语原文，不写入系统 hosts。</p>
+              <p>
+                对比下载速度，自动切换游戏资源和三语原文的节点。仅在 Neo
+                内生效。
+              </p>
             </div>
             <input class="switch" type="checkbox" v-model="form.optimize_cdn"
           /></label>

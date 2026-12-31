@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod cdn;
 use reqwest::blocking::Client;
 use std::time::Duration;
 pub fn client(t: u64) -> Result<Client> {
@@ -158,25 +159,20 @@ pub fn preload(root: &Path, c: &Config, j: &Job) -> Result<Value> {
         .max()
         .context("未识别本地游戏资源版本")?;
     drop(bytes);
-    let domain = "downloadcommon.limbuscompanycdn.org";
-    let mut builder = Client::builder();
-    if let Some(addr) = c
-        .optimize_cdn
-        .then(|| best_endpoint(root, domain, j))
-        .flatten()
-    {
-        builder = builder.resolve(domain, addr);
-    }
-    let http = builder
-        .user_agent("UnityPlayer/6000.3.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)")
-        .timeout(Duration::from_secs(300))
-        .build()?;
     let dir = root.join("cache/localize").join(&ver);
+    let mut routes = None;
     for locale in ["kr", "en", "jp"] {
         j.check()?;
         let zip = dir.join(format!("localize_{locale}.zip"));
-        let url=format!("https://downloadcommon.limbuscompanycdn.org/{ver}/Assets/Resources_moved/Localize/localize_{locale}.zip");
-        download(root, &http, &url, &zip, j)?;
+        if !zip.is_file() {
+            let url=format!("https://downloadcommon.limbuscompanycdn.org/{ver}/Assets/Resources_moved/Localize/localize_{locale}.zip");
+            if routes.is_none() {
+                let mut r = cdn::Routes::new(root, cdn::TEXT, c.optimize_cdn)?;
+                r.select(&url, b"PK", j)?;
+                routes = Some(r);
+            }
+            transfer::resource(root, routes.as_ref().unwrap(), &url, &zip, j, None, None)?;
+        }
         if !dir.join(locale).exists() {
             let tmp = tempfile::tempdir_in(root.join("temp"))?;
             packages::unpack(&zip, tmp.path(), j)?;
@@ -186,53 +182,6 @@ pub fn preload(root: &Path, c: &Config, j: &Job) -> Result<Value> {
     }
     save(&root.join("cache/localize/current.json"), &ver)?;
     Ok(json!({"message":"三语原文已缓存，可在翻译工作台打开","version":ver}))
-}
-// Limit probes to public resource hosts returned by the system resolver. TLS keeps the original host.
-pub fn best_endpoint(root: &Path, domain: &str, j: &Job) -> Option<std::net::SocketAddr> {
-    use std::net::{TcpStream, ToSocketAddrs};
-    let path = root.join(format!("cache/endpoint-{domain}.json"));
-    let mut addresses = (domain, 443)
-        .to_socket_addrs()
-        .ok()?
-        .take(6)
-        .collect::<Vec<_>>();
-    addresses.retain(|a| !a.ip().is_loopback() && !a.ip().is_unspecified());
-    if let Ok(cache) = read(&path) {
-        if cache["at"]
-            .as_u64()
-            .is_some_and(|s| (stamp() as u64).saturating_sub(s) < 3_600_000)
-        {
-            if let Some(a) = cache["addr"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-                .filter(|a| addresses.contains(a))
-            {
-                return Some(a);
-            }
-        }
-    }
-    j.set("选择可用的资源下载节点", 3);
-    let fastest = std::thread::scope(|scope| {
-        addresses
-            .iter()
-            .map(|&a| {
-                scope.spawn(move || {
-                    let start = std::time::Instant::now();
-                    let _stream = TcpStream::connect_timeout(&a, Duration::from_secs(2)).ok()?;
-                    Some((start.elapsed(), a))
-                })
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .filter_map(|h| h.join().ok().flatten())
-            .min()
-    })?
-    .1;
-    let _ = save(
-        &path,
-        &json!({"at":stamp() as u64,"addr":fastest.to_string()}),
-    );
-    Some(fastest)
 }
 pub fn check(root: &Path, j: &Job) -> Result<Value> {
     let http = client(12)?;

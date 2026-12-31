@@ -173,6 +173,15 @@ export type Status = {
     failed?: { file: string; error: string }[];
     written?: number;
     cancelled?: boolean;
+    catalogReused?: boolean;
+    elapsedMs?: number;
+    downloadMs?: number;
+    transfer?: {
+      received: number;
+      peak: number;
+      splits: number;
+      retries: number;
+    };
   };
   previous?: boolean;
   gaps?: {
