@@ -2,6 +2,7 @@
 //! reverse-translating a Chinese display name into a game tag.
 use super::*;
 use aho_corasick::{AhoCorasick, MatchKind};
+use protection::LINKED_STATUS;
 use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
@@ -35,7 +36,10 @@ impl Stats {
     }
 
     pub(super) fn classify(&mut self, issues: &[String]) {
-        let related = self.source_ids + self.names + self.ambiguous + self.mismatches > 0;
+        let related = self.source_ids + self.names + self.ambiguous + self.mismatches > 0
+            || issues
+                .iter()
+                .any(|s| s.starts_with("请核对 Buff ") || s.starts_with("中文关键词 "));
         if !related {
             return;
         }
@@ -120,7 +124,8 @@ impl Index {
     }
 
     fn find(&self, text: &str) -> Vec<Reference> {
-        let plain = protection::plain(text);
+        let unlinked = LINKED_STATUS.replace_all(text, " ");
+        let plain = protection::plain(&unlinked);
         let lower = plain.to_ascii_lowercase();
         let mut matches = vec![];
         for hit in self.matcher.find_overlapping_iter(&lower) {
@@ -173,11 +178,17 @@ static SOURCE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SOURCE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"^\s*(?:[+]?\d|횟수|위력|부여|얻음|상태|(?:이|가|을|를)\s+(?:있|없|부여|얻|소모|보유)|count\b|potency\b|回数|威力|状態|を付与)").unwrap()
+    r"^\s*(?:[+]?\d|횟수|위력|부여|얻음|상태|만큼|[x×*]\s*\d|(?:이|가|을|를)\s+(?:있|없|부여|얻|소모|보유|\d+\s*(?:이상|이하|미만|초과))|count\b|potency\b|回数|威力|状態|を付与)").unwrap()
 });
 
 fn tag_id(s: &str) -> Option<&str> {
     s.strip_prefix('[')?.strip_suffix(']')
+}
+
+fn linked_ids(text: &str) -> impl Iterator<Item = &str> {
+    LINKED_STATUS
+        .captures_iter(text)
+        .filter_map(|c| c.get(1).map(|m| m.as_str()))
 }
 
 pub fn annotate(u: &mut Unit, languages: &[Option<Index>; 3]) {
@@ -206,6 +217,7 @@ pub fn annotate(u: &mut Unit, languages: &[Option<Index>; 3]) {
                 codes(text)
                     .into_iter()
                     .filter_map(tag_id)
+                    .chain(linked_ids(text))
                     .map(str::to_owned),
             );
         }
@@ -234,7 +246,11 @@ pub fn expected(u: &Unit, dict: &Glossary) -> Vec<Value> {
             .collect::<BTreeSet<_>>();
         rows.push(serde_json::json!({"source_form":"name","source":r.word,"ids":r.ids,"names":names,"confirmed":r.confirmed}));
     }
-    for id in codes(u.source()).into_iter().filter_map(tag_id) {
+    for id in codes(u.source())
+        .into_iter()
+        .filter_map(tag_id)
+        .chain(linked_ids(u.source()))
+    {
         if let Some(name) = dict.get(id) {
             rows.push(serde_json::json!({"source_form":"id","id":id,"name":name}));
         }
@@ -263,6 +279,7 @@ fn occurrences<'a>(
     issues: &mut Vec<String>,
 ) -> Vec<(usize, usize, &'a str)> {
     let mut blocked: Vec<_> = CODES.find_iter(cn).map(|m| m.range()).collect();
+    blocked.extend(LINKED_STATUS.find_iter(cn).map(|m| m.range()));
     for m in BRACKETS.find_iter(cn) {
         if let Some(name) = tag_id(m.as_str()) {
             if name.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c))
@@ -312,7 +329,12 @@ pub(super) fn analyze(
         return None;
     }
     let original: Vec<_> = codes(u.source()).into_iter().filter_map(tag_id).collect();
-    out.stats.source_ids = original.iter().filter(|id| dict.contains_key(**id)).count();
+    out.stats.source_ids = original
+        .iter()
+        .copied()
+        .chain(linked_ids(u.source()))
+        .filter(|id| dict.contains_key(*id))
+        .count();
     let extra_ids = |s: &str| {
         let mut required = original.clone();
         codes(s)
@@ -380,7 +402,8 @@ pub(super) fn analyze(
             used[i] = true;
             continue;
         }
-        if !cue && (!r.confirmed || name.chars().count() == 1) {
+        let quantity = after.trim_start().starts_with("数量");
+        if !cue && (!r.confirmed && !quantity || name.chars().count() == 1) {
             continue;
         }
         if r.ids.iter().any(|id| !agrees(id)) {

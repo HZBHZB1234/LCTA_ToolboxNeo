@@ -2,6 +2,8 @@ use super::*;
 
 fn fixture(kr: &str, en: &str) -> (Unit, Glossary) {
     let entries = [
+        ("KCorpSerum", "K사 앰플", "K Corp Ampule", "K公司的安瓿"),
+        ("Burst", "파열", "Rupture", "破裂"),
         ("Bullet", "탄환", "Ammo", "弹药"),
         ("Vibration", "진동", "Tremor", "震颤"),
         (
@@ -46,6 +48,71 @@ fn fixture(kr: &str, en: &str) -> (Unit, Glossary) {
             .map(|(id, _, _, c)| (id.to_string(), c.to_string()))
             .collect(),
     )
+}
+
+#[test]
+fn formula_and_quantity_both_need_keyword_spaces() {
+    let (u, d) = fixture(
+        "K사 앰플 만큼 파열 횟수 증가. (K사 앰플 x 5)% 만큼 피해량이 증가함",
+        "",
+    );
+    let c = check(
+        &u,
+        "使目标破裂 层数增加，增加量等同于K公司的安瓿数量。伤害量增加(K公司的安瓿×5)%",
+        &d,
+    );
+    assert_eq!(
+        c.text,
+        "使目标破裂 层数增加，增加量等同于K公司的安瓿 数量。伤害量增加(K公司的安瓿 ×5)%"
+    );
+    assert_eq!(c.stats.spaces, 2);
+    assert_eq!(c.issues, [FIXED]);
+    assert!(check(&u, &c.text, &d).issues.is_empty());
+}
+
+#[test]
+fn status_threshold_respects_rich_link_and_explicit_count() {
+    let (u, d) = fixture("대상의 진동 이 5 이상이면", "If target has 5+ Tremor");
+    let wrong = check(&u, "若目标带有5层以上震颤", &d);
+    assert!(wrong.issues.iter().any(|s| s.contains("应对应强度")));
+    assert!(check(&u, "若目标的震颤 强度不低于5级", &d)
+        .issues
+        .is_empty());
+    let (two, d2) = fixture("진동 이 5 이상이면 진동 횟수 5 증가", "");
+    let ok = check(&two, "若震颤 强度不低于5级，则施加5层震颤 ", &d2);
+    assert!(ok.issues.is_empty(), "{:?}", ok.issues);
+    let kr = r#"<sprite name="Burst"><color=#e30000><u><link="Burst">파열</color></link></u>"#;
+    let cn = kr.replace("파열", "破裂");
+    let (u, d) = fixture(&format!("대상에게 {kr}이 6 이상 있으면"), "");
+    let bad = format!("若目标带有6层以上{cn}");
+    let result = check(&u, &bad, &d);
+    assert_eq!(result.text, bad);
+    assert_eq!(highest(&result.issues), Some(Severity::Warning));
+    assert!(result.issues.iter().any(|s| s.contains("应对应强度")));
+    assert_eq!(result.stats.warnings, 1);
+    let good = format!("若目标的{cn}强度不低于6级");
+    assert!(check(&u, &good, &d).issues.is_empty());
+    let (u, d) = fixture("[Burst] 횟수가 6 이상이면", "");
+    assert!(check(&u, "若目标带有6层以上[Burst]", &d).issues.is_empty());
+    assert_eq!(
+        highest(&check(&u, "若目标的[Burst]强度不低于6级", &d).issues),
+        Some(Severity::Warning)
+    );
+}
+
+#[test]
+fn mismatched_ammo_and_potency_are_reviewable() {
+    let (u, d) = fixture(
+        "탄환 1 소모. 진동 8 부여",
+        "Spend 1 Ammo\nInflict 8 [Vibration]",
+    );
+    let c = check(&u, "消耗1弹药 \n对目标施加8级震颤 强度", &d);
+    assert_eq!(highest(&c.issues), Some(Severity::Warning));
+    assert!(c.issues.iter().any(|s| s.contains("量词")));
+    assert!(c.issues.iter().any(|s| s.contains("使用增加")));
+    assert!(check(&u, "消耗1发弹药\n使目标增加8级震颤 强度", &d)
+        .issues
+        .is_empty());
 }
 
 #[test]

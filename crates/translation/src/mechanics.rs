@@ -1,5 +1,6 @@
 //! Conservative extraction of explicit combat clauses. Unknown grammar stays with the model.
 use super::*;
+use protection::LINKED_STATUS;
 macro_rules! pattern {
     ($name:ident,$s:expr) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($s).unwrap());
@@ -492,8 +493,98 @@ fn bound(cn: &str, op: &str, n: &str) -> bool {
             || post.iter().any(|w| b.starts_with(w))
     })
 }
+pattern!(THRESHOLD_TAG, r"\[[\w.-]+\]$");
+pattern!(AMMO_COST, r"消耗\d+\[Bullet\]");
+pattern!(BEFORE_STATUS, r"(\d+)(层|级)(及?以上|及?以下)?$");
+pattern!(
+    COMPARISON,
+    r"(?:不低于|不少于|至少|达到|不高于|不超过|至多|高于|超过|低于|少于|[≥≤<>])$"
+);
+
+fn check_status_units(u: &Unit, target: &str, errors: &mut Vec<String>) {
+    if AMMO_COST.is_match(target) {
+        errors.push("请核对 Buff 弹药的量词，应写作消耗N发弹药".into());
+    }
+    if u.kr.is_empty() || !THRESHOLD.is_match(&u.kr) {
+        return;
+    }
+    let source = LINKED_STATUS.replace_all(&u.kr, "[$1]");
+    for c in THRESHOLD.captures_iter(&source) {
+        let n = &c[1];
+        let before = source[..c.get(0).unwrap().start()].trim_end();
+        let before = before
+            .strip_suffix(['이', '가'])
+            .unwrap_or(before)
+            .trim_end();
+        let (status, explicit) = if let Some(s) = before.strip_suffix("횟수") {
+            (s.trim_end(), "Count")
+        } else if let Some(s) = before.strip_suffix("위력") {
+            (s.trim_end(), "Potency")
+        } else {
+            (before, "")
+        };
+        let named;
+        let tag = if let Some(m) = THRESHOLD_TAG.find(status) {
+            m.as_str()
+        } else if let Some(r) = u
+            .buffs
+            .iter()
+            .find(|r| r.ids.len() == 1 && status.ends_with(&r.word))
+        {
+            named = format!("[{}]", r.ids[0]);
+            &named
+        } else {
+            continue;
+        };
+        let Some(expected) = unit(tag, explicit) else {
+            continue;
+        };
+        let (wrong, property) = if expected == "强度" {
+            ("层", "层数")
+        } else {
+            ("级", "强度")
+        };
+        let reversed = target.match_indices(tag).any(|(idx, _)| {
+            BEFORE_STATUS.captures(&target[..idx]).is_some_and(|m| {
+                &m[1] == n
+                    && &m[2] == wrong
+                    && (m.get(3).is_some()
+                        || COMPARISON.is_match(&target[..m.get(0).unwrap().start()]))
+            })
+        });
+        let forward = target.split(tag).skip(1).any(|after| {
+            let Some(tail) = after.strip_prefix(property) else {
+                return false;
+            };
+            let clause = tail
+                .split(['，', '。', '；', '\n', '['])
+                .next()
+                .unwrap_or_default();
+            CN_NUMBER.find(clause).is_some_and(|v| {
+                v.as_str() == n
+                    && bound(
+                        clause,
+                        match &c[2] {
+                            "이상" => ">=",
+                            "이하" => "<=",
+                            "미만" => "<",
+                            _ => ">",
+                        },
+                        n,
+                    )
+            })
+        });
+        if reversed || forward {
+            errors.push(format!(
+                "请核对 Buff {tag} 的条件，数值 {n} 应对应{expected}"
+            ));
+        }
+    }
+}
 pub fn check(u: &Unit, cn: &str, errors: &mut Vec<String>) {
-    let clean = STYLE.replace_all(cn, "").replace(' ', "");
+    let styled = STYLE.replace_all(cn, "");
+    let clean = LINKED_STATUS.replace_all(&styled, "[$1]").replace(' ', "");
+    check_status_units(u, &clean, errors);
     let m = parse(u);
     for (op, n) in &m.thresholds {
         if !bound(&clean, op, n) {
@@ -544,6 +635,13 @@ pub fn check(u: &Unit, cn: &str, errors: &mut Vec<String>) {
             };
             if correct {
                 associated = true;
+                if e.unit == "强度" && part.contains(&format!("施加{}级{}强度", e.amount, e.status))
+                {
+                    errors.push(format!(
+                        "请核对 Buff {} 的强度，应使用增加而非施加",
+                        e.status
+                    ));
+                }
                 if e.target.is_empty() {
                     continue;
                 }

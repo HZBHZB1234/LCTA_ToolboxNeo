@@ -1,5 +1,12 @@
 //! Stable, per-field placeholder map. A damaged group is never silently zipped onto text.
 use super::*;
+// The game already supplies a link for the visible text inside this span.
+// It must not get an additional automatic keyword delimiter.
+pub(crate) static LINKED_STATUS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+    r#"(?:<sprite name="[\w.-]+">)?(?:<color=#[a-fA-F0-9]+>|<u>)*<link="([\w.-]+)">[^<>\n]+(?:</color>|</u>)*</link>(?:</color>|</u>)*"#
+).unwrap()
+});
 static SLOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⟦T([0-9]+)⟧").unwrap());
 pub struct Protected<'a> {
     parts: Vec<&'a str>,
