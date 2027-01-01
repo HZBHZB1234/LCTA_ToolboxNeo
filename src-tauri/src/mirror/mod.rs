@@ -44,7 +44,6 @@ pub enum Request {
     Finish,
     Logout,
     Cancel,
-    Password { account: String, password: String },
     Register { account: String, password: String },
     Reauth { interrupt: bool },
     Delete { account: String, confirm: bool },
@@ -331,49 +330,42 @@ impl Client {
         let result = self.challenge("SESSION_LOGIN", &session)?;
         self.login(&result)
     }
-    fn credentials(&mut self, account: String, password: String, register: bool) -> Result<()> {
+    fn register(&mut self, account: String, password: String) -> Result<()> {
         let password = Zeroizing::new(password);
         let account = account.trim();
+        ensure!(!self.signed(), "当前登录状态已改变");
+        let (token, uid) = self.pending.as_ref().context("请先验证游戏身份")?;
         ensure!(
-            !self.signed() && self.pending.is_some() == register,
-            "当前登录状态已改变"
+            (3..=64).contains(&account.len())
+                && account
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                && password.len() <= 4096
+                && password.chars().count() >= 8,
+            "请检查注册账号格式和密码长度"
         );
-        ensure!(
-            !account.is_empty()
-                && !password.is_empty()
-                && account.len() <= 64
-                && password.len() <= 4096,
-            "请检查账号和密码长度"
-        );
+        let expected_uid = uid.clone();
+        let body = json!({
+            "binding_token": token.as_str(),
+            "account_name": account,
+            "password": password.as_str(),
+        });
         if !self.compatible {
             self.capabilities()?
         }
-        let mut body = json!({"account_name":account,"password":password.as_str()});
-        let path = if let Some((token, _)) = &self.pending {
-            ensure!(
-                account.len() >= 3
-                    && account
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                    && password.chars().count() >= 8,
-                "请检查注册账号格式和密码长度"
-            );
-            body["binding_token"] = json!(token.as_str());
-            "/accounts/complete-binding"
-        } else {
-            "/auth/password-login"
-        };
-        let response = match self.api.send(path, Some(body), None) {
+        let response = match self
+            .api
+            .send("/accounts/complete-binding", Some(body), None)
+        {
             Err(e)
-                if register
-                    && matches!(
-                        api::code(&e),
-                        "BINDING_CONFLICT"
-                            | "UID_PROOF_UNAVAILABLE"
-                            | "STATE_CONFLICT"
-                            | "FEATURE_NOT_AVAILABLE"
-                            | "BINDING_REQUIRED"
-                    ) =>
+                if matches!(
+                    api::code(&e),
+                    "BINDING_CONFLICT"
+                        | "UID_PROOF_UNAVAILABLE"
+                        | "STATE_CONFLICT"
+                        | "FEATURE_NOT_AVAILABLE"
+                        | "BINDING_REQUIRED"
+                ) =>
             {
                 self.pending = None;
                 self.pending_provider = None;
@@ -382,19 +374,18 @@ impl Client {
                 }
                 bail!("本次绑定已失效或账号状态已改变，请用原登录方式重新验证。");
             }
-            Err(e) if register && api::code(&e) == "VALIDATION_FAILED" => {
+            Err(e) if api::code(&e) == "VALIDATION_FAILED" => {
                 bail!("请检查注册信息。若账号名已被占用，可换一个名字再试。");
             }
             other => other?,
         };
         let expected = self.pending_provider.clone();
-        let expected_uid = self.pending.as_ref().map(|(_, uid)| uid.clone());
         self.login(&response)?;
-        if register && matches!(expected.as_deref(), Some("google" | "apple")) {
+        if matches!(expected.as_deref(), Some("google" | "apple")) {
             ensure!(
                 self.game.has_binding
                     && self.game.auth_provider == expected
-                    && self.game.masked_game_uid == expected_uid
+                    && self.game.masked_game_uid.as_ref() == Some(&expected_uid)
                     && self.game.automation_paused,
                 "注册已提交，尚未确认绑定和暂停状态，请刷新核对。"
             );
@@ -411,10 +402,7 @@ impl Client {
             Request::Refresh if self.signed() => self.sync()?,
             Request::Refresh if self.pending.is_none() => self.restore()?,
             Request::Refresh | Request::Diagnose => self.capabilities()?,
-            Request::Password { account, password } => {
-                self.credentials(account, password, false)?
-            }
-            Request::Register { account, password } => self.credentials(account, password, true)?,
+            Request::Register { account, password } => self.register(account, password)?,
             Request::Steam => {
                 ensure!(self.phase() == "login", "已登录或正在注册");
                 self.steam(false)?;

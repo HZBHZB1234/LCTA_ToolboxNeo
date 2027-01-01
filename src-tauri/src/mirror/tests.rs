@@ -49,7 +49,10 @@ fn fixture(client: &mut Client, steps: Vec<(&'static str, Value)>) -> thread::Jo
                 let body = serde_json::from_slice::<Value>(&payload).unwrap();
                 assert_eq!(body["operation"], "private-handle");
                 assert_eq!(body["refresh_token"], "test-refresh");
-                assert!(matches!(body["provider"].as_str(), Some("google" | "apple")));
+                assert!(matches!(
+                    body["provider"].as_str(),
+                    Some("google" | "apple")
+                ));
                 assert!(!headers.contains("authorization: bearer test-access"));
             }
             let status = if body.get("error").is_some() {
@@ -107,14 +110,32 @@ fn restore_rotate_and_logout_do_not_expose_secrets() -> Result<()> {
 }
 
 #[test]
-fn password_login_and_delete_confirm_identity_and_require_proof() -> Result<()> {
+fn local_login_rejects_password_and_registration_without_game_verification() -> Result<()> {
+    let removed = json!({"action":"password","account":"Example","password":"test-password"});
+    assert!(serde_json::from_value::<Request>(removed).is_err());
+
+    let tmp = tempfile::tempdir()?;
+    let mut client = Client::new(store::Store::sandbox(tmp.path().into()))?;
+    let error = client
+        .act(Request::Register {
+            account: "Example".into(),
+            password: "test-password".into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "请先验证游戏身份");
+    assert_eq!(client.phase(), "login");
+    Ok(())
+}
+
+#[test]
+fn restored_session_delete_confirms_identity_and_requires_proof() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let mut c = Client::new(store::Store::sandbox(tmp.path().into()))?;
     let server = fixture(
         &mut c,
         vec![
             ("GET /capabilities", caps()),
-            ("POST /auth/password-login", pair("r")),
+            ("POST /auth/refresh", pair("r")),
             ("GET /me", me()),
             ("GET /me", me()),
             (
@@ -124,11 +145,8 @@ fn password_login_and_delete_confirm_identity_and_require_proof() -> Result<()> 
             ("POST /me/delete", json!({})),
         ],
     );
+    c.store.rotate("old-refresh")?;
     c.act(Request::Init)?;
-    c.act(Request::Password {
-        account: "Example".into(),
-        password: "synthetic-password".into(),
-    })?;
     assert!(c
         .act(Request::Delete {
             account: "Wrong".into(),
@@ -271,7 +289,11 @@ fn browser_registration_keeps_grants_out_of_webview_and_renews() -> Result<()> {
         assert_eq!(client.state()["browser"]["provider"], provider);
         assert!(!public.contains("private-handle") && !public.contains("localhost"));
         assert!(client.act(Request::Steam).is_err());
-        client.browser.as_ref().unwrap().submit_for_test("test-refresh");
+        client
+            .browser
+            .as_ref()
+            .unwrap()
+            .submit_for_test("test-refresh");
         client.tick()?;
         assert_eq!(client.phase(), "register");
         assert!(!client.state().to_string().contains("private-registration"));
@@ -308,7 +330,7 @@ fn renewal_revocation_requires_browser_without_losing_platform_login() -> Result
         &mut client,
         vec![
             ("GET /capabilities", capabilities),
-            ("POST /auth/password-login", pair("local")),
+            ("POST /auth/refresh", pair("local")),
             ("GET /me", bound),
             (
                 "POST /auth/session-proofs",
@@ -326,11 +348,8 @@ fn renewal_revocation_requires_browser_without_losing_platform_login() -> Result
             ("POST /auth/game/cancel", json!({"status":"cancelled"})),
         ],
     );
+    client.store.rotate("old-refresh")?;
     client.act(Request::Init)?;
-    client.act(Request::Password {
-        account: "Example".into(),
-        password: "example-password".into(),
-    })?;
     let error = client.act(Request::Reauth { interrupt: true }).unwrap_err();
     assert_eq!(api::code(&error), "SESSION_REQUIRED");
     assert!(client.signed() && !client.game.can_renew_now() && client.browser.is_none());

@@ -77,13 +77,6 @@
 .mirror-form .bar {
   margin-top: 18px;
 }
-.mirror-login {
-  display: grid;
-  gap: 12px;
-}
-.mirror-login p {
-  margin-bottom: 0;
-}
 .mirror-actions a {
   gap: 16px;
   padding: 0 18px;

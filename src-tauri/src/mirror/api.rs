@@ -10,7 +10,7 @@ pub struct Fault {
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self.code.as_str() {
-            "UNAUTHENTICATED" | "INVALID_CREDENTIALS" => "账号、密码不正确或登录状态已失效",
+            "UNAUTHENTICATED" | "INVALID_CREDENTIALS" => "登录状态已失效，请用原绑定方式重新登录",
             "ACCOUNT_NAME_TAKEN" | "ACCOUNT_NAME_EXISTS" => "账号名已被使用",
             "BINDING_TOKEN_EXPIRED" | "CHALLENGE_EXPIRED" => "验证已过期，请重新验证游戏身份",
             "VALIDATION_FAILED" => "请检查输入内容后重试",

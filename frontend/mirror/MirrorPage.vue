@@ -89,7 +89,6 @@ type Snapshot = {
 };
 type Dialog =
   | ""
-  | "密码登录"
   | "账号管理"
   | "更新游戏认证"
   | "退出登录"
@@ -260,12 +259,12 @@ function startLogin() {
   if (loginProvider.value === "steam") open("Steam 登录");
   else void run("browser", { provider: loginProvider.value });
 }
-function login(register: boolean) {
-  if (register && password.value !== repeat.value) {
+function register() {
+  if (password.value !== repeat.value) {
     error.value = "两次输入的密码不一致";
     return;
   }
-  void run(register ? "register" : "password", {
+  void run("register", {
     account: account.value.trim(),
     password: password.value,
   });
@@ -394,17 +393,13 @@ onBeforeUnmount(stop);
             >
               取消注册
             </button>
-            <template v-else>
-              <LoginButton
-                v-model="loginProvider"
-                :available="state.providers"
-                :disabled="!!busy"
-                @login="startLogin"
-              />
-              <button :disabled="!!busy" @click="open('密码登录')">
-                密码登录
-              </button>
-            </template>
+            <LoginButton
+              v-else
+              v-model="loginProvider"
+              :available="state.providers"
+              :disabled="!!busy"
+              @login="startLogin"
+            />
           </div>
         </div>
       </div>
@@ -512,11 +507,12 @@ onBeforeUnmount(stop);
         <form
           v-else-if="state.phase === 'register'"
           class="mirror-form"
-          @submit.prevent="login(true)"
+          @submit.prevent="register"
         >
           <h2>创建镜之种账号</h2>
           <p>
-            已通过 {{ channel }} 验证。每个 UID 只能绑定一种方式。账号限 3–64
+            已通过 {{ channel }} 验证。每个 UID 只能绑定一种方式。
+            账号和密码用于登录镜之种网页工作台。账号限 3–64
             位字母、数字、点、下划线或连字符。
           </p>
           <div class="bar">
@@ -667,37 +663,10 @@ onBeforeUnmount(stop);
       <p v-if="busy" class="mirror-info">
         <LoaderCircle class="spin" />正在处理，请稍候…
       </p>
-      <form
-        v-if="dialog === '密码登录'"
-        class="mirror-login"
-        @submit.prevent="login(false)"
-      >
-        <p>使用镜之种账号登录。请勿输入 Steam、Google 或 Apple 密码。</p>
-        <input
-          v-model="account"
-          required
-          maxlength="64"
-          aria-label="镜之种账号"
-          placeholder="镜之种账号"
-          autocomplete="off"
-          autofocus
-        />
-        <input
-          v-model="password"
-          required
-          type="password"
-          aria-label="镜之种密码"
-          placeholder="镜之种密码"
-          autocomplete="off"
-        />
-        <button class="primary" :disabled="!!busy">登录</button>
-      </form>
       <template v-if="dialog === 'Steam 登录' || dialog === '更新游戏认证'">
         <p v-if="canRenewNow">
           使用现有
-          {{
-            channel
-          }}
+          {{ channel }}
           授权续期游戏认证，无需再次登录。授权失效后，请用原账号重新授权。
         </p>
         <p v-else-if="social">

@@ -1,9 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("mirror IPC, custody, login and theme changes", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.addInitScript(() => {
+async function openMirror(page: Page, provider: "steam" | "apple") {
+  await page.addInitScript((provider) => {
     const config = { theme: "dark", game: "", source: "au" };
     const state = {
       account: "Dante",
@@ -15,9 +13,9 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
       game: {
         has_binding: true,
         session_status: "EXPIRED",
-        auth_provider: "steam",
-        can_auto_renew: false,
-        automation_paused: false,
+        auth_provider: provider,
+        can_auto_renew: provider === "apple",
+        automation_paused: provider === "apple",
         last_verified_at: "",
       },
       settings: {
@@ -77,16 +75,6 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
               case "finish":
                 state.phase = "session";
                 break;
-              case "password":
-                if (r.password !== "test-password")
-                  return { ...state, error: "登录失败" };
-                state.phase = "session";
-                state.account = r.account;
-                state.game.auth_provider = "apple";
-                state.game.session_status = "EXPIRED";
-                state.game.can_auto_renew = true;
-                state.game.automation_paused = true;
-                break;
               case "disconnect":
                 return null;
               default:
@@ -109,10 +97,16 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
         },
       },
     });
-  });
+  }, provider);
   await page.goto("/");
+  await page.locator("nav").getByText("镜之种").click();
+}
+
+test("mirror IPC, custody, login and theme changes", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openMirror(page, "steam");
   const nav = page.locator("nav");
-  await nav.getByText("镜之种").click();
   const bough = page.locator(".bough");
   await expect(bough).toBeVisible();
   const canvas = bough.locator("canvas");
@@ -180,6 +174,8 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
   };
   await logout();
   await expect(hosting).toBeDisabled();
+  await expect(page.getByRole("button", { name: /密码登录/ })).toHaveCount(0);
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
   const picker = page.getByRole("button", { name: "选择登录方式" });
   const menu = page.getByRole("menu", { name: "登录方式" });
   const option = (name: string) => menu.getByRole("menuitemradio", { name });
@@ -224,21 +220,32 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
   await expect(menu).toBeHidden();
   await click("Steam 登录");
   await click("使用 Steam 验证");
+  await expect(
+    page.getByText(/账号和密码用于登录镜之种网页工作台/),
+  ).toBeVisible();
   await page.getByLabel("账号", { exact: true }).fill("Manager");
   await page.getByLabel("密码", { exact: true }).fill("test-password");
+  await page.getByLabel("确认密码").fill("mismatch");
+  await click("注册并绑定");
+  await expect(page.getByText("两次输入的密码不一致")).toBeVisible();
   await page.getByLabel("确认密码").fill("test-password");
   await click("注册并绑定");
   await click("完成设置");
   await expect(page.getByText("Manager", { exact: true })).toBeVisible();
   await logout();
-  await click("密码登录");
-  await page.getByLabel("镜之种账号", { exact: true }).fill("Manager");
-  const password = page.getByLabel("镜之种密码");
-  await password.fill("wrong");
-  await click("登录");
-  await expect(password).toHaveValue("");
-  await password.fill("test-password");
-  await click("登录");
+  await expect(steam).toBeVisible();
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("restored Apple session renews without another login", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openMirror(page, "apple");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
   await expect(page.getByText("游戏认证 · Apple")).toBeVisible();
   await expect(page.getByText(/可以直接续期/)).toBeVisible();
   await click("更新认证");

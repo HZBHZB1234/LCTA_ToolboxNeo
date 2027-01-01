@@ -88,14 +88,12 @@ mockIPC((command, payload) => {
       mirror.phase = "login";
       mirror.uid = "";
     }
-    if (r.action === "register" || r.action === "password") {
-      if (r.action === "register") {
-        mirror.game.auth_provider = mirror.pendingProvider || "steam";
-        mirror.game.can_auto_renew = mirror.game.auth_provider !== "steam";
-        mirror.game.automation_paused = mirror.game.can_auto_renew;
-      }
+    if (r.action === "register") {
+      mirror.game.auth_provider = mirror.pendingProvider || "steam";
+      mirror.game.can_auto_renew = mirror.game.auth_provider !== "steam";
+      mirror.game.automation_paused = mirror.game.can_auto_renew;
       mirror.pendingProvider = "";
-      mirror.phase = r.action === "register" ? "welcome" : "session";
+      mirror.phase = "welcome";
       mirror.account = "Dante";
       mirror.uid = "83••••392";
     }
