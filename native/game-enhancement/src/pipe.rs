@@ -60,10 +60,8 @@ fn reject(generation: u64, field: &str, message: &str) -> Message {
 impl Session {
     pub fn new(mut features: Features) -> Result<Self> {
         let active = ActiveOptions::default();
-        if let Err(error) = features.configure(&active.options) {
-            features.stop()?;
-            return Err(error);
-        }
+        // A single unsupported feature must not block the session at startup.
+        features.configure_tolerant(&active.options);
         features.events().emit(Event::Ready);
         Ok(Self {
             features,

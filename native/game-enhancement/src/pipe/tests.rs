@@ -43,6 +43,29 @@ fn setup() -> (Session, Arc<AtomicU32>) {
 }
 
 #[test]
+fn default_configuration_failure_does_not_block_session_start() {
+    struct DefaultFails;
+    impl Feature for DefaultFails {
+        fn id(&self) -> FeatureId {
+            FeatureId::Mod(ModId::M19)
+        }
+        fn configure(&mut self, _: &mut FeatureContext<'_>, _: &Options) -> Result<()> {
+            Err(Error::Unsupported)
+        }
+    }
+    let mut features = Features::initialize(Arc::new(Ready), Duration::from_secs(1)).unwrap();
+    features.register(DefaultFails).unwrap();
+    let session = Session::new(features).unwrap();
+    assert_eq!(session.state, SessionState::Running);
+    assert_eq!(
+        session.features.feedback().receipts[&FeatureId::Mod(ModId::M19)]
+            .error
+            .as_deref(),
+        Some("unsupported")
+    );
+}
+
+#[test]
 fn partial_action_failure_cannot_be_replayed() {
     let (mut s, count) = setup();
     s.receive(Message::Hello);
