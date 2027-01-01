@@ -235,7 +235,12 @@ export type Status = {
   history: { at: number; name: string; message: string; ok: boolean }[];
   project: boolean;
   steam: string;
-  cache: string | null;
+  originals?: {
+    time: number;
+    message?: string;
+    error?: string;
+    received?: number;
+  } | null;
   network: { host: string; ms: number; status: number }[];
   canApply: boolean;
 };

@@ -271,14 +271,13 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
     </div>
     <section v-if="advanced" class="card flow-block">
       <h2>自定义翻译源</h2>
-      <p>仅用于手动任务。全量翻译使用设置中的默认原文语言。</p>
+      <p>
+        默认从游戏目录的 Localize 读取原文，全量翻译使用设置中的默认语种。也可以手动选择其他文件或目录。
+      </p>
       <div class="flow-row">
         <button @click="emit('act', 'open')"><FolderOpen />打开原文</button>
-        <button
-          v-if="status.cache"
-          @click="emit('act', 'open', { id: 'cache' })"
-        >
-          缓存原文
+        <button :disabled="busy || !status.valid" @click="emit('act', 'preload')">
+          同步游戏原文
         </button>
         <button
           @click="emit('act', 'batch', { id: 'directory', online: true })"

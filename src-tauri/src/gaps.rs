@@ -96,15 +96,11 @@ pub fn check_draft(root: &Path, c: &Config) -> Result<()> {
     Ok(())
 }
 fn sources(root: &Path, c: &Config) -> Result<(PathBuf, PathBuf)> {
-    let l = lang(c)?;
+    let originals = game_originals(c)?.join("kr");
     let active = packages::active(c);
     ensure!(!active.is_empty(), "请先启用汉化包");
     let local = packages::original(root, c)?;
     ensure!(local.is_dir(), "先在汉化管理选择已安装的中文语言包");
-    let originals = l
-        .parent()
-        .unwrap()
-        .join("Assets/Resources_moved/Localize/kr");
     ensure!(originals.is_dir(), "游戏目录中缺少韩文原文");
     plain(&local)?;
     plain(&originals)?;
@@ -357,13 +353,9 @@ fn plan(root: &Path, c: &Config, a: &Value) -> Result<Plan> {
     }
     if a["id"] == "directory" || a["id"] == "full" {
         let base = if a["id"] == "directory" {
-            choose("directory", c, root)?
+            choose("original_directory", c)?
         } else {
-            lang(c)?
-                .parent()
-                .unwrap()
-                .join("Assets/Resources_moved/Localize")
-                .join(name(&c.lang)?)
+            localize::language_dir(c)?
         };
         plain(&base)?;
         let mut items = vec![];

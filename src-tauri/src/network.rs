@@ -163,34 +163,6 @@ pub fn resource_client(bundles: bool) -> Result<Client> {
         .timeout(Duration::from_secs(if bundles { 600 } else { 300 }))
         .build()?)
 }
-pub fn preload(root: &Path, c: &Config, j: &Job) -> Result<Value> {
-    let game = lang(c)?.parent().unwrap().to_path_buf();
-    let bytes = fs::read(game.join("resources.assets"))?;
-    let re =
-        regex::bytes::Regex::new(r"downloadcommon\.limbuscompanycdn\.org/(l\d{8}_[A-Za-z0-9_-]+)")?;
-    let ver = re
-        .captures_iter(&bytes)
-        .map(|cap| String::from_utf8_lossy(&cap[1]).to_string())
-        .max()
-        .context("未识别本地游戏资源版本")?;
-    drop(bytes);
-    let dir = root.join("cache/localize").join(&ver);
-    let http = resource_client(false)?;
-    for locale in ["kr", "en", "jp"] {
-        j.check()?;
-        let zip = dir.join(format!("localize_{locale}.zip"));
-        let url=format!("https://downloadcommon.limbuscompanycdn.org/{ver}/Assets/Resources_moved/Localize/localize_{locale}.zip");
-        download(root, &http, &url, &zip, j)?;
-        if !dir.join(locale).exists() {
-            let tmp = tempfile::tempdir_in(root.join("temp"))?;
-            packages::unpack(&zip, tmp.path(), j)?;
-            let loc = packages::base(tmp.path())?;
-            fs::rename(loc, dir.join(locale))?;
-        }
-    }
-    save(&root.join("cache/localize/current.json"), &ver)?;
-    Ok(json!({"message":"三语原文已缓存，可在翻译工作台打开","version":ver}))
-}
 pub fn check(root: &Path, j: &Job) -> Result<Value> {
     let http = client(12)?;
     let mut rows = vec![];

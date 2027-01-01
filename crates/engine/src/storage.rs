@@ -213,6 +213,13 @@ pub fn lang(c: &Config) -> Result<PathBuf> {
     );
     Ok(p.join("LimbusCompany_Data/lang"))
 }
+/// Official source files shared by the game, workbench, and patch installer.
+pub fn game_originals(c: &Config) -> Result<PathBuf> {
+    Ok(lang(c)?
+        .parent()
+        .unwrap()
+        .join("Assets/Resources_moved/Localize"))
+}
 pub fn plain(p: &Path) -> Result<()> {
     #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
@@ -236,7 +243,7 @@ pub fn paths(c: &Config) -> Result<(PathBuf, PathBuf)> {
     let l = lang(c)?;
     let id = read(&l.join("config.json"))?;
     Ok((
-        l.parent().unwrap().join("Assets/Resources_moved/Localize"),
+        game_originals(c)?,
         l.join(name(id["lang"].as_str().context("无当前汉化")?)?),
     ))
 }

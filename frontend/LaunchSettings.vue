@@ -81,7 +81,7 @@ function setPreload(on: boolean) {
       >
       <h2>启动前预下载</h2>
       <p>
-        启动时补齐游戏资源和韩、英、日原文。<br />自动跳过已缓存的内容，减少进入游戏后的等待。
+        启动时补齐游戏资源和韩、英、日原文。<br />校验并更新游戏目录中的官方文本，保留汉化包。
       </p>
       <div class="flow-row">
         <button :disabled="busy" @click="setPreload(!both)">
@@ -106,7 +106,7 @@ function setPreload(on: boolean) {
     </section>
     <div class="flow-row" v-if="status.bundles">
       <small class="grow"
-        >最近检查 · {{ status.bundles.source }} · 缺少
+        >资源包 · {{ status.bundles.source }} · 缺少
         {{ status.bundles.missing }} 项
         {{
           status.bundles.missing &&
@@ -114,7 +114,10 @@ function setPreload(on: boolean) {
           status.bundles.bytes
             ? " · 预计 " + (status.bundles.bytes / 1048576).toFixed(1) + " MiB"
             : ""
-        }}</small
+        }}
+        <template v-if="status.originals">
+          <br />{{ status.originals.error || status.originals.message }}
+        </template></small
       ><button
         class="text"
         :disabled="busy"

@@ -18,6 +18,7 @@ mod gaps;
 #[cfg(test)]
 mod historical;
 mod launcher;
+mod localize;
 mod migration;
 mod mirror;
 mod network;
@@ -71,9 +72,9 @@ fn snapshot(root: &Path, c: &Config) -> Result<Value> {
     let bundles = read(&root.join("logs/bundles.json")).ok();
     let cdn = network::cdn::snapshot(root);
     let net = read(&root.join("cache/network.json")).unwrap_or(json!([]));
-    let current = read(&root.join("cache/localize/current.json")).unwrap_or(Value::Null);
+    let originals = localize::last_report(root, c);
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"stylePending":settings::pending(root,c),"cdn":cdn,"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"cache":current,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"stylePending":settings::pending(root,c),"cdn":cdn,"bundles":bundles,"gaps":gaps,"config":c,"root":root,"valid":lang(c).is_ok(),"installed":installed,"active":packages::active(c),"languages":languages,"steamState":steam::status(root),"generated":gaps::generated(root,c).ok(),"font":fonts::selected(root),"fonts":fonts::system(),"resumable":gaps::resumable(root,c),"canUndo":read(&root.join("database/setup.json")).is_ok_and(|v|v["installed"]==packages::active(c)),"moved":root.join("database/cache-location.json").exists(),"location":migration::cache(root).ok(),"coverage":read(&root.join("logs/ourplay.json")).ok().map(|mut v|{v["files"]=Value::Null;v}),"services":service,"usage":usage,"byAccount":by_account,"memory":mem,"history":history,"network":net,"originals":originals,"project":gaps::check_draft(root,c).is_ok()&&root.join("translations/current.json").exists(),"previous":gaps::check_draft(root,c).is_ok()&&root.join("translations/previous.json").exists(),"canApply":gaps::can_apply(root,c),"steam":steam_arg()?}),
     )
 }
 fn steam_arg() -> Result<String> {
@@ -100,7 +101,7 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
         }
     }
     if c.preload {
-        if let Err(e) = network::preload(root, c, j) {
+        if let Err(e) = localize::run(root, c, j, true) {
             j.check()?;
             let _ = write(&root.join("logs/preload.log"), e.to_string().as_bytes());
         }
@@ -134,11 +135,11 @@ fn prepare(root: &Path, c: &Config, j: &Job) -> Result<()> {
     }
     j.check()
 }
-fn choose(kind: &str, c: &Config, root: &Path) -> Result<PathBuf> {
+fn choose(kind: &str, c: &Config) -> Result<PathBuf> {
     let d = rfd::FileDialog::new();
     let choice = match kind {
         "game" | "directory" => d.pick_folder(),
-        "json" | "cache" | "notice" => {
+        "json" | "original_directory" | "notice" => {
             let mut d = d.add_filter("JSON", &["json"]);
             if kind == "notice" {
                 if let Some(home) = std::env::var_os("USERPROFILE") {
@@ -147,23 +148,14 @@ fn choose(kind: &str, c: &Config, root: &Path) -> Result<PathBuf> {
                             "AppData/LocalLow/ProjectMoon/LimbusCompany/notice/noticeDetails",
                         ))
                 }
-            } else if kind == "cache" {
-                let ver = read(&root.join("cache/localize/current.json"))
-                    .context("请先预下载三语原文")?;
-                d = d.set_directory(
-                    root.join("cache/localize")
-                        .join(name(ver.as_str().context("版本号错误")?)?)
-                        .join(name(&c.lang)?),
-                )
-            } else if let Ok(p) = lang(c) {
-                d = d.set_directory(
-                    p.parent()
-                        .unwrap()
-                        .join("Assets/Resources_moved/Localize")
-                        .join(name(&c.lang)?),
-                )
+            } else if let Ok(dir) = localize::language_dir(c) {
+                d = d.set_directory(dir)
             }
-            d.pick_file()
+            if kind == "original_directory" {
+                d.pick_folder()
+            } else {
+                d.pick_file()
+            }
         }
         "mobile" => d.add_filter("OurPlay 手机端 ZIP", &["zip"]).pick_file(),
         "unity" => d.pick_file(),
@@ -272,7 +264,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         "skip_update" => update::skip(root, id),
         "apply_update" => update::schedule(root, id),
         "save" => settings::patch(root, &c, &a["config"]),
-        "choose" => Ok(json!({"path":choose("game",&c,root)?})),
+        "choose" => Ok(json!({"path":choose("game",&c)?})),
         "clear_cache" => {
             let mut bytes = 0;
             for sub in [
@@ -339,15 +331,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             Ok(workbench::present(&workbench::load(root)?))
         }
         "open" => {
-            let p = choose(
-                if matches!(id, "cache" | "notice") {
-                    id
-                } else {
-                    "json"
-                },
-                &c,
-                root,
-            )?;
+            let p = choose(if id == "notice" { "notice" } else { "json" }, &c)?;
             let draft = workbench::from_path(root, &p, &c)?;
             gaps::remember_draft(root, &c)?;
             Ok(workbench::present(&draft))
@@ -381,7 +365,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
                     "archive"
                 },
                 &c,
-                root,
             )?;
             complete_import(
                 root,
@@ -394,7 +377,7 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         "mobile" => complete_import(
             root,
             &c,
-            ourplay::convert(root, &c, &choose("mobile", &c, root)?, "OurPlay-local", j)?,
+            ourplay::convert(root, &c, &choose("mobile", &c)?, "OurPlay-local", j)?,
             j,
         ),
         "fetch" | "setup" => {
@@ -477,11 +460,14 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
 
         "scan" => gaps::scan(root, &c, j),
         "batch" => gaps::batch(root, &c, &a, j),
-        "bundles" | "bundle_scan" => bundles::run(root, &c, j, action == "bundles"),
-        "prepare_now" => {
-            let game = bundles::run(root, &c, j, true);
+        "bundles" | "bundle_scan" | "prepare_now" => {
+            let perform = action != "bundle_scan";
+            if perform {
+                localize::require_closed()?;
+            }
+            let game = bundles::run(root, &c, j, perform);
             j.check()?;
-            let originals = network::preload(root, &c, j);
+            let originals = localize::run(root, &c, j, perform);
             j.check()?;
             let msg = |r: Result<Value>| match r {
                 Ok(v) => v["message"].as_str().unwrap_or("已完成").to_string(),
@@ -492,14 +478,14 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             ensure!(a && b, "{line}");
             ok(&line)
         }
-        "preload" => network::preload(root, &c, j),
+        "preload" => localize::run(root, &c, j, true),
         "network" => network::check(root, j),
         "cdn_cf" | "cdn_front" | "cdn_all" | "cdn_apply" | "cdn_remove" => {
             network::cdn::run(root, &c, j, action)
         }
         "extract" | "repack" => {
             let p = if action == "extract" {
-                choose("unity", &c, root)?
+                choose("unity", &c)?
             } else {
                 rfd::FileDialog::new()
                     .set_directory(root.join("cache/extracted"))

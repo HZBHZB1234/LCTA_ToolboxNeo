@@ -147,7 +147,7 @@ const tools = [
     "preload",
     Download,
     "预下载三语原文",
-    "按当前游戏版本下载韩文、英文和日文文本到本地缓存。",
+    "按官方清单更新游戏目录中的韩、英、日原文及公共文件，供游戏和翻译工作台共用。",
   ],
   [
     "extract",
@@ -187,10 +187,14 @@ const confirm: Partial<Record<Action, string>> = {
   cdn_remove:
     "移除新旧工具的 CDN 受管区块并清空优选结果。保留其他 hosts 记录。若启用了启动前自动写入，下次启动会再次优选。",
   bundles:
-    "本次只补齐缓存缺失的资源。流量以实际下载量为准，已缓存的资源将跳过。",
+    "请先退出游戏。补齐缺少的资源包和游戏目录中的官方原文。按需下载整份语种压缩包，流量以实际下载量为准。保留当前汉化。",
+  prepare_now:
+    "请先退出游戏。将补齐资源包并同步官方原文到游戏目录，可能消耗下载流量。保留当前汉化。",
+  preload:
+    "请先退出游戏。将按需下载语种压缩包，仅替换游戏目录中缺失或变化的官方原文和公共文件，不改动汉化包。",
   repack: "请只选择来自可信游戏资源、包含 neo-assets.json 的提取文件夹。",
   clear_cache:
-    "将移除下载缓存、未完成的断点、三语预下载和已提取的 Unity 文件（包括编辑过的副本）。已安装的汉化、译稿和备份都会保留。",
+    "将移除下载缓存、未完成的断点、旧版原文缓存和已提取的 Unity 文件（包括编辑过的副本）。游戏原文、已安装的汉化、译稿和备份都会保留。",
   batch:
     "将替换当前工作台草稿。批量翻译会把所选文件的缺失文本和必要上下文发给模型，可能产生费用。通过检查的文件会保存到输出目录。",
   steam:
@@ -724,12 +728,22 @@ watch(
           <div class="bar">
             <div class="grow">
               <b>全量游戏资源</b>
-              <p>根据官方清单补齐缺失资源，保留已有 Unity 缓存。</p>
+              <p>按官方清单检查 Unity 资源包和游戏原文，跳过内容相同的文件。</p>
             </div>
             <button @click="act('bundle_scan')"><Search />扫描资源</button>
             <button class="primary" @click="act('bundles')">
               <Download />预下载
             </button>
+          </div>
+          <div v-if="s.originals" class="bundleReport">
+            <small>游戏原文 · {{ time(s.originals.time / 1000) }}</small>
+            <p v-if="s.originals.error" role="alert">{{ s.originals.error }}</p>
+            <p v-else>
+              {{ s.originals.message }}
+              <span v-if="s.originals.received">
+                · 下载 {{ (s.originals.received / 1048576).toFixed(2) }} MiB
+              </span>
+            </p>
           </div>
           <div v-if="s.bundles" class="bundleReport">
             <small
