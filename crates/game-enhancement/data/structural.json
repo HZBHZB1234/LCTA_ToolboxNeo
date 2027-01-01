@@ -1,11 +1,10 @@
 {
   "schema": 1,
-  "description": "构建无关的结构定位提示：当精确规范名类查找失败且没有可用别名时，在目标程序集镜像内按这些不变量扫描唯一候选类。只有恰好 1 个候选才成功；歧义或 0 候选 fail-closed。字段名与 .ctor 参数序列在 12-24 改名类型中保留（仅类型名改为 11 位 [A-P] 混淆名、namespace 清空）。",
+  "description": "构建无关的结构定位提示：当精确规范名类查找失败时，在目标程序集镜像内按字段与构造签名不变量扫描唯一候选类。只有恰好 1 个候选才成功；歧义或 0 候选 fail-closed。提示只包含规范键、字段/构造形状和命名模式，不包含任何混淆类名，也不按构建摘要门控。",
   "notes": [
-    "已按 12-24 dump.cs 全量 1133 个空 namespace、11 位 [A-P] 混淆类核对：旧 20 条锚点均唯一命中预期类。",
-    "新增 4 条可由字段+ctor 唯一区分的锚点：RailwayStatisticsDataFormat、DanteAbilityUsedLogFormat、StoryDungeonSaveUnitInfoFormat、RpgEgoStockRow。",
-    "其余 5 个别名类型缺少唯一结构锚点（DungeonStatisticsDataFormat/StageDamageStatisticFormat 与另一类同形、DungeonEgoSkillStockFormat/RailwayEGOStockFormat 三类同形、DungeonMapNodeFormat 与 BGBFEECBHHJ 同字段但多 3 字段），只能依赖 GA 摘要绑定的别名表并 fail-closed。",
-    "没有不变量锚点的歧义格式类型（如 id/gd/rd 统计行、{t,n} 库存行）只能依赖别名表。"
+    "字段名与 .ctor 参数序列作为跨版本定位不变量使用；目标类名可以是原名、空 namespace 或混淆名，但只有唯一候选才成功。",
+    "已移除内置混淆名别名表和当前构建回退表；缺少唯一结构锚点的类型由运行时的字段声明类型关系（field_target_class/base_class）或调用方 schema 形状解析。",
+    "若未来构建改变字段或构造形状，相应类型会明确报 class_ambiguous/class_not_found，而不会静默误绑。"
   ],
   "hints": [
     {
