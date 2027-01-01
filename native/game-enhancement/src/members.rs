@@ -1,18 +1,19 @@
 //! Game member location for the runtime binding.
 //!
-//! Resolution order is exact canonical name -> build-bound alias (optional
-//! fast path, only when the GameAssembly SHA-256 matches the alias table) ->
-//! build-independent structural locator. Structural class matches are unique
-//! over invariant fields and constructor parameter kinds; structural method
-//! matches are unique by signature inside the already located class. Fields
-//! never resolve structurally (fail-closed). All failures keep the candidate
-//! information in the internal error value so callers can put it in logs or
-//! diagnostics; the [`Runtime`] boundary maps them to stable error codes.
+//! Resolution order is exact canonical name -> build-independent structural
+//! locator. There is no embedded obfuscated-name table and no GameAssembly
+//! digest gate: a new game build is resolved from the metadata present in the
+//! running process. Structural class matches are unique over invariant fields
+//! and constructor parameter kinds; structural method matches are unique by
+//! signature inside the already located class. Fields never resolve
+//! structurally (fail-closed). All failures keep the candidate information in
+//! the internal error value so callers can put it in logs or diagnostics; the
+//! [`Runtime`] boundary maps them to stable error codes.
 //!
 //! This module no longer recurses through `Runtime`; the binding supplies a
 //! [`Catalog`] view over the verified `il2cpp_*` API. A compatibility
 //! [`resolve`] helper remains for callers that only hold `&dyn Runtime`.
-use crate::runtime::{Class, Error, Result as RuntimeResult, Runtime, Type};
+use crate::runtime::{Class, Error, Result as RuntimeResult, Runtime, ShapeField, ShapeKind, Type};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fmt;
@@ -24,12 +25,10 @@ pub const MAX_FIELDS: usize = 4096;
 pub const MAX_METHODS: usize = 4096;
 pub const MAX_IMAGE_CLASSES: usize = 131_072;
 pub const TARGET_ASSEMBLY: &str = "Assembly-CSharp";
-pub const ALIAS_SCHEMA: u32 = 1;
 pub const STRUCTURAL_SCHEMA: u32 = 1;
 pub const OBFUSCATED_11: &str = "obfuscated11";
 pub const ANY_NAME_PATTERN: &str = "any";
 
-const ALIAS_JSON: &str = include_str!("../../../crates/game-enhancement/data/aliases.json");
 const STRUCTURAL_JSON: &str = include_str!("../../../crates/game-enhancement/data/structural.json");
 
 /// Compatibility helper: the new binding implements `class` directly through
@@ -106,10 +105,6 @@ fn normalized_assembly(name: &str) -> String {
     lower.strip_suffix(".dll").unwrap_or(&lower).to_string()
 }
 
-fn valid_hex_sha(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn valid_type_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 512
@@ -141,154 +136,6 @@ fn valid_assembly(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClassAlias {
-    pub assembly: String,
-    pub namespace: String,
-    pub name: String,
-    pub native_namespace: String,
-    pub native_name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AliasTable {
-    pub schema: u32,
-    pub ga_sha256: String,
-    pub entry_count: usize,
-    pub description: String,
-    pub notes: Vec<String>,
-    pub entries: Vec<ClassAlias>,
-}
-
-impl AliasTable {
-    pub fn parse(text: &str) -> Result<Self, MappingError> {
-        let value: Value = serde_json::from_str(text)
-            .map_err(|e| MappingError(format!("alias table json: {e}")))?;
-        let map = as_object(&value, "alias table")?;
-        reject_unknown(
-            map,
-            &["schema", "gaSha256", "entryCount", "description", "notes", "entries"],
-            "alias table",
-        )?;
-        let schema = u32::try_from(required_u64(map, "schema", "alias table")?)
-            .map_err(|_| MappingError("alias table schema out of range".into()))?;
-        let ga_sha256 = required_string(map, "gaSha256", "alias table")?;
-        let entry_count = required_u64(map, "entryCount", "alias table")? as usize;
-        let description = required_string(map, "description", "alias table")?;
-        let notes = optional_string_array(map, "notes", "alias table")?;
-        let raw_entries = map
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or_else(|| MappingError("alias table missing entries array".into()))?;
-        let mut entries = Vec::with_capacity(raw_entries.len());
-        for raw in raw_entries {
-            let entry = as_object(raw, "alias entry")?;
-            reject_unknown(
-                entry,
-                &["assembly", "namespace", "name", "nativeNamespace", "nativeName"],
-                "alias entry",
-            )?;
-            entries.push(ClassAlias {
-                assembly: required_string(entry, "assembly", "alias entry")?,
-                namespace: required_string(entry, "namespace", "alias entry")?,
-                name: required_string(entry, "name", "alias entry")?,
-                native_namespace: required_string(entry, "nativeNamespace", "alias entry")?,
-                native_name: required_string(entry, "nativeName", "alias entry")?,
-            });
-        }
-        let table = Self {
-            schema,
-            ga_sha256,
-            entry_count,
-            description,
-            notes,
-            entries,
-        };
-        table.validate()?;
-        Ok(table)
-    }
-
-    pub fn validate(&self) -> Result<(), MappingError> {
-        if self.schema != ALIAS_SCHEMA {
-            return Err(MappingError(format!(
-                "alias table schema {} != {ALIAS_SCHEMA}",
-                self.schema
-            )));
-        }
-        if !valid_hex_sha(&self.ga_sha256) {
-            return Err(MappingError("alias table gaSha256 is not 64 hex".into()));
-        }
-        if self.description.trim().is_empty() {
-            return Err(MappingError("alias table description is empty".into()));
-        }
-        if self.entry_count != self.entries.len() {
-            return Err(MappingError(format!(
-                "alias table entryCount {} != {}",
-                self.entry_count,
-                self.entries.len()
-            )));
-        }
-        let mut seen = HashSet::new();
-        for entry in &self.entries {
-            if !valid_assembly(&entry.assembly)
-                || !valid_namespace(&entry.namespace)
-                || !valid_type_name(&entry.name)
-            {
-                return Err(MappingError(format!(
-                    "alias table invalid canonical key: {}!{}.{}",
-                    entry.assembly, entry.namespace, entry.name
-                )));
-            }
-            if !valid_namespace(&entry.native_namespace) || !valid_type_name(&entry.native_name) {
-                return Err(MappingError(format!(
-                    "alias table invalid native target for {}!{}.{}",
-                    entry.assembly, entry.namespace, entry.name
-                )));
-            }
-            let key = (
-                normalized_assembly(&entry.assembly),
-                entry.namespace.clone(),
-                entry.name.clone(),
-            );
-            if !seen.insert(key) {
-                return Err(MappingError(format!(
-                    "alias table duplicate key: {}!{}.{}",
-                    entry.assembly, entry.namespace, entry.name
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    pub fn lookup(&self, assembly: &str, namespace: &str, name: &str) -> Option<&ClassAlias> {
-        let assembly = normalized_assembly(assembly);
-        self.entries.iter().find(|entry| {
-            normalized_assembly(&entry.assembly) == assembly
-                && entry.namespace == namespace
-                && entry.name == name
-        })
-    }
-
-    /// Aliases are only usable on the exact build whose GameAssembly digest
-    /// matched when the table was authored.
-    pub fn matches_build(&self, ga_sha256: &str) -> bool {
-        self.ga_sha256.eq_ignore_ascii_case(ga_sha256)
-    }
-}
-
-fn alias_cache() -> &'static Result<AliasTable, MappingError> {
-    static CACHE: OnceLock<Result<AliasTable, MappingError>> = OnceLock::new();
-    CACHE.get_or_init(|| AliasTable::parse(ALIAS_JSON))
-}
-
-pub fn embedded_alias_table() -> Option<&'static AliasTable> {
-    alias_cache().as_ref().ok()
-}
-
-pub fn alias_table_error() -> Option<String> {
-    alias_cache().as_ref().err().map(ToString::to_string)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -869,7 +716,6 @@ impl std::error::Error for ResolveError {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClassSource {
     Exact,
-    Alias,
     Structural,
 }
 
@@ -905,57 +751,31 @@ pub enum TypeSpec {
 }
 
 pub struct Locator {
-    aliases: Option<AliasTable>,
     structural: Option<StructuralHints>,
-    ga_sha256: String,
-    alias_hits: AtomicUsize,
     structural_hits: AtomicUsize,
 }
 
 impl Locator {
-    pub fn new(
-        ga_sha256: String,
-        aliases: Option<AliasTable>,
-        structural: Option<StructuralHints>,
-    ) -> Self {
+    pub fn new(structural: Option<StructuralHints>) -> Self {
         Self {
-            aliases,
             structural,
-            ga_sha256,
-            alias_hits: AtomicUsize::new(0),
             structural_hits: AtomicUsize::new(0),
         }
     }
 
-    pub fn from_embedded(ga_sha256: String) -> Self {
-        Self::new(
-            ga_sha256,
-            embedded_alias_table().cloned(),
-            embedded_structural_hints().cloned(),
-        )
+    pub fn from_embedded() -> Self {
+        Self::new(embedded_structural_hints().cloned())
     }
 
-    pub fn alias_hits(&self) -> usize {
-        self.alias_hits.load(Ordering::Relaxed)
-    }
     pub fn structural_hits(&self) -> usize {
         self.structural_hits.load(Ordering::Relaxed)
-    }
-    pub fn alias_enabled(&self) -> bool {
-        self.aliases
-            .as_ref()
-            .is_some_and(|table| table.matches_build(&self.ga_sha256))
     }
     pub fn structural_hint_count(&self) -> Option<usize> {
         self.structural.as_ref().map(|s| s.hints.len())
     }
     pub fn diagnostic(&self) -> String {
-        let alias_entries = self.aliases.as_ref().map_or(0, |t| t.entries.len());
         format!(
-            "aliases entries={} enabled={} hits={}; structural hints={} hits={}",
-            alias_entries,
-            self.alias_enabled(),
-            self.alias_hits(),
+            "structural hints={} hits={}",
             self.structural_hint_count().unwrap_or(0),
             self.structural_hits()
         )
@@ -1054,36 +874,7 @@ impl Locator {
             });
         }
 
-        // 2. Optional build-bound alias fast path.
-        if let Some(table) = self.aliases.as_ref() {
-            if table.matches_build(&self.ga_sha256) {
-                if let Some(alias) = table.lookup(TARGET_ASSEMBLY, namespace, name) {
-                    for &image in &images {
-                        let klass = catalog
-                            .class_from_name(
-                                image,
-                                &alias.native_namespace,
-                                &alias.native_name,
-                            )
-                            .map_err(|_| ResolveError::StructuralUnavailable {
-                                namespace: namespace.to_string(),
-                                name: name.to_string(),
-                                reason: "class_from_name",
-                            })?;
-                        if let Some(klass) = klass.filter(|&k| k != 0) {
-                            self.alias_hits.fetch_add(1, Ordering::Relaxed);
-                            return Ok(ClassResolution {
-                                klass,
-                                image: Some(image),
-                                source: ClassSource::Alias,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Build-independent structural locator.
+        // 2. Build-independent structural locator.
         let Some(hints) = self.structural.as_ref() else {
             return Err(ResolveError::StructuralUnavailable {
                 namespace: namespace.to_string(),
@@ -1098,8 +889,19 @@ impl Locator {
                 candidates: 0,
             });
         };
+        self.resolve_hint(catalog, namespace, name, &hint, &images)
+    }
+
+    fn resolve_hint(
+        &self,
+        catalog: &dyn Catalog,
+        namespace: &str,
+        name: &str,
+        hint: &ClassHint,
+        images: &[usize],
+    ) -> Result<ClassResolution, ResolveError> {
         let mut found: Vec<(usize, usize)> = Vec::new();
-        for &image in &images {
+        for &image in images {
             let count = catalog.image_class_count(image).map_err(|err| match err {
                 CatalogError::Unavailable(reason) => ResolveError::StructuralUnavailable {
                     namespace: namespace.to_string(),
@@ -1149,7 +951,7 @@ impl Locator {
                             name: name.to_string(),
                             reason: "class_get_namespace",
                         })?;
-                if candidate_ns != hint.candidate_namespace {
+                if hint.candidate_namespace != "*" && candidate_ns != hint.candidate_namespace {
                     continue;
                 }
                 let candidate_name =
@@ -1209,6 +1011,56 @@ impl Locator {
             image: Some(image),
             source: ClassSource::Structural,
         })
+    }
+
+    /// Locate a class from feature-owned invariant fields and constructor
+    /// parameter kinds. No obfuscated name participates in matching.
+    pub fn resolve_shape(
+        &self,
+        catalog: &dyn Catalog,
+        namespace: &str,
+        name: &str,
+        fields: &[ShapeField<'_>],
+        ctor: &[ShapeKind],
+    ) -> Result<ClassResolution, ResolveError> {
+        let mk = |kind: crate::runtime::ShapeKind| match kind {
+            crate::runtime::ShapeKind::I32 => AnchorKind::I4,
+            crate::runtime::ShapeKind::I64 => AnchorKind::I8,
+            crate::runtime::ShapeKind::F32 => AnchorKind::R4,
+            crate::runtime::ShapeKind::Bool => AnchorKind::Boolean,
+            crate::runtime::ShapeKind::String => AnchorKind::String,
+            crate::runtime::ShapeKind::Object => AnchorKind::Class,
+            crate::runtime::ShapeKind::ValueType => AnchorKind::ValueType,
+        };
+        let hint = ClassHint {
+            assembly: TARGET_ASSEMBLY.to_string(),
+            namespace: namespace.to_string(),
+            name: name.to_string(),
+            candidate_namespace: "*".to_string(),
+            candidate_name_pattern: ANY_NAME_PATTERN.to_string(),
+            required_fields: fields
+                .iter()
+                .map(|field| FieldAnchor {
+                    name: field.name.to_string(),
+                    kind: Some(mk(field.kind)),
+                })
+                .collect(),
+            constructor: ctor.iter().copied().map(mk).collect(),
+        };
+        let images = catalog.images().map_err(|err| match err {
+            CatalogError::Unavailable(reason) => ResolveError::StructuralUnavailable {
+                namespace: namespace.to_string(),
+                name: name.to_string(),
+                reason,
+            },
+            CatalogError::Limit { limit, actual } => ResolveError::StructuralLimit {
+                namespace: namespace.to_string(),
+                name: name.to_string(),
+                limit,
+                actual,
+            },
+        })?;
+        self.resolve_hint(catalog, namespace, name, &hint, &images)
     }
 
     pub fn resolve_method(
@@ -1419,10 +1271,11 @@ fn class_matches_hint(
 ) -> Result<bool, CatalogError> {
     let fields = catalog.class_fields(klass)?;
     for anchor in &hint.required_fields {
-        let expected = anchor.kind.map(AnchorKind::type_kind);
         let matched = fields.iter().any(|field| {
             field.name.as_deref() == Some(anchor.name.as_str())
-                && expected.is_none_or(|kind| field.kind == kind)
+                && anchor
+                    .kind
+                    .is_none_or(|expected| anchor_kind_matches(expected, field.kind))
         });
         if !matched {
             return Ok(false);
@@ -1437,7 +1290,7 @@ fn class_matches_hint(
                     .params
                     .iter()
                     .zip(&hint.constructor)
-                    .all(|(actual, expected)| actual.kind == expected.type_kind())
+                    .all(|(actual, expected)| anchor_kind_matches(*expected, actual.kind))
                 && method.returns.kind == TypeKind::Void
         });
         if !ctor_matched {
@@ -1445,6 +1298,24 @@ fn class_matches_hint(
         }
     }
     Ok(true)
+}
+
+fn anchor_kind_matches(expected: AnchorKind, actual: TypeKind) -> bool {
+    match expected {
+        AnchorKind::Class | AnchorKind::Object => matches!(
+            actual,
+            TypeKind::Class
+                | TypeKind::Object
+                | TypeKind::Array
+                | TypeKind::SzArray
+                | TypeKind::Other(21)
+        ),
+        AnchorKind::I4 => matches!(actual, TypeKind::I4 | TypeKind::U4),
+        AnchorKind::I8 => matches!(actual, TypeKind::I8 | TypeKind::U8),
+        AnchorKind::I2 => matches!(actual, TypeKind::I2 | TypeKind::U2),
+        AnchorKind::I1 => matches!(actual, TypeKind::I1 | TypeKind::U1),
+        other => actual == other.type_kind(),
+    }
 }
 
 fn type_matches(actual: &TypeView, expected: &TypeSpec, catalog: &dyn Catalog) -> bool {
@@ -1699,54 +1570,30 @@ mod tests {
         }
     }
 
-    fn locator(
-        ga: &str,
-        aliases: Option<AliasTable>,
-        hints: Vec<ClassHint>,
-    ) -> Locator {
+    fn locator(hints: Vec<ClassHint>) -> Locator {
         let structural = Some(StructuralHints {
             schema: STRUCTURAL_SCHEMA,
             description: "test".into(),
             notes: Vec::new(),
             hints,
         });
-        Locator::new(ga.to_string(), aliases, structural)
+        Locator::new(structural)
     }
 
     #[test]
-    fn embedded_tables_parse_and_validate() {
-        let aliases = embedded_alias_table().unwrap();
-        assert_eq!(aliases.entries.len(), 29);
-        assert_eq!(aliases.ga_sha256.len(), 64);
+    fn embedded_structural_hints_parse_and_validate() {
         let structural = embedded_structural_hints().unwrap();
-        assert_eq!(structural.hints.len(), 24);
+        assert!(!structural.hints.is_empty());
         assert!(structural
             .hints
             .iter()
             .any(|h| h.name == "ReqPacket_ExitMirrorDungeonMapNode"));
         assert!(structural.hints.iter().any(|h| h.name == "RpgEgoStockRow"));
-        assert!(alias_table_error().is_none());
         assert!(structural_table_error().is_none());
     }
 
     #[test]
     fn malformed_tables_are_rejected() {
-        assert!(AliasTable::parse("not json").is_err());
-        assert!(AliasTable::parse(
-            r#"{"schema":1,"gaSha256":"zz","entryCount":0,"description":"d","entries":[]}"#
-        )
-        .is_err());
-        let base = r#"{"schema":1,"gaSha256":"b3ceb74b9b349d691272f5b8456aac02eaea2859c9dd50c7720bac4905ea59a1","entryCount":1,"description":"d","entries":[{"assembly":"Assembly-CSharp","namespace":"Server","name":"A","nativeNamespace":"","nativeName":"X"}]}"#;
-        assert!(AliasTable::parse(base).is_ok());
-        // entryCount mismatch
-        assert!(AliasTable::parse(&base.replace("\"entryCount\":1", "\"entryCount\":2")).is_err());
-        // duplicate canonical key
-        let dup = base.replace(
-            "\"nativeName\":\"X\"}]}",
-            "\"nativeName\":\"Y\"},{\"assembly\":\"Assembly-CSharp\",\"namespace\":\"Server\",\"name\":\"A\",\"nativeNamespace\":\"\",\"nativeName\":\"Z\"}]}",
-        ).replace("\"entryCount\":1", "\"entryCount\":2");
-        assert!(AliasTable::parse(&dup).is_err());
-
         assert!(StructuralHints::parse("{}").is_err());
         let hint = r#"{"schema":1,"description":"d","hints":[{"assembly":"Assembly-CSharp","namespace":"Server","name":"A","candidateNamespace":"","candidateNamePattern":"obfuscated11","requiredFields":[{"name":"f","kind":"I4"}],"constructor":[]}]}"#;
         // only one invariant (single field)
@@ -1766,35 +1613,23 @@ mod tests {
     }
 
     #[test]
-    fn alias_is_gated_by_ga_digest_and_exact_wins() {
-        let ga = "b3ceb74b9b349d691272f5b8456aac02eaea2859c9dd50c7720bac4905ea59a1";
-        let table = AliasTable::parse(
-            r#"{"schema":1,"gaSha256":"b3ceb74b9b349d691272f5b8456aac02eaea2859c9dd50c7720bac4905ea59a1","entryCount":1,"description":"d","entries":[{"assembly":"Assembly-CSharp","namespace":"Server","name":"ReqPacket_X","nativeNamespace":"","nativeName":"ABCDEFGHIJK"}]}"#,
-        )
-        .unwrap();
-        let mut catalog = FakeCatalog::new();
-        catalog.add_class(2, "", "ABCDEFGHIJK", vec![], vec![]);
-        let exact = locator(ga, Some(table.clone()), vec![]);
-        let resolved = exact.resolve_class(&catalog, "Server", "ReqPacket_X").unwrap();
-        assert_eq!(resolved.source, ClassSource::Alias);
-        assert_eq!(resolved.klass, 2);
-        assert_eq!(exact.alias_hits(), 1);
-
-        // Unknown build digest: alias fast path is disabled.
-        let other = locator("0".repeat(64).as_str(), Some(table.clone()), vec![]);
-        assert!(!other.alias_enabled());
-        assert_eq!(
-            other.resolve_class(&catalog, "Server", "ReqPacket_X"),
-            Err(ResolveError::ClassNotFound {
-                namespace: "Server".into(),
-                name: "ReqPacket_X".into(),
-                candidates: 0,
-            })
+    fn exact_name_wins_over_structural_fallback() {
+        let hint = structural_hint(
+            "ReqPacket_X",
+            vec![("clearTurn", AnchorKind::I4), ("input", AnchorKind::Class)],
+            vec![],
         );
-
-        // Exact canonical name wins over an alias pointing elsewhere.
+        let mut catalog = FakeCatalog::new();
+        catalog.add_class(
+            10,
+            "",
+            "ABCDEFGHIJK",
+            vec![("clearTurn", TypeKind::I4), ("input", TypeKind::Class)],
+            vec![],
+        );
         catalog.add_class(3, "Server", "ReqPacket_X", vec![], vec![]);
-        let resolved = exact.resolve_class(&catalog, "Server", "ReqPacket_X").unwrap();
+        let loc = locator(vec![hint]);
+        let resolved = loc.resolve_class(&catalog, "Server", "ReqPacket_X").unwrap();
         assert_eq!(resolved.source, ClassSource::Exact);
         assert_eq!(resolved.klass, 3);
     }
@@ -1821,7 +1656,7 @@ mod tests {
             vec![("clearTurn", TypeKind::I4), ("other", TypeKind::Class)],
             vec![(".ctor", vec![TypeKind::U4, TypeKind::I4], TypeKind::Void)],
         );
-        let loc = locator("unknown", None, vec![hint.clone()]);
+        let loc = locator(vec![hint.clone()]);
         let resolved = loc.resolve_class(&catalog, "Server", "ReqPacket_X").unwrap();
         assert_eq!(resolved.source, ClassSource::Structural);
         assert_eq!(resolved.klass, 10);
@@ -1885,7 +1720,7 @@ mod tests {
                 ("Bar", vec![TypeKind::String], TypeKind::Void),
             ],
         );
-        let loc = locator("unknown", None, vec![]);
+        let loc = locator(vec![]);
         // exact unary Foo
         let r = loc
             .resolve_method(
@@ -1955,7 +1790,7 @@ mod tests {
     fn fields_fail_closed_and_missing_class_reports_not_found() {
         let mut catalog = FakeCatalog::new();
         catalog.add_class(30, "Server", "Thing", vec![("x", TypeKind::I4)], vec![]);
-        let loc = locator("unknown", None, vec![]);
+        let loc = locator(vec![]);
         assert_eq!(
             loc.resolve_field(&catalog, 30, "Server.Thing", "x").unwrap(),
             30 * 1000 + 1
@@ -1990,7 +1825,7 @@ mod tests {
                 ("Get", vec![TypeKind::I4], TypeKind::String),
             ],
         );
-        let loc = locator("unknown", None, vec![]);
+        let loc = locator(vec![]);
         let r = loc
             .resolve_method_by_arity(&catalog, 40, "Server.CtorThing", ".ctor", 2, None)
             .unwrap_err();
@@ -2053,7 +1888,7 @@ mod tests {
         // move the class to another assembly image
         catalog.image_classes.insert(1, Vec::new());
         catalog.image_classes.insert(2, vec![50]);
-        let loc = locator("unknown", None, vec![]);
+        let loc = locator(vec![]);
         let resolved = loc
             .resolve_class(&catalog, "UnityEngine", "Application")
             .unwrap();

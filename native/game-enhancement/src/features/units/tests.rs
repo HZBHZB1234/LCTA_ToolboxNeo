@@ -637,6 +637,24 @@ fn invalid_indices_slots_and_scenes_never_mutate_or_shift() {
 }
 
 #[test]
+fn target_counts_follow_battle_roster() {
+    let (rt, mut f) = fixture();
+    let (allies, enemies) = super::target_counts(rt.as_ref()).unwrap();
+    assert_eq!(allies, 8);
+    assert!(enemies > 0);
+
+    f.track_targets();
+    let targets = f.feedback().targets;
+    assert_eq!((targets.allies, targets.enemies), (allies, enemies));
+
+    rt.state().scene = false;
+    let (allies, enemies) = super::target_counts(rt.as_ref()).unwrap();
+    assert_eq!((allies, enemies), (0, 0));
+    let targets = f.feedback().targets;
+    assert_eq!((targets.allies, targets.enemies), (0, 0));
+}
+
+#[test]
 fn invalid_values_rejected_before_binding() {
     let (rt, mut f) = fixture();
     for value in [0, 10000] {

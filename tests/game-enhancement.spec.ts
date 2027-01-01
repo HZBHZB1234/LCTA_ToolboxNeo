@@ -321,11 +321,13 @@ test("切换修改和安全开关自动生效，保留风险说明并隐藏内�
   await expect(page.locator("#ge-mods")).toBeHidden();
   await expect(page.locator("main")).toContainText("全局快捷键已被占用");
   await expect(page.locator("main")).not.toContainText(
-    /示例加载器|PID|SHA-256|原生库|4 \/ 3 \/ 2 \/ 1|回执|返回值|method_not_found|M06|X02|覆盖矩阵|测试依据|域风险|响应次数|会话/,
+    /示例加载器|PID|SHA-256|原生库|4 \/ 3 \/ 2 \/ 1|回执|返回值|M06|X02|覆盖矩阵|测试依据|域风险|响应次数|会话/,
   );
   await battle(page);
   await expect(page.locator("#ge-mods [data-feature]")).toHaveCount(36);
-  await expect(row(page, "M06")).toContainText("当前游戏版本暂不支持此功能");
+  await expect(row(page, "M06")).toContainText(
+    "当前游戏版本暂不支持此功能。（method_not_found）",
+  );
   await expect(row(page, "M06").locator('option[value="2"]')).toBeDisabled();
   expect(
     await page.locator("main").evaluate((e) => e.scrollWidth <= e.clientWidth),
@@ -631,6 +633,26 @@ test("保留字段错误，重试阻塞时允许急停，旧回执不再触发�
   expect(await calls(page, "stop")).toHaveLength(1);
   expect(await calls(page, "save")).toHaveLength(1);
   expect(await calls(page, "apply")).toHaveLength(2);
+});
+
+test("应用失败后新的修改仍会保存并重试应用", async ({ page }) => {
+  await open(page);
+  await battle(page);
+  await page.evaluate(() => {
+    (window as any).rejectApply = true;
+  });
+  await row(page, "M04").getByRole("switch").check();
+  await expect.poll(() => calls(page, "apply")).toHaveLength(1);
+  await expect.poll(() => calls(page, "save")).toHaveLength(1);
+  await expect(page.getByRole("alert")).toContainText("请检查");
+
+  await page.evaluate(() => {
+    (window as any).rejectApply = false;
+  });
+  await row(page, "M07").getByRole("switch").check();
+  await expect.poll(() => calls(page, "save")).toHaveLength(2);
+  await expect.poll(() => calls(page, "apply")).toHaveLength(2);
+  await expect(button(page, "重试")).toHaveCount(0);
 });
 
 test("会话版本变化撤销一次性操作的确认，重新执行使用新版本", async ({

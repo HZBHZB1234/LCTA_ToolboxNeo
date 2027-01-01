@@ -382,6 +382,7 @@ impl Feature for Preserve {
     }
 
     fn configure(&mut self, ctx: &mut FeatureContext<'_>, options: &Options) -> Result<()> {
+        self.stats.clear();
         let enabled = options.mods.preserve_saplings;
         ctx.out.receipt.value = Some(enabled.into());
         ctx.out.receipt.message =

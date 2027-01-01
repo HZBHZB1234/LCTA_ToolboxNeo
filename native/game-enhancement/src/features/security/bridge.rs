@@ -18,14 +18,17 @@
 //! error instead of silently dropping the change.
 
 use crate::runtime::{
-    Class, Collection, Error, Field, Object, Receiver, Result, Runtime, Slot, Value,
+    Class, Collection, Error, Field, Object, Receiver, Result, Runtime, ShapeField, ShapeKind,
+    Slot, Value,
 };
 use serde_json::{Map, Number, Value as Json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 // Canonical class keys (namespace + member name). The runtime resolves exact
-// names, build-bound aliases and structural hints for these keys.
+// names and build-independent structural shapes; child classes are resolved
+// from the actual declared field type of their parent, never from a baked-in
+// obfuscated-name mapping.
 pub(crate) const ANALYTICS: &str = "Server.MirrorDungeonInputAnalytics";
 pub(crate) const SUB_ACCOUNT_LOG: &str = "Server.ReqPacket_SubAccountLog";
 pub(crate) const EXIT_MIRROR: &str = "Server.ReqPacket_ExitMirrorDungeonMapNode";
@@ -38,17 +41,9 @@ pub(crate) const RPG_PACKET: &str = "Server.ReqPacket_Chapter10RPGUpdateSaveData
 pub(crate) const RPG_COMMAND: &str = "Server.HttpChapter10RPGUpdateSaveDataCommand";
 pub(crate) const SPEED_HACK: &str = "Security.SpeedHackHandler";
 
-// Current-build fallbacks for renamed classes that are not covered by the
-// alias/structural tables in `crates/game-enhancement/data`. They are only
-// consulted after the canonical name fails. Keeping them here preserves the
-// file ownership of this task; moving them into `aliases.json` (the proper
-// long-term home) is a pure data change.
-const CLASS_FALLBACKS: &[(&str, &str, &str)] = &[
-    ("Server.DungeonEgoFormat", "", "PPADAMOGIAC"),
-    ("Server.RailwayUnitSinFormat", "", "KKLIGNKKCIN"),
-    ("Server.PartResistFormat", "", "CDBJEJMKFIB"),
-    (RPG_COMMAND, "", "OKANLMGEHEF"),
-];
+// Class resolution is structural and build-independent. No obfuscated names
+// or per-build fallbacks are embedded here; roots are resolved by the shape of
+// their schema and children by the actual field type in the running metadata.
 
 const fn f(name: &'static str, kind: Kind) -> FieldSpec {
     FieldSpec { name, kind }
@@ -599,33 +594,6 @@ fn spec(key: &'static str) -> Option<&'static TypeSpec> {
     SPECS.iter().find(|spec| spec.key == key)
 }
 
-/// Resolve a canonical class key through the runtime (exact -> alias ->
-/// structural), then through the current-build fallback list. Nothing is
-/// dereferenced here; handles stay opaque.
-pub(crate) fn resolve_class(rt: &Arc<dyn Runtime>, key: &'static str) -> Result<Class> {
-    let (namespace, name) = key.rsplit_once('.').unwrap_or(("", key));
-    match rt.class(namespace, name) {
-        Ok(class) => Ok(class),
-        Err(error) if matches!(error, Error::ClassNotFound | Error::ClassAmbiguous) => {
-            let Some((_, fallback_ns, fallback_name)) =
-                CLASS_FALLBACKS.iter().find(|(canonical, _, _)| *canonical == key)
-            else {
-                return Err(error);
-            };
-            rt.class(fallback_ns, fallback_name).map_err(|fallback_error| {
-                // Prefer the canonical diagnostic unless the fallback is
-                // actually ambiguous; either way fail closed.
-                if fallback_error == Error::ClassAmbiguous {
-                    fallback_error
-                } else {
-                    error
-                }
-            })
-        }
-        Err(error) => Err(error),
-    }
-}
-
 /// Validated handles for one sanitizer graph. Built during `configure`, so a
 /// missing class or field is reported as a configuration error instead of
 /// failing later inside a game-thread callback.
@@ -640,37 +608,108 @@ pub(crate) struct Applied {
     pub unsupported_lists: Vec<&'static str>,
 }
 
+fn shape_kind(kind: Kind) -> ShapeKind {
+    match kind {
+        Kind::I32 => ShapeKind::I32,
+        Kind::Bool => ShapeKind::Bool,
+        Kind::F32 => ShapeKind::F32,
+        Kind::String => ShapeKind::String,
+        Kind::Enum => ShapeKind::ValueType,
+        Kind::Object(_) | Kind::List(_) | Kind::Array(_) | Kind::ListInt | Kind::ArrayInt => {
+            ShapeKind::Object
+        }
+    }
+}
+
+const SUB_ACCOUNT_SHAPE: &[ShapeField<'static>] = &[
+    ShapeField {
+        name: "uuid",
+        kind: ShapeKind::String,
+    },
+    ShapeField {
+        name: "log",
+        kind: ShapeKind::String,
+    },
+    ShapeField {
+        name: "platform",
+        kind: ShapeKind::I32,
+    },
+    ShapeField {
+        name: "url",
+        kind: ShapeKind::String,
+    },
+];
+
 impl Bridge {
+    fn resolve_standalone(&self, key: &'static str) -> Result<Class> {
+        let (namespace, name) = key.rsplit_once('.').unwrap_or(("", key));
+        let exact_error = match self.rt.class(namespace, name) {
+            Ok(class) => return Ok(class),
+            Err(error) => error,
+        };
+        let type_spec = spec(key).ok_or(Error::ClassNotFound)?;
+        let fields: Vec<ShapeField<'_>> = if type_spec.fields.is_empty() && key == SUB_ACCOUNT_LOG {
+            SUB_ACCOUNT_SHAPE.to_vec()
+        } else {
+            type_spec
+                .fields
+                .iter()
+                .map(|field| ShapeField {
+                    name: field.name,
+                    kind: shape_kind(field.kind),
+                })
+                .collect()
+        };
+        if fields.is_empty() {
+            return Err(exact_error);
+        }
+        match self.rt.locate_class(namespace, name, &fields, &[]) {
+            Err(Error::Unsupported) => Err(exact_error),
+            other => other,
+        }
+    }
+
     pub(crate) fn build(rt: Arc<dyn Runtime>, roots: &[&'static str]) -> Result<Self> {
         let mut bridge = Self {
-            rt,
+            rt: rt.clone(),
             classes: BTreeMap::new(),
             fields: BTreeMap::new(),
         };
-        let mut queue: Vec<&'static str> = roots.to_vec();
-        let mut seen: BTreeSet<&'static str> = BTreeSet::new();
-        while let Some(key) = queue.pop() {
-            if !seen.insert(key) {
+        let mut queue: Vec<(&'static str, Option<Class>)> =
+            roots.iter().map(|&key| (key, None)).collect();
+        while let Some((key, hint)) = queue.pop() {
+            if let Some(&known) = bridge.classes.get(key) {
+                if hint.is_some_and(|class| class != known) {
+                    return Err(Error::ClassAmbiguous);
+                }
                 continue;
             }
-            let Some(type_spec) = spec(key) else {
-                return Err(Error::ClassNotFound);
+            let type_spec = spec(key).ok_or(Error::ClassNotFound)?;
+            let class = match hint {
+                Some(class) => class,
+                None => bridge.resolve_standalone(key)?,
             };
-            let class = resolve_class(&bridge.rt, key)?;
             bridge.classes.insert(key, class);
-            if let Some(base) = type_spec.base {
-                queue.push(base);
-            }
             for field in type_spec.fields {
-                match field.kind {
-                    Kind::Object(child) | Kind::List(child) | Kind::Array(child) => {
-                        queue.push(child)
-                    }
-                    _ => {}
+                let child = match field.kind {
+                    Kind::Object(child) | Kind::List(child) | Kind::Array(child) => Some(child),
+                    Kind::ListInt | Kind::ArrayInt => None,
+                    _ => None,
+                };
+                if let Some(child) = child {
+                    // The declared field type is the authoritative relation.
+                    // Fall back to standalone structural lookup only if the
+                    // running runtime cannot expose that type.
+                    let child_class = rt.field_target_class(class, field.name).ok();
+                    queue.push((child, child_class));
                 }
             }
+            if let Some(base) = type_spec.base {
+                let base_class = rt.base_class(class).ok().flatten();
+                queue.push((base, base_class));
+            }
         }
-        let keys: Vec<&'static str> = seen.iter().copied().collect();
+        let keys: Vec<&'static str> = bridge.classes.keys().copied().collect();
         for key in keys {
             let Some(type_spec) = spec(key) else {
                 continue;
@@ -681,6 +720,21 @@ impl Bridge {
             }
         }
         Ok(bridge)
+    }
+
+    pub(crate) fn class(&self, key: &'static str) -> Result<Class> {
+        if let Some(&class) = self.classes.get(key) {
+            return Ok(class);
+        }
+        if key == RPG_COMMAND {
+            if let Some(&packet) = self.classes.get(RPG_PACKET) {
+                if let Ok(class) = self.rt.locate_class_with_ctor_param(packet) {
+                    return Ok(class);
+                }
+            }
+        }
+        let (namespace, name) = key.rsplit_once('.').unwrap_or(("", key));
+        self.rt.class(namespace, name)
     }
 
     fn resolve_field(&self, key: &'static str, name: &'static str) -> Result<Field> {

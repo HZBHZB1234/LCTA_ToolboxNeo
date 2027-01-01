@@ -152,30 +152,36 @@ fn handshake_confirmation_generation_pause_and_emergency_stop() {
 }
 
 #[test]
-fn failed_apply_preserves_generation_and_does_not_execute_actions() {
+fn feature_configure_failure_is_isolated_and_actions_still_run() {
     let (mut s, count) = setup();
     s.receive(Message::Hello);
-    let mut r = request(1, true);
-    for value in [111, 42] {
-        r.draft.display.shake_percent = Some(value);
-        assert!(matches!(
-            s.receive(Message::Apply(r.clone())),
-            Message::Rejected { .. }
-        ));
-        assert_eq!(s.active, ActiveOptions::default());
-        assert_eq!(s.state, SessionState::Running);
-    }
-    r.draft.display.shake_percent = Some(12);
-    r.actions.push(Action::M19 {});
+
+    // Validation still rejects before any feature is configured.
+    let mut invalid = request(1, true);
+    invalid.draft.display.shake_percent = Some(111);
     assert!(matches!(
-        s.receive(Message::Apply(r.clone())),
+        s.receive(Message::Apply(invalid)),
         Message::Rejected { .. }
     ));
+    assert_eq!(s.active, ActiveOptions::default());
     assert_eq!(count.load(Ordering::Relaxed), 0);
-    r.actions.pop();
+
+    // E02's fake configure fails, but M08 still configures and its action runs.
+    let mut r = request(1, true);
+    r.draft.display.shake_percent = Some(42);
     assert_eq!(
         s.receive(Message::Apply(r)),
         Message::Applied { generation: 1 }
     );
-    assert_eq!(s.active.options.display.shake_percent, 12);
+    assert_eq!(s.active.options.display.shake_percent, 42);
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        s.features
+            .feedback()
+            .receipts[&FeatureId::Display(DisplayId::E02)]
+            .error
+            .as_deref(),
+        Some("unsupported")
+    );
+    assert_eq!(s.state, SessionState::Running);
 }

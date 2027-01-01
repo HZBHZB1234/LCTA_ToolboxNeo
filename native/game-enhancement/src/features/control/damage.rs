@@ -253,6 +253,8 @@ impl Feature for Damage {
     }
 
     fn configure(&mut self, ctx: &mut FeatureContext<'_>, options: &Options) -> Result<()> {
+        self.shared.once.clear();
+        self.shared.lethal.clear();
         let enabled = options.mods.lethal_damage;
         if matches!(self.role, Role::Lethal) {
             ctx.out.receipt.value = Some(enabled.into());

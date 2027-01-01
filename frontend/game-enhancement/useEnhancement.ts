@@ -326,7 +326,7 @@ export function useEnhancement() {
         notify(
           title +
             (receipt?.error
-              ? " · " + reason(receipt.error)
+              ? " · " + reason(receipt.error) + "（" + receipt.error + "）"
               : receipt
                 ? "已执行"
                 : "已提交"),

@@ -40,7 +40,7 @@
 //! | X02-battle | `Server.ReqPacket_SubAccountLog..ctor(uuid, log, platform)` (Before, args[2]) | BattleLogSet JSON rewritten via `new_string`; errors keep the original log; latest report kept in session |
 //! | X02-settle | `ReqPacket_ExitMirrorDungeonMapNode..ctor` (17), `ReqPacket_UpdateMirrorDungeonMapNode..ctor` (5), `ReqPacket_UpdateMirrorDungeonUnits..ctor` (2) (After) | currentnode, choiceEventData, dungeonunitlist, noderesult, battlePassParameters, abnormalityLogs, egoSkillStockList, updatedEgoGifts, statistics, usedDanteAbilityCount, danteAbilityUsageLogs, clearTurn, missionConditionContexts, inputAnalytics |
 //! | X02-stage | `ReqPacket_ExitStageBattle..ctor` (1), `ReqPacket_ExitStoryDungeonMapNode..ctor` (16), `ReqPacket_ExitRailwayDungeonNode..ctor` (14) (After) | turn/clearTurn, statistics/damageStatistics, battlePassParameters, abnormalityLogs, missionConditionContexts, unitInfo/unitStatusList, egoSkillStockList, danteAbilityUsageLogs |
-//! | X02-rpg | `HttpChapter10RPGUpdateSaveDataCommand..ctor(packet)` (After, sanitises args[1]; current-build class is renamed, see bridge fallback) | items[].count/enabled, player[].mp (keeps int.MinValue), egoStocks[].count/attributeType, fieldDrops[].count, npcKills[].killed |
+//! | X02-rpg | `HttpChapter10RPGUpdateSaveDataCommand..ctor(packet)` (After, sanitises args[1]; current-build class is resolved by constructor parameter relation) | items[].count/enabled, player[].mp (keeps int.MinValue), egoStocks[].count/attributeType, fieldDrops[].count, npcKills[].killed |
 //! | X02-other | `MirrorDungeonInputAnalytics..ctor` (After, platform only when X02-in is off) and `Security.SpeedHackHandler.SendReportIfNotReported()` (Before) | analytics.platform -> windows/proton; report `scene` normalised, report still sent, audit counter incremented |
 //!
 //! Packet field writes are transient per request object and are not recorded
@@ -552,7 +552,7 @@ impl SecurityFeature {
     fn try_install_analytics(&mut self, ctx: &mut FeatureContext<'_>) -> Result<()> {
         let runtime = ctx.runtime.clone();
         let bridge = Arc::new(Bridge::build(runtime.clone(), &[bridge::ANALYTICS])?);
-        let class = bridge::resolve_class(&runtime, bridge::ANALYTICS)?;
+        let class = bridge.class(bridge::ANALYTICS)?;
         let method = runtime.method_by_arity(class, ".ctor", 1, Some(Type::Void))?;
         let target = runtime.target(method)?;
         let callback = domains::callback(
@@ -647,7 +647,7 @@ impl SecurityFeature {
             let result = (|| -> Result<()> {
                 let runtime = ctx.runtime.clone();
                 let bridge = Arc::new(Bridge::build(runtime.clone(), &[bridge::SPEED_HACK])?);
-                let class = bridge::resolve_class(&runtime, bridge::SPEED_HACK)?;
+                let class = bridge.class(bridge::SPEED_HACK)?;
                 let method =
                     runtime.method(class, "SendReportIfNotReported", &[], Type::Void)?;
                 let target = runtime.target(method)?;
@@ -735,7 +735,7 @@ impl SecurityFeature {
         let bridge = Arc::new(Bridge::build(runtime.clone(), roots)?);
         let mut targets = Vec::with_capacity(plans.len());
         for plan in plans {
-            let class = bridge::resolve_class(&runtime, plan.class_key)?;
+            let class = bridge.class(plan.class_key)?;
             let method = match plan.method {
                 MethodKind::Ctor(arity) => {
                     runtime.method_by_arity(class, ".ctor", arity, Some(Type::Void))?

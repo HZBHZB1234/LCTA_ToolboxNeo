@@ -199,6 +199,7 @@ impl Feature for Power {
     }
 
     fn configure(&mut self, ctx: &mut FeatureContext<'_>, options: &Options) -> Result<()> {
+        self.stats.clear();
         let m = &options.mods;
         let amount = match self.effect {
             Effect::Sanity => m.protect_sp.then_some(1),

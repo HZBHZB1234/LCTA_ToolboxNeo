@@ -99,6 +99,7 @@ pub struct Features {
     state: StateStore,
     events: EventBus,
     output: Feedback,
+    target_probe: bool,
 }
 
 fn output(feedback: &mut Feedback, id: FeatureId) -> Output<'_> {
@@ -123,7 +124,12 @@ impl Features {
             state: StateStore::default(),
             events: EventBus::default(),
             output: Feedback::default(),
+            target_probe: false,
         })
+    }
+
+    pub fn track_targets(&mut self) {
+        self.target_probe = true;
     }
 
     pub fn register(&mut self, module: impl Feature + 'static) -> Result<()> {
@@ -150,6 +156,12 @@ impl Features {
         for (&id, entry) in &self.entries {
             if entry.live {
                 entry.module.feedback(output(&mut feedback, id));
+            }
+        }
+        if self.target_probe {
+            if let Ok((allies, enemies)) = units::target_counts(self.runtime.as_ref()) {
+                feedback.targets.allies = allies;
+                feedback.targets.enemies = enemies;
             }
         }
         feedback
@@ -227,6 +239,21 @@ impl Features {
             })?;
         }
         Ok(())
+    }
+
+    /// Configure every feature independently. A missing class, changed method
+    /// signature or unsupported hook only fails that feature; later features
+    /// still get their chance and the caller receives per-feature errors in
+    /// the normal feedback snapshot.
+    pub fn configure_tolerant(&mut self, options: &Options) {
+        let mut order = self.entries.keys().copied().collect::<Vec<_>>();
+        enhance::order_zoom(&mut order, &options.display);
+        for id in order {
+            let _ = self.run(id, |module, ctx| {
+                ctx.out.receipt.error = None;
+                module.configure(ctx, options)
+            });
+        }
     }
 
     /// Restore the previous configuration, keeping the failed attempt visible

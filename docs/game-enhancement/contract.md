@@ -9,7 +9,7 @@
 | `crates/game-enhancement/**`（除 `src/sanitize.rs`） | Codex |
 | `crates/game-enhancement/src/sanitize.rs` | DSH：出网净化纯逻辑（战报/结算/RPG 字段规则） |
 | `crates/game-enhancement/data/mods.json` | Codex：修改项 UI 描述 |
-| `crates/game-enhancement/data/{security.json,aliases.json,structural.json,il2cpp-api-names.txt}` | DSH |
+| `crates/game-enhancement/data/{security.json,structural.json,il2cpp-api-names.txt}` | DSH |
 | `native/game-enhancement/src/**`（除 `binding.rs`、`members.rs`、`features/security.rs`） | Codex |
 | `native/game-enhancement/src/{binding.rs,members.rs}`、`features/security.rs` | DSH：运行时绑定/定位/安全钩子；Codex 先放可编译 stub |
 | `src-tauri/src/game_enhancement/**`、`src-tauri/src/main.rs` 接线、`src-tauri/build.rs` | Codex |
@@ -46,7 +46,7 @@
 
 - `mods.json`（Codex）：36 个修改项 UI 描述符（id、key、title、group、kind、范围/预设/默认值、target、risk 等）。schema 在共享 crate 定义并有测试校验；每个已实现修改项必须有 UI 入口。
 - `security.json`（DSH 填内容）：`{ "domains": [{id,title,description}], "rows": [{mod_id, mod_title, fields, sanitize, status, evidence}] }`（或等价结构；schema 由 Codex C1 定义）。`status ∈ covered|partial|uncovered|na`。
-- `aliases.json` / `structural.json` / `il2cpp-api-names.txt`（DSH）：仅被 native 运行时模块内嵌使用。
+- `structural.json` / `il2cpp-api-names.txt`（DSH）：仅被 native 运行时模块内嵌使用。不得内置混淆类名映射或按游戏构建摘要绑定的别名表。
 
 ## 6. Tauri 命令（Codex）
 

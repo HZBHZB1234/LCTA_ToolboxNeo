@@ -140,6 +140,26 @@ pub enum CallMode {
     Direct,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    I32,
+    I64,
+    F32,
+    Bool,
+    String,
+    Object,
+    ValueType,
+}
+
+/// Shape used by the cross-build locator. It deliberately carries no
+/// obfuscated names: only field names/kinds and constructor parameter kinds
+/// known by the game-facing feature schema.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeField<'a> {
+    pub name: &'a str,
+    pub kind: ShapeKind,
+}
+
 /// Only wait_ready may touch startup state before initialization. Implementations
 /// must reject all other operations until ready. Defaults fail closed for the stub.
 #[allow(unused_variables)]
@@ -150,6 +170,32 @@ pub trait Runtime: Send + Sync {
     }
     fn class(&self, namespace: &str, name: &str) -> Result<Class> {
         Err(Error::RuntimeUnavailable)
+    }
+    /// Locate a class by structural invariants when its canonical name is
+    /// obfuscated in the current build. Implementations must only return a
+    /// unique match and fail closed on ambiguity.
+    fn locate_class(
+        &self,
+        namespace: &str,
+        name: &str,
+        fields: &[ShapeField<'_>],
+        ctor: &[ShapeKind],
+    ) -> Result<Class> {
+        Err(Error::Unsupported)
+    }
+    /// Resolve the declared element class of an object/list/array field.
+    fn field_target_class(&self, class: Class, name: &str) -> Result<Class> {
+        Err(Error::Unsupported)
+    }
+    /// Declared base class of `class`, if any.
+    fn base_class(&self, class: Class) -> Result<Option<Class>> {
+        Err(Error::Unsupported)
+    }
+    /// Find a unique class with a single-argument constructor accepting
+    /// `parameter`. Used for framework command wrappers whose class name is
+    /// obfuscated but whose constructor signature is stable.
+    fn locate_class_with_ctor_param(&self, parameter: Class) -> Result<Class> {
+        Err(Error::Unsupported)
     }
     fn method(
         &self,

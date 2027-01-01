@@ -50,7 +50,7 @@ Windows x64 MSVC 原生宿主。构建命令为 `cargo build -p neo-game-native 
 `runtime.rs` 定义 `Runtime: Send + Sync` 与 `Result<T> = Result<T, Error>`。错误通过 `Error::code()` 或 Display 给出稳定字符串。默认方法统一返回 `runtime_unavailable`，真实实现按能力覆盖。
 
 * `binding.rs` 提供 `bind() -> Result<Arc<dyn Runtime>>`。绑定阶段禁止调用未就绪的游戏 API。`wait_ready(Duration) -> Result<()>` 须在限时内返回，超时为 InitTimeout。就绪前其余操作必须拒绝。绑定层负责线程附着、线程亲和性、对象寿命和句柄有效性。`build() -> Result<Build>` 提供 GA 摘要和结构解析、调用、钩子、字段能力。
-* `members.rs` 为绑定层内部定位实现，当前保留 `resolve(&dyn Runtime, &str, &str) -> Result<Class>` 桩。模块只使用 `class(namespace, name)`、`method(class, name, &[Type], returns)` 与 `field(class, name)`。参数列表长度即参数个数。实现内部处理精确名、匹配构建的别名和唯一结构匹配，区分缺失、歧义、结构条件不可用和超限。所有句柄都是当前会话内的不透明非零标识，功能层不得解引用。
+* `members.rs` 为绑定层内部定位实现。模块只使用 `class(namespace, name)`、`method(class, name, &[Type], returns)` 与 `field(class, name)`；安全桥接的混淆类另用 `locate_class` / `field_target_class` / `base_class` 按结构不变量和字段类型关系定位。参数列表长度即参数个数。实现内部处理精确名、结构匹配和关系匹配，区分缺失、歧义、结构条件不可用和超限；不内置混淆类名，也不按游戏构建摘要门控。所有句柄都是当前会话内的不透明非零标识，功能层不得解引用。
 * `Slot { field, on: Receiver::Static | Receiver::Instance(object) }` 用于 read、write 和 compare_exchange。Value 支持有符号整数、f32、布尔、指针、可空字符串和对象、带类的值类型和字节块。实现须校验类型、长度、实例和写屏障。`compare_exchange(slot, &expected, &next) -> Result<bool>` 必须在字段所属线程或等效同步范围内比较并写入，按 Value::same 比较浮点位模式。false 或错误不得写入。
 * `is_instance`、`read_string/new_string`、`new_object`、`len/element(Collection::Array | Collection::List, …)` 负责对象和集合访问。`call(method, receiver, &[Value], CallMode::Invoke | Direct)` 返回 Value，含 Void。拒绝未知 ABI。
 * `target(method) -> Result<Target>` 由绑定层验证实际签名和入口寿命。必须提供 PatchGate，在安装和恢复时阻止并发进入、等待在途调用退出，并保持独占直到 PatchGuard 释放。无法保证时应拒绝安装。不得在回调中申请该独占权。

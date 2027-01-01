@@ -371,6 +371,7 @@ impl Feature for Health {
     }
 
     fn configure(&mut self, ctx: &mut FeatureContext<'_>, options: &Options) -> Result<()> {
+        self.shared.stats(self.role).clear();
         if options.mods.damage_layer == DamageLayer::Armor {
             return Ok(()); // M06 rejects before installing or updating any combat hook.
         }

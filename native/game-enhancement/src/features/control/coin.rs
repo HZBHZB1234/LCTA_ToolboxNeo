@@ -80,6 +80,9 @@ impl Feature for Coins {
     }
 
     fn configure(&mut self, ctx: &mut FeatureContext<'_>, options: &Options) -> Result<()> {
+        if let Some(rolls) = &self.active {
+            rolls.stats.clear();
+        }
         let face = options.mods.coin_face;
         let value = u8::from(face);
         ctx.out.receipt.value = Some(value.into());

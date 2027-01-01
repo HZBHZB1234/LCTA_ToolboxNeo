@@ -13,7 +13,11 @@ const props = defineProps<{
 const issues = computed(() => {
   const { errors, receipt } = props.info;
   return [
-    ...new Set(receipt?.error ? [...errors, reason(receipt.error)] : errors),
+    ...new Set(
+      receipt?.error
+        ? [...errors, `${reason(receipt.error)}（${receipt.error}）`]
+        : errors,
+    ),
   ];
 });
 </script>

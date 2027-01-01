@@ -25,7 +25,21 @@ const MAX_UNITS: usize = 128;
 const NO_TIMING: i32 = 39;
 const NO_KEYWORD: i32 = 2268;
 
-pub(super) fn register(features: &mut Features) -> Result<()> {
+/// Current selectable roster sizes for the shared target snapshot. Outside a
+/// battle scene both sides are empty; transient metadata failures preserve the
+/// caller's previous snapshot instead of clearing it.
+pub(crate) fn target_counts(rt: &dyn Runtime) -> Result<(u32, u32)> {
+    fn count(rt: &dyn Runtime, side: Side) -> Result<u32> {
+        match Roster::current(rt, side) {
+            Ok(roster) => Ok(roster.len.min(MAX_UNITS) as u32),
+            Err(Error::FeatureFailed) => Ok(0),
+            Err(error) => Err(error),
+        }
+    }
+    Ok((count(rt, Side::Ally)?, count(rt, Side::Enemy)?))
+}
+
+pub(crate) fn register(features: &mut Features) -> Result<()> {
     for id in IDS {
         features.register(Command(id))?;
     }

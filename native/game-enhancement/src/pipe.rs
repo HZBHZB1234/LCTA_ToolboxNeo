@@ -99,14 +99,10 @@ impl Session {
         }
 
         if candidate.options != self.active.options {
-            if let Err(err) = self.features.configure(&candidate.options) {
-                // Re-create the previous configuration without replaying actions.
-                if self.features.rollback(&self.active.options).is_err() {
-                    self.fail();
-                    return reject(generation, "draft", Error::RestoreIncomplete.code());
-                }
-                return reject(generation, "draft", err.code());
-            }
+            // Each feature is configured independently. An unsupported
+            // feature records its own receipt error and must not prevent the
+            // remaining features from applying.
+            self.features.configure_tolerant(&candidate.options);
         }
         for (index, action) in actions.iter().enumerate() {
             if let Err(err) = self.features.action(action) {
@@ -176,10 +172,7 @@ impl Session {
                         self.state = SessionState::Paused;
                     }
                     (SessionState::Paused, false) => {
-                        if let Err(err) = self.features.configure(&self.active.options) {
-                            self.fail();
-                            return reject(generation, "state", err.code());
-                        }
+                        self.features.configure_tolerant(&self.active.options);
                         self.state = SessionState::Running;
                     }
                     (SessionState::Paused, true) | (SessionState::Running, false) => {}

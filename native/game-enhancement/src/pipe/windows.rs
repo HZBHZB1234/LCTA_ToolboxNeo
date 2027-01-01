@@ -75,6 +75,7 @@ pub(crate) fn attach(args: AttachV1, name: String) -> Result<(), Status> {
         return Err(Status::Stopped);
     }
     features::register(&mut modules).map_err(|_| Status::InternalError)?;
+    modules.track_targets();
     let pipe = server.create_pipe(&name)?;
     let (tx, rx) = mpsc::sync_channel(1);
     let thread = thread::Builder::new()

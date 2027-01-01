@@ -8,11 +8,11 @@ use super::pe::PeImage;
 use crate::hooks::{self, Abi, Call as HookCall, HookRegistry, PatchGate, Phase, Target};
 use crate::members::{
     self, Catalog, CatalogError, ClassResolution, FieldView, Locator, MethodView, ResolveError,
-    TypeKind, TypeSpec, TypeView, MAX_ASSEMBLIES, MAX_FIELDS, MAX_METHODS,
+    TypeKind, TypeSpec, TypeView, MAX_ASSEMBLIES, MAX_FIELDS, MAX_IMAGE_CLASSES, MAX_METHODS,
 };
 use crate::runtime::{
     Build, CallMode, Class, Collection, Error, Field, Method, Object, Receiver, Result, Runtime,
-    Slot, Type, Value,
+    ShapeField, ShapeKind, Slot, Type, Value,
 };
 use neo_game_enhancement::{DisplayId, FeatureId};
 use neo_portable_lethe::Readiness;
@@ -141,6 +141,23 @@ fn cstr_to_string(ptr: *const c_char) -> Option<String> {
                 .into_owned(),
         )
     }
+}
+
+fn find_field_in_chain(api: &Il2CppApi, klass: usize, name: &str) -> Result<*mut c_void> {
+    let name = CString::new(name).map_err(|_| Error::FieldNotFound)?;
+    let mut current = klass;
+    while current != 0 {
+        // SAFETY: metadata class pointer; name lives for this call.
+        let field = unsafe {
+            (api.class_get_field_from_name)(current as *mut c_void, name.as_ptr())
+        };
+        if !field.is_null() {
+            return Ok(field);
+        }
+        // SAFETY: metadata class pointer.
+        current = unsafe { (api.class_get_parent)(current as *mut c_void) } as usize;
+    }
+    Err(Error::FieldNotFound)
 }
 
 fn value_size(api: &Il2CppApi, klass: usize) -> Option<usize> {
@@ -2266,6 +2283,169 @@ impl Runtime for Bound {
         Ok(Class(NonZeroUsize::new(id).ok_or(Error::ClassNotFound)?))
     }
 
+    fn locate_class(
+        &self,
+        namespace: &str,
+        name: &str,
+        fields: &[ShapeField<'_>],
+        ctor: &[ShapeKind],
+    ) -> Result<Class> {
+        let info = self.enter()?;
+        let key = (namespace.to_string(), name.to_string());
+        {
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| Error::RuntimeUnavailable)?;
+            if let Some(&id) = state.class_cache.get(&key) {
+                if state.classes.contains_key(&id) {
+                    return Ok(Class(NonZeroUsize::new(id).ok_or(Error::ClassNotFound)?));
+                }
+            }
+        }
+        let catalog = self.catalog(&info);
+        let resolved = self
+            .locator
+            .resolve_shape(&catalog, namespace, name, fields, ctor)
+            .map_err(|error| {
+                self.set_diagnostic(error.to_string());
+                error.runtime_error()
+            })?;
+        let class = self.intern_class_ptr(
+            resolved.klass,
+            Some(namespace.to_string()),
+            Some(name.to_string()),
+        )?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| Error::RuntimeUnavailable)?;
+        state.class_cache.insert(key, class.0.get());
+        Ok(class)
+    }
+
+    fn field_target_class(&self, class: Class, name: &str) -> Result<Class> {
+        let _info = self.enter()?;
+        let record = self.class_record(class)?;
+        let field = find_field_in_chain(&self.api, record.klass, name)?;
+        // SAFETY: `field` is a metadata pointer returned by il2cpp for this class.
+        let ty = unsafe { (self.api.field_get_type)(field) };
+        if ty.is_null() {
+            return Err(Error::FieldNotFound);
+        }
+        // SAFETY: metadata type pointer from the field.
+        let kind = TypeKind::from_il2cpp(unsafe { (self.api.type_get_type)(ty) });
+        // SAFETY: metadata type pointer from the field.
+        let mut target = unsafe { (self.api.class_from_il2cpp_type)(ty) } as usize;
+        if target == 0 {
+            return Err(Error::Unsupported);
+        }
+        if matches!(kind, TypeKind::Array | TypeKind::SzArray) {
+            let element = self
+                .api
+                .class_get_element_class
+                .ok_or(Error::Unsupported)?;
+            // SAFETY: array class metadata pointer.
+            let elem = unsafe { element(target as *mut c_void) } as usize;
+            if elem == 0 {
+                return Err(Error::Unsupported);
+            }
+            target = elem;
+        } else {
+            // SAFETY: class metadata pointer.
+            let class_name =
+                cstr_to_string(unsafe { (self.api.class_get_name)(target as *mut c_void) })
+                    .unwrap_or_default();
+            if class_name.starts_with("List`1") || class_name.starts_with("IList`1") {
+                // List<T> stores its elements in `T[] _items`; the array's
+                // element class is available through the public il2cpp API on
+                // every build, independent of inflated generic method views.
+                let items = find_field_in_chain(&self.api, target, "_items")
+                    .map_err(|_| Error::Unsupported)?;
+                // SAFETY: field metadata pointer returned by il2cpp.
+                let items_type = unsafe { (self.api.field_get_type)(items) };
+                if items_type.is_null() {
+                    return Err(Error::Unsupported);
+                }
+                // SAFETY: field type pointer.
+                let items_class =
+                    unsafe { (self.api.class_from_il2cpp_type)(items_type) } as usize;
+                if items_class == 0 {
+                    return Err(Error::Unsupported);
+                }
+                let element = self
+                    .api
+                    .class_get_element_class
+                    .ok_or(Error::Unsupported)?;
+                // SAFETY: array class metadata pointer.
+                let elem = unsafe { element(items_class as *mut c_void) } as usize;
+                if elem == 0 {
+                    return Err(Error::Unsupported);
+                }
+                target = elem;
+            }
+        }
+        self.intern_class_ptr(target, None, None)
+    }
+
+    fn base_class(&self, class: Class) -> Result<Option<Class>> {
+        let _ = self.enter()?;
+        let record = self.class_record(class)?;
+        // SAFETY: metadata class pointer.
+        let parent = unsafe { (self.api.class_get_parent)(record.klass as *mut c_void) };
+        if parent.is_null() {
+            Ok(None)
+        } else {
+            Ok(Some(self.intern_class_ptr(parent as usize, None, None)?))
+        }
+    }
+
+    fn locate_class_with_ctor_param(&self, parameter: Class) -> Result<Class> {
+        let info = self.enter()?;
+        let parameter = self.class_record(parameter)?.klass;
+        let catalog = self.catalog(&info);
+        let images = catalog.images().map_err(|_| Error::StructuralUnavailable)?;
+        let mut found = Vec::new();
+        for image in images {
+            let count = catalog
+                .image_class_count(image)
+                .map_err(|_| Error::StructuralUnavailable)?;
+            if count > MAX_IMAGE_CLASSES {
+                return Err(Error::StructuralLimit);
+            }
+            for index in 0..count {
+                let Some(klass) = catalog
+                    .image_class_at(image, index)
+                    .map_err(|_| Error::StructuralUnavailable)?
+                else {
+                    continue;
+                };
+                if klass == 0 {
+                    continue;
+                }
+                let methods = catalog
+                    .class_methods(klass)
+                    .map_err(|_| Error::StructuralUnavailable)?;
+                let matched = methods.iter().any(|method| {
+                    method.name.as_deref() == Some(".ctor")
+                        && method.params.len() == 1
+                        && method.params[0].class == Some(parameter)
+                        && method.returns.kind == TypeKind::Void
+                });
+                if matched {
+                    found.push(klass);
+                    if found.len() > 1 {
+                        return Err(Error::ClassAmbiguous);
+                    }
+                }
+            }
+        }
+        let Some(klass) = found.pop() else {
+            return Err(Error::ClassNotFound);
+        };
+        self.intern_class_ptr(klass, None, None)
+    }
+
     fn method(
         &self,
         class: Class,
@@ -2825,11 +3005,7 @@ pub(super) fn bind() -> Result<Arc<dyn Runtime>> {
     let init = InitSource::for_process(&api, readiness)?;
     let ga_sha256 =
         parse_hex32(&resolved.identity.ga_sha256).ok_or(Error::RuntimeUnavailable)?;
-    let locator = Locator::new(
-        resolved.identity.ga_sha256.clone(),
-        members::embedded_alias_table().cloned(),
-        members::embedded_structural_hints().cloned(),
-    );
+    let locator = Locator::new(members::embedded_structural_hints().cloned());
     let bound = Bound {
         api,
         ga_sha256,
@@ -2860,7 +3036,7 @@ pub(super) fn test_unready_bound() -> Bound {
         init: InitSource::Observer(init),
         readiness: Mutex::new(Stage::Waiting),
         wait_lock: Mutex::new(()),
-        locator: Locator::new("unbound".to_string(), None, None),
+        locator: Locator::new(None),
         state: Mutex::new(State::new()),
         field_lock: Mutex::new(()),
         last_diagnostic: Mutex::new(String::new()),

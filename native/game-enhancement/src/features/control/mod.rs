@@ -54,6 +54,12 @@ impl Stats {
         }
     }
 
+    fn clear(&self) {
+        if let Ok(mut error) = self.error.lock() {
+            *error = None;
+        }
+    }
+
     fn report(&self, receipt: &mut Receipt) {
         receipt.hits = self.hits.load(Ordering::Relaxed);
         if receipt.error.is_none() {
