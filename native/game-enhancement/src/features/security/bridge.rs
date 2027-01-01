@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 // Canonical class keys (namespace + member name). The runtime resolves exact
-// names, audited build aliases and structural hints for these keys.
+// names, build-bound aliases and structural hints for these keys.
 pub(crate) const ANALYTICS: &str = "Server.MirrorDungeonInputAnalytics";
 pub(crate) const SUB_ACCOUNT_LOG: &str = "Server.ReqPacket_SubAccountLog";
 pub(crate) const EXIT_MIRROR: &str = "Server.ReqPacket_ExitMirrorDungeonMapNode";
@@ -39,10 +39,10 @@ pub(crate) const RPG_COMMAND: &str = "Server.HttpChapter10RPGUpdateSaveDataComma
 pub(crate) const SPEED_HACK: &str = "Security.SpeedHackHandler";
 
 // Current-build fallbacks for renamed classes that are not covered by the
-// audited alias/structural tables in `crates/game-enhancement/data`. They are
-// only consulted after the canonical name fails and fail closed on other
-// builds. Keeping them here preserves the file ownership of this task; moving
-// them into `aliases.json` (the proper long-term home) is a pure data change.
+// alias/structural tables in `crates/game-enhancement/data`. They are only
+// consulted after the canonical name fails. Keeping them here preserves the
+// file ownership of this task; moving them into `aliases.json` (the proper
+// long-term home) is a pure data change.
 const CLASS_FALLBACKS: &[(&str, &str, &str)] = &[
     ("Server.DungeonEgoFormat", "", "PPADAMOGIAC"),
     ("Server.RailwayUnitSinFormat", "", "KKLIGNKKCIN"),

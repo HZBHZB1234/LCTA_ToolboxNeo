@@ -2792,13 +2792,7 @@ pub(super) fn bind() -> Result<Arc<dyn Runtime>> {
     let ga_bytes = read_image(&ga_path)?;
     let up_bytes = read_image(&up_path)?;
     let canonical = exports::canonical_names().map_err(|_| Error::RuntimeUnavailable)?;
-    let resolved = exports::resolve(
-        &ga_bytes,
-        &up_bytes,
-        &canonical,
-        exports::audited_builds(),
-    )
-    .map_err(|error| {
+    let resolved = exports::resolve(&ga_bytes, &up_bytes, &canonical).map_err(|error| {
         super::record_diagnostic(error.to_string());
         Error::RuntimeUnavailable
     })?;

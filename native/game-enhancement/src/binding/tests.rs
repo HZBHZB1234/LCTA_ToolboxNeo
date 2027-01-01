@@ -1,5 +1,5 @@
 use super::*;
-use super::exports::{self, AuditedBuild, ResolveError, Strategy};
+use super::exports::{self, ResolveError, Strategy};
 use super::pe::{PeError, PeImage};
 use crate::members;
 use crate::runtime::*;
@@ -176,56 +176,12 @@ fn ga_exports(names: &[String]) -> Vec<(String, Target)> {
         .collect()
 }
 
-fn leak(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
-}
-
-fn audit_for(
-    ga: &[u8],
-    up: &[u8],
-    canonical: &[String],
-    strategy: Strategy,
-    expected_actual: &[String],
-) -> AuditedBuild {
-    audit_custom(ga, up, canonical, strategy, expected_actual, 234, 234)
-}
-
-fn audit_custom(
-    ga: &[u8],
-    up: &[u8],
-    canonical: &[String],
-    strategy: Strategy,
-    expected_actual: &[String],
-    export_count: u32,
-    unique_rva_count: u32,
-) -> AuditedBuild {
-    let pairing = match strategy {
-        Strategy::Standard => exports::pairing_digest(canonical, canonical),
-        Strategy::OrderedLea => exports::pairing_digest(canonical, expected_actual),
-    };
-    AuditedBuild {
-        ga_sha256: leak(exports::sha256_hex(ga)),
-        up_sha256: leak(exports::sha256_hex(up)),
-        canonical_sha256: leak(exports::canonical_digest(canonical)),
-        parser_version: exports::PARSER_VERSION,
-        strategy,
-        pairing_digest: leak(pairing),
-        export_count,
-        unique_rva_count,
-        string_count: 234,
-        unique_string_count: 234,
-        reference_count: 234,
-        unique_reference_count: 234,
-    }
-}
-
-fn renamed_fixture() -> (Vec<u8>, Vec<String>, Vec<u8>, Vec<String>, AuditedBuild) {
+fn renamed_fixture() -> (Vec<u8>, Vec<String>, Vec<u8>, Vec<String>) {
     let canonical = exports::canonical_names().unwrap();
     let actual: Vec<String> = (0..canonical.len()).map(obfuscated).collect();
     let ga = build_pe(&[], &[], Some(&ga_exports(&actual)));
     let up = build_up(&actual);
-    let audit = audit_for(&ga, &up, &canonical, Strategy::OrderedLea, &actual);
-    (ga, canonical, up, actual, audit)
+    (ga, canonical, up, actual)
 }
 
 #[test]
@@ -236,24 +192,14 @@ fn canonical_baseline_matches_reference() {
         exports::canonical_digest(&names),
         "12cda5aa53e00eef162e24ff9fb78f472cf16c1a29b0015d4e7ee027ed17d8c5"
     );
-    let audited = exports::audited_builds();
-    assert_eq!(audited.len(), 1);
-    assert_eq!(audited[0].canonical_sha256, exports::canonical_digest(&names));
-    assert_eq!(
-        audited[0].pairing_digest,
-        "dced45fba7f3c175435e99cc1e921cb780567a41a18679d9ea58bac1a8f32801"
-    );
-    assert_eq!(audited[0].export_count, 251);
-    assert_eq!(audited[0].unique_rva_count, 224);
 }
 
 #[test]
-fn standard_passthrough_is_audited() {
+fn standard_passthrough_resolves() {
     let canonical = exports::canonical_names().unwrap();
     let ga = build_pe(&[], &[], Some(&ga_exports(&canonical)));
     let up = build_pe(&[], &[], None);
-    let audit = audit_for(&ga, &up, &canonical, Strategy::Standard, &canonical);
-    let resolved = exports::resolve(&ga, &up, &canonical, &[audit]).unwrap();
+    let resolved = exports::resolve(&ga, &up, &canonical).unwrap();
     assert_eq!(resolved.identity.strategy, Strategy::Standard);
     assert_eq!(resolved.identity.export_count, 234);
     assert_eq!(resolved.mapping.len(), 234);
@@ -262,8 +208,8 @@ fn standard_passthrough_is_audited() {
 
 #[test]
 fn renamed_ordered_lea_pairs_and_verifies() {
-    let (ga, canonical, up, actual, audit) = renamed_fixture();
-    let resolved = exports::resolve(&ga, &up, &canonical, &[audit]).unwrap();
+    let (ga, canonical, up, actual) = renamed_fixture();
+    let resolved = exports::resolve(&ga, &up, &canonical).unwrap();
     assert_eq!(resolved.identity.strategy, Strategy::OrderedLea);
     assert_eq!(resolved.identity.export_count, 234);
     assert_eq!(resolved.identity.unique_rva_count, 234);
@@ -279,66 +225,37 @@ fn renamed_ordered_lea_pairs_and_verifies() {
 }
 
 #[test]
-fn equal_length_reorder_is_rejected_by_pairing_digest() {
-    let (ga, canonical, _up, actual, _audit) = renamed_fixture();
-    let mut swapped = actual.clone();
-    swapped.swap(10, 11);
-    let up = build_up(&swapped);
-    let audit = audit_for(&ga, &up, &canonical, Strategy::OrderedLea, &actual);
-    let err = exports::resolve(&ga, &up, &canonical, &[audit]).unwrap_err();
-    assert!(matches!(err, ResolveError::PairingDigestMismatch { .. }), "{err:?}");
-    assert!(err.to_string().contains("digest"));
-}
-
-#[test]
-fn unknown_build_and_count_mismatches_fail_closed() {
-    let (ga, canonical, up, _actual, audit) = renamed_fixture();
-    assert_eq!(
-        exports::resolve(&ga, &up, &canonical, &[]).unwrap_err(),
-        ResolveError::BuildUnknown
+fn unregistered_build_resolves_without_fingerprint_gate() {
+    let (ga, canonical, up, actual) = renamed_fixture();
+    let changed = build_pe(&[0x90], &[], Some(&ga_exports(&actual)));
+    assert_ne!(
+        exports::sha256_hex(&ga),
+        exports::sha256_hex(&changed),
+        "fixture must have a different image fingerprint"
     );
-    let wrong_exports = audit_for(&ga, &up, &canonical, Strategy::OrderedLea, &_actual);
-    let mut wrong_exports = wrong_exports;
-    wrong_exports.export_count = 251;
-    assert_eq!(
-        exports::resolve(&ga, &up, &canonical, &[wrong_exports]).unwrap_err(),
-        ResolveError::ExportCountMismatch {
-            expected: 251,
-            actual: 234
-        }
-    );
-    let mut wrong_rva = audit;
-    wrong_rva.unique_rva_count = 224;
-    assert_eq!(
-        exports::resolve(&ga, &up, &canonical, &[wrong_rva]).unwrap_err(),
-        ResolveError::UniqueRvaMismatch {
-            expected: 224,
-            actual: 234
-        }
-    );
+    let resolved = exports::resolve(&changed, &up, &canonical).unwrap();
+    assert_eq!(resolved.identity.strategy, Strategy::OrderedLea);
+    assert_eq!(resolved.mapping["il2cpp_init"].actual, actual[0]);
 }
 
 #[test]
 fn structural_reference_errors_are_specific() {
-    let (ga, canonical, _up, actual, _audit) = renamed_fixture();
+    let (ga, canonical, _up, actual) = renamed_fixture();
 
     let mut bad = actual.clone();
     bad[233] = actual[0].clone();
     let up = build_up(&bad);
-    let audit = audit_for(&ga, &up, &canonical, Strategy::OrderedLea, &actual);
-    let err = exports::resolve(&ga, &up, &canonical, &[audit]).unwrap_err();
+    let err = exports::resolve(&ga, &up, &canonical).unwrap_err();
     assert!(matches!(err, ResolveError::DuplicateReference { .. }), "{err:?}");
 
     let up = build_up(&actual[..233]);
-    let audit = audit_for(&ga, &up, &canonical, Strategy::OrderedLea, &actual);
-    let err = exports::resolve(&ga, &up, &canonical, &[audit]).unwrap_err();
+    let err = exports::resolve(&ga, &up, &canonical).unwrap_err();
     assert!(matches!(err, ResolveError::MissingReference { .. }), "{err:?}");
 
     let mut twice = actual.clone();
     twice.extend(actual.iter().cloned());
     let up = build_up(&twice);
-    let audit = audit_for(&ga, &up, &canonical, Strategy::OrderedLea, &actual);
-    let err = exports::resolve(&ga, &up, &canonical, &[audit]).unwrap_err();
+    let err = exports::resolve(&ga, &up, &canonical).unwrap_err();
     assert!(matches!(err, ResolveError::MultipleCandidates { .. }), "{err:?}");
 
     let mut exports: Vec<String> = actual.clone();
@@ -347,8 +264,7 @@ fn structural_reference_errors_are_specific() {
     let mut refs = actual.clone();
     refs.push("symExtra".into());
     let up = build_up(&refs);
-    let audit = audit_for(&ga_extra, &up, &canonical, Strategy::OrderedLea, &actual);
-    let err = exports::resolve(&ga_extra, &up, &canonical, &[audit]).unwrap_err();
+    let err = exports::resolve(&ga_extra, &up, &canonical).unwrap_err();
     assert!(matches!(err, ResolveError::ReferenceOutOfBounds { .. }), "{err:?}");
 }
 
@@ -361,7 +277,7 @@ fn mixed_and_forwarded_tables_are_rejected() {
     }
     let ga = build_pe(&[], &[], Some(&ga_exports(&names)));
     let up = build_pe(&[], &[], None);
-    let err = exports::resolve(&ga, &up, &canonical, &[]).unwrap_err();
+    let err = exports::resolve(&ga, &up, &canonical).unwrap_err();
     assert!(matches!(
         err,
         ResolveError::MixedStandard {
@@ -374,7 +290,7 @@ fn mixed_and_forwarded_tables_are_rejected() {
     let mut list: Vec<(String, Target)> = (0..234).map(|i| (obfuscated(i), Target::Rva(TEXT_RVA))).collect();
     list[0] = ("il2cpp_init".into(), Target::Forward("KERNEL32.Sleep".into()));
     let ga = build_pe(&[], &[], Some(&list));
-    let err = exports::resolve(&ga, &up, &canonical, &[]).unwrap_err();
+    let err = exports::resolve(&ga, &up, &canonical).unwrap_err();
     assert_eq!(err, ResolveError::ForwardedCanonical("il2cpp_init".into()));
 }
 
@@ -384,10 +300,10 @@ fn invalid_images_and_duplicate_exports_are_rejected_without_panics() {
     let ga = build_pe(&[], &[], Some(&ga_exports(&canonical)));
     let up = build_pe(&[], &[], None);
     for bad in [b"MZ".as_slice(), b"not a pe".as_slice(), &ga[..ga.len() / 2]] {
-        let err = exports::resolve(bad, &up, &canonical, &[]).unwrap_err();
+        let err = exports::resolve(bad, &up, &canonical).unwrap_err();
         assert!(matches!(err, ResolveError::InvalidImage(_)), "{err:?}");
     }
-    let err = exports::resolve(&ga, b"garbage", &canonical, &[]).unwrap_err();
+    let err = exports::resolve(&ga, b"garbage", &canonical).unwrap_err();
     assert!(matches!(err, ResolveError::InvalidImage(_)), "{err:?}");
 
     let mut dup = ga_exports(&canonical);
@@ -439,7 +355,7 @@ fn bind_fails_in_process_without_game_modules() {
 }
 
 #[test]
-fn sha256_known_game_digest_shape() {
+fn canonical_baseline_parses_and_rejects_invalid_names() {
     let canonical = exports::canonical_names().unwrap();
     assert_eq!(exports::parse_canonical("il2cpp_a\nil2cpp_b\n").unwrap().len(), 2);
     assert!(exports::parse_canonical("bad name\n").is_err());
@@ -455,11 +371,7 @@ mod bound_pure {
 
     #[test]
     fn parse_hex_and_normalize_are_strict() {
-        assert_eq!(
-            parse_hex32("b3ceb74b9b349d691272f5b8456aac02eaea2859c9dd50c7720bac4905ea59a1")
-                .unwrap()[0],
-            0xb3
-        );
+        assert_eq!(parse_hex32(&"ab".repeat(32)).unwrap()[0], 0xab);
         assert!(parse_hex32("zz").is_none());
         assert!(parse_hex32(&"0".repeat(63)).is_none());
         assert_eq!(normalize_assembly(" Assembly-CSharp.DLL "), "assembly-csharp");
@@ -540,29 +452,24 @@ mod bound_pure {
 
 #[test]
 #[ignore = "reads the installed game files; run manually for build verification"]
-fn local_game_exports_match_audit_record() {
+fn local_game_exports_resolve() {
     let dir = std::env::var("LCTA_GAME_DIR").unwrap_or_else(|_| {
         r"C:\Program Files (x86)\Steam\steamapps\common\Limbus Company".to_string()
     });
     let ga = std::fs::read(std::path::Path::new(&dir).join("GameAssembly.dll")).unwrap();
     let up = std::fs::read(std::path::Path::new(&dir).join("UnityPlayer.dll")).unwrap();
     let canonical = exports::canonical_names().unwrap();
-    let resolved = exports::resolve(&ga, &up, &canonical, exports::audited_builds()).unwrap();
-    assert_eq!(resolved.identity.strategy, Strategy::OrderedLea);
-    assert_eq!(resolved.identity.export_count, 251);
-    assert_eq!(resolved.identity.unique_rva_count, 224);
-    assert_eq!(resolved.identity.canonical_count, 234);
-    assert_eq!(resolved.identity.string_count, 234);
-    assert_eq!(resolved.identity.unique_string_count, 234);
-    assert_eq!(resolved.identity.reference_count, 234);
-    assert_eq!(resolved.identity.unique_reference_count, 234);
-    assert_eq!(
-        resolved.identity.pairing_digest,
-        "dced45fba7f3c175435e99cc1e921cb780567a41a18679d9ea58bac1a8f32801"
-    );
-    assert_eq!(resolved.mapping["il2cpp_init"].actual, "FyWSocdAKlZ");
-    assert_eq!(resolved.mapping["il2cpp_domain_get"].actual, "UQTIvwJLJho");
-    assert!(resolved.mapping.len() == 234);
+    let resolved = exports::resolve(&ga, &up, &canonical).unwrap();
+    assert!(matches!(
+        resolved.identity.strategy,
+        Strategy::OrderedLea | Strategy::Standard
+    ));
+    assert_eq!(resolved.mapping.len(), canonical.len());
+    for name in &canonical {
+        let function = resolved.mapping.get(name).unwrap();
+        assert!(!function.actual.is_empty());
+        assert!(function.rva > 0);
+    }
 }
 
 #[test]

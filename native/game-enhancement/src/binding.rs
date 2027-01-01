@@ -1,9 +1,9 @@
 //! Replacement boundary for the runtime binding.
 //!
 //! `bind()` only succeeds inside a process where both `GameAssembly.dll` and
-//! `UnityPlayer.dll` are already loaded and match an audited build. Binding
-//! never calls any `il2cpp_*` API: it parses the on-disk images, validates the
-//! ordered export pairing against the audited digests and checks the current
+//! `UnityPlayer.dll` are already loaded and expose a structurally valid export
+//! mapping. Binding never calls any `il2cpp_*` API: it parses the on-disk
+//! images, validates the ordered export mapping and checks the current
 //! process's PortableLethe ready event or observes init on independent startup.
 //! Only then may `wait_ready` probe metadata.
 //!

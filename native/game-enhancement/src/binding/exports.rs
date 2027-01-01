@@ -1,19 +1,17 @@
 //! `il2cpp_*` C API export-name resolution for the obfuscated build.
 //!
-//! The canonical baseline is the ordered list of standard names. On the
-//! current build every name is renamed in GameAssembly and UnityPlayer keeps
-//! an ordered sequence of RIP-relative `lea` references to those export name
-//! strings. Pairing is only accepted when both file hashes, the canonical
-//! baseline digest, the structural counts and the complete ordered pairing
-//! digest match an audited build record. Anything else is rejected: no
-//! unverified export is ever handed to the caller.
+//! The canonical baseline is the ordered list of standard names. On a renamed
+//! build every name is replaced in GameAssembly and UnityPlayer keeps an
+//! ordered sequence of RIP-relative `lea` references to those export name
+//! strings. Resolution checks the PE images, export availability, ordering and
+//! uniqueness structurally, without requiring the game files to match a
+//! recorded build fingerprint.
 use super::pe::PeImage;
 use super::sha256;
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
-pub const PARSER_VERSION: u32 = 1;
 pub const GAME_ASSEMBLY: &str = "GameAssembly.dll";
 pub const UNITY_PLAYER: &str = "UnityPlayer.dll";
 pub const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
@@ -26,41 +24,6 @@ pub enum Strategy {
     Standard,
     /// Renamed exports recovered from the ordered LEA table in UnityPlayer.
     OrderedLea,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuditedBuild {
-    pub ga_sha256: &'static str,
-    pub up_sha256: &'static str,
-    pub canonical_sha256: &'static str,
-    pub parser_version: u32,
-    pub strategy: Strategy,
-    pub pairing_digest: &'static str,
-    pub export_count: u32,
-    pub unique_rva_count: u32,
-    pub string_count: u32,
-    pub unique_string_count: u32,
-    pub reference_count: u32,
-    pub unique_reference_count: u32,
-}
-
-/// The audited builds known to this repository. The 2026-12-24 image is the
-/// only build recorded; unknown hashes fail closed as `BuildUnknown`.
-pub fn audited_builds() -> &'static [AuditedBuild] {
-    &[AuditedBuild {
-        ga_sha256: "b3ceb74b9b349d691272f5b8456aac02eaea2859c9dd50c7720bac4905ea59a1",
-        up_sha256: "ea4e1333e9e6bcdad9f3f1d0d1ef23ab23f395daaedde17b0f9b9442f4616080",
-        canonical_sha256: "12cda5aa53e00eef162e24ff9fb78f472cf16c1a29b0015d4e7ee027ed17d8c5",
-        parser_version: PARSER_VERSION,
-        strategy: Strategy::OrderedLea,
-        pairing_digest: "dced45fba7f3c175435e99cc1e921cb780567a41a18679d9ea58bac1a8f32801",
-        export_count: 251,
-        unique_rva_count: 224,
-        string_count: 234,
-        unique_string_count: 234,
-        reference_count: 234,
-        unique_reference_count: 234,
-    }]
 }
 
 /// Parses the embedded canonical baseline. Empty and comment lines are
@@ -134,14 +97,6 @@ pub enum ResolveError {
     MultipleCandidates { references: u32, expected: u32 },
     ReferenceOutOfBounds { references: u32, expected: u32 },
     UnknownReference { name: String },
-    BuildUnknown,
-    ExportCountMismatch { expected: u32, actual: u32 },
-    UniqueRvaMismatch { expected: u32, actual: u32 },
-    StringCountMismatch { expected: u32, actual: u32 },
-    UniqueStringCountMismatch { expected: u32, actual: u32 },
-    ReferenceCountMismatch { expected: u32, actual: u32 },
-    UniqueReferenceCountMismatch { expected: u32, actual: u32 },
-    PairingDigestMismatch { expected: String, actual: String },
 }
 
 impl ResolveError {
@@ -159,14 +114,6 @@ impl ResolveError {
             Self::MultipleCandidates { .. } => "multiple_candidates",
             Self::ReferenceOutOfBounds { .. } => "reference_out_of_bounds",
             Self::UnknownReference { .. } => "unknown_reference",
-            Self::BuildUnknown => "build_unknown",
-            Self::ExportCountMismatch { .. } => "export_count_mismatch",
-            Self::UniqueRvaMismatch { .. } => "unique_rva_mismatch",
-            Self::StringCountMismatch { .. } => "string_count_mismatch",
-            Self::UniqueStringCountMismatch { .. } => "unique_string_count_mismatch",
-            Self::ReferenceCountMismatch { .. } => "reference_count_mismatch",
-            Self::UniqueReferenceCountMismatch { .. } => "unique_reference_count_mismatch",
-            Self::PairingDigestMismatch { .. } => "pairing_digest_mismatch",
         }
     }
 }
@@ -200,31 +147,6 @@ impl fmt::Display for ResolveError {
                 expected,
             } => write!(f, "LEA reference out of bounds: {references}>{expected}"),
             Self::UnknownReference { name } => write!(f, "LEA reference is not an export: {name}"),
-            Self::BuildUnknown => write!(f, "unknown (unaudited) game build"),
-            Self::ExportCountMismatch { expected, actual } => {
-                write!(f, "named export count {actual}, expected {expected}")
-            }
-            Self::UniqueRvaMismatch { expected, actual } => {
-                write!(f, "unique export RVA count {actual}, expected {expected}")
-            }
-            Self::StringCountMismatch { expected, actual } => {
-                write!(f, "UnityPlayer export-name string count {actual}, expected {expected}")
-            }
-            Self::UniqueStringCountMismatch { expected, actual } => {
-                write!(
-                    f,
-                    "UnityPlayer unique export-name string count {actual}, expected {expected}"
-                )
-            }
-            Self::ReferenceCountMismatch { expected, actual } => {
-                write!(f, "ordered LEA reference count {actual}, expected {expected}")
-            }
-            Self::UniqueReferenceCountMismatch { expected, actual } => {
-                write!(f, "unique LEA reference count {actual}, expected {expected}")
-            }
-            Self::PairingDigestMismatch { expected, actual } => {
-                write!(f, "ordered pairing digest mismatch: expected {expected}, actual {actual}")
-            }
         }
     }
 }
@@ -350,30 +272,12 @@ fn scan_ordered_lea(ga: &PeImage<'_>, up: &PeImage<'_>) -> ScanResult {
     }
 }
 
-fn matches_identity(
-    build: &AuditedBuild,
-    ga_sha256: &str,
-    up_sha256: &str,
-    canonical_sha256: &str,
-    parser_version: u32,
-    strategy: Strategy,
-) -> bool {
-    build.parser_version == parser_version
-        && build.strategy == strategy
-        && build.ga_sha256.eq_ignore_ascii_case(ga_sha256)
-        && build.up_sha256.eq_ignore_ascii_case(up_sha256)
-        && build
-            .canonical_sha256
-            .eq_ignore_ascii_case(canonical_sha256)
-}
-
 /// Resolve canonical names to actual GameAssembly exports from the on-disk
 /// image bytes. No code is mapped or executed here.
 pub fn resolve(
     ga_bytes: &[u8],
     up_bytes: &[u8],
     canonical: &[String],
-    audited: &[AuditedBuild],
 ) -> Result<ResolvedExports, ResolveError> {
     if canonical.is_empty() {
         return Err(ResolveError::InvalidCanonical("empty baseline".into()));
@@ -438,40 +342,6 @@ pub fn resolve(
         identity.reference_count = canonical.len() as u32;
         identity.unique_reference_count = canonical.len() as u32;
         identity.pairing_digest = pairing_digest(canonical, canonical);
-        let build = audited
-            .iter()
-            .find(|build| {
-                matches_identity(
-                    build,
-                    &identity.ga_sha256,
-                    &identity.up_sha256,
-                    &identity.canonical_sha256,
-                    PARSER_VERSION,
-                    Strategy::Standard,
-                )
-            })
-            .ok_or(ResolveError::BuildUnknown)?;
-        if build.export_count != identity.export_count {
-            return Err(ResolveError::ExportCountMismatch {
-                expected: build.export_count,
-                actual: identity.export_count,
-            });
-        }
-        if build.unique_rva_count != identity.unique_rva_count {
-            return Err(ResolveError::UniqueRvaMismatch {
-                expected: build.unique_rva_count,
-                actual: identity.unique_rva_count,
-            });
-        }
-        if !build
-            .pairing_digest
-            .eq_ignore_ascii_case(&identity.pairing_digest)
-        {
-            return Err(ResolveError::PairingDigestMismatch {
-                expected: build.pairing_digest.to_owned(),
-                actual: identity.pairing_digest,
-            });
-        }
         return Ok(ResolvedExports { identity, mapping });
     }
     if direct > 0 {
@@ -538,63 +408,5 @@ pub fn resolve(
         );
     }
     identity.pairing_digest = pairing_digest(canonical, &scan.ordered);
-    let build = audited
-        .iter()
-        .find(|build| {
-            matches_identity(
-                build,
-                &identity.ga_sha256,
-                &identity.up_sha256,
-                &identity.canonical_sha256,
-                PARSER_VERSION,
-                Strategy::OrderedLea,
-            )
-        })
-        .ok_or(ResolveError::BuildUnknown)?;
-    if build.export_count != identity.export_count {
-        return Err(ResolveError::ExportCountMismatch {
-            expected: build.export_count,
-            actual: identity.export_count,
-        });
-    }
-    if build.unique_rva_count != identity.unique_rva_count {
-        return Err(ResolveError::UniqueRvaMismatch {
-            expected: build.unique_rva_count,
-            actual: identity.unique_rva_count,
-        });
-    }
-    if build.string_count != identity.string_count {
-        return Err(ResolveError::StringCountMismatch {
-            expected: build.string_count,
-            actual: identity.string_count,
-        });
-    }
-    if build.unique_string_count != identity.unique_string_count {
-        return Err(ResolveError::UniqueStringCountMismatch {
-            expected: build.unique_string_count,
-            actual: identity.unique_string_count,
-        });
-    }
-    if build.reference_count != identity.reference_count {
-        return Err(ResolveError::ReferenceCountMismatch {
-            expected: build.reference_count,
-            actual: identity.reference_count,
-        });
-    }
-    if build.unique_reference_count != identity.unique_reference_count {
-        return Err(ResolveError::UniqueReferenceCountMismatch {
-            expected: build.unique_reference_count,
-            actual: identity.unique_reference_count,
-        });
-    }
-    if !build
-        .pairing_digest
-        .eq_ignore_ascii_case(&identity.pairing_digest)
-    {
-        return Err(ResolveError::PairingDigestMismatch {
-            expected: build.pairing_digest.to_owned(),
-            actual: identity.pairing_digest,
-        });
-    }
     Ok(ResolvedExports { identity, mapping })
 }

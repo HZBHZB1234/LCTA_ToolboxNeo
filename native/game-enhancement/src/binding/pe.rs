@@ -267,8 +267,8 @@ impl<'a> PeImage<'a> {
         self.exports.iter().find(|e| e.name == name)
     }
 
-    /// Unique function RVA count across named, non-forwarded exports. The
-    /// audited 12-24 image has 251 names sharing 224 RVAs (aliases internally).
+    /// Unique function RVA count across named, non-forwarded exports. An
+    /// obfuscated image may share one RVA across several alias export names.
     pub fn unique_function_rvas(&self) -> usize {
         let mut set = std::collections::BTreeSet::new();
         for e in &self.exports {

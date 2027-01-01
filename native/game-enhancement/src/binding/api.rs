@@ -1,4 +1,4 @@
-//! Typed `il2cpp_*` C API table bound from the audited export mapping.
+//! Typed `il2cpp_*` C API table bound from the resolved export mapping.
 //!
 //! Only names present in `il2cpp-api-names.txt` are used. Required entries
 //! must resolve to validated executable addresses; optional entries gate
@@ -183,8 +183,8 @@ fn lookup(map: &BTreeMap<String, usize>, name: &str) -> Result<Option<usize>, Ap
 
 fn required<T: Copy>(map: &BTreeMap<String, usize>, name: &str) -> Result<T, ApiError> {
     let addr = lookup(map, name)?.ok_or_else(|| ApiError::Missing(name.to_owned()))?;
-    // SAFETY: callers only pass addresses produced by the audited export
-    // resolver; the canonical name fixes the physical C signature.
+    // SAFETY: callers only pass addresses produced by the export resolver;
+    // the canonical name fixes the physical C signature.
     Ok(unsafe { std::mem::transmute_copy(&addr) })
 }
 
