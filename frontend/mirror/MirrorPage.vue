@@ -33,6 +33,8 @@ import {
 } from "lucide-vue-next";
 import Modal from "../Modal.vue";
 import GoldenBough from "./GoldenBough.vue";
+import LoginButton from "./LoginButton.vue";
+import { canLogin, providerName, type Provider } from "./providers";
 
 defineProps<{ dark: boolean }>();
 const tabs = ["状态概览", "托管设置", "连接诊断"] as const;
@@ -113,14 +115,7 @@ const signed = computed(
   () => state.value?.phase === "session" || state.value?.phase === "welcome",
 );
 const game = computed(() => state.value?.game);
-const providerName = (id?: string) =>
-  id === "google"
-    ? "Google"
-    : id === "apple"
-      ? "Apple"
-      : id === "steam" || !id
-        ? "Steam"
-        : "未知方式";
+const loginProvider = ref<Provider>("steam");
 const channel = computed(() =>
   providerName(state.value?.pendingProvider || game.value?.auth_provider),
 );
@@ -202,6 +197,8 @@ function open(name: Dialog) {
   }
 }
 function replace(next: Snapshot) {
+  if (next.phase !== "login" || !canLogin(loginProvider.value, next.providers))
+    loginProvider.value = "steam";
   if (
     state.value?.phase !== next.phase ||
     state.value?.account !== next.account
@@ -259,6 +256,10 @@ async function run(action: string, fields: Record<string, unknown> = {}) {
     password.value = repeat.value = "";
   }
 }
+function startLogin() {
+  if (loginProvider.value === "steam") open("Steam 登录");
+  else void run("browser", { provider: loginProvider.value });
+}
 function login(register: boolean) {
   if (register && password.value !== repeat.value) {
     error.value = "两次输入的密码不一致";
@@ -301,17 +302,24 @@ onBeforeUnmount(stop);
   <article class="mirror" :class="{ paper: !dark }" :aria-busy="!!busy">
     <div class="cover">
       <div class="composition">
-        <GoldenBough v-if="dark" :reduced="state?.settings.reduced" />
-        <svg v-else class="watermark" viewBox="0 0 400 400" aria-hidden="true">
-          <g fill="none" stroke="currentColor">
-            <path
-              v-for="i in 15"
-              :key="i"
-              :transform="`rotate(${i * 3 - 24} 200 200)`"
-              d="M200 12 314 200 200 388 86 200Z"
-            />
-          </g>
-        </svg>
+        <div class="artwork">
+          <GoldenBough v-if="dark" :reduced="state?.settings.reduced" />
+          <svg
+            v-else
+            class="watermark"
+            viewBox="0 0 400 400"
+            aria-hidden="true"
+          >
+            <g fill="none" stroke="currentColor">
+              <path
+                v-for="i in 15"
+                :key="i"
+                :transform="`rotate(${i * 3 - 24} 200 200)`"
+                d="M200 12 314 200 200 388 86 200Z"
+              />
+            </g>
+          </svg>
+        </div>
         <div class="identity">
           <div class="wordmark">
             <svg
@@ -387,26 +395,12 @@ onBeforeUnmount(stop);
               取消注册
             </button>
             <template v-else>
-              <button
-                class="primary"
+              <LoginButton
+                v-model="loginProvider"
+                :available="state.providers"
                 :disabled="!!busy"
-                @click="open('Steam 登录')"
-              >
-                <Gamepad2 /> Steam 登录
-              </button>
-              <button
-                v-for="id in ['google', 'apple']"
-                :key="id"
-                :disabled="!!busy || !state.providers?.includes(id)"
-                :title="
-                  state.providers?.includes(id)
-                    ? '在系统浏览器中授权'
-                    : '当前服务暂未开放此方式'
-                "
-                @click="run('browser', { provider: id })"
-              >
-                {{ providerName(id) }} 登录
-              </button>
+                @login="startLogin"
+              />
               <button :disabled="!!busy" @click="open('密码登录')">
                 密码登录
               </button>
@@ -600,7 +594,7 @@ onBeforeUnmount(stop);
             >
               <RefreshCw />更新认证
             </button>
-            <button v-else :disabled="!!busy" @click="open('Steam 登录')">
+            <button v-else :disabled="!!busy" @click="startLogin">
               开始验证
             </button>
           </div>

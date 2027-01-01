@@ -44,6 +44,9 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
               case "init":
               case "diagnose":
                 break;
+              case "refresh":
+                state.providers = ["steam"];
+                break;
               case "preference":
                 state.settings[r.key] = r.on;
                 break;
@@ -177,7 +180,23 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
   };
   await logout();
   await expect(hosting).toBeDisabled();
+  const picker = page.getByRole("button", { name: "选择登录方式" });
+  const menu = page.getByRole("menu", { name: "登录方式" });
+  const option = (name: string) => menu.getByRole("menuitemradio", { name });
+  const steam = page.getByRole("button", { name: "Steam 登录" });
+  await expect(steam).toBeVisible();
+  await expect(menu).toBeHidden();
+  await picker.press("ArrowDown");
+  await expect(option("Steam")).toBeFocused();
+  await expect(option("Steam")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await expect(menu).toBeHidden();
   for (const name of ["Google", "Apple"]) {
+    await picker.click();
+    await option(name).click();
+    await expect(menu).toBeHidden();
+    await expect(page.getByText(/请在系统浏览器中完成/)).toHaveCount(0);
     await click(name + " 登录");
     await expect(
       page.getByText(`请在系统浏览器中完成 ${name} 授权`),
@@ -185,6 +204,24 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
     await click("取消授权");
     await expect(page.getByText(/请在系统浏览器中完成/)).toHaveCount(0);
   }
+  await picker.click();
+  await expect(option("Apple")).toBeChecked();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await click("开始验证");
+  await expect(
+    page.getByText(/请在系统浏览器中完成 Google 授权/),
+  ).toBeVisible();
+  await click("取消授权");
+  await click("刷新状态");
+  await expect(steam).toBeVisible();
+  await picker.click();
+  await expect(option("Google")).toBeDisabled();
+  await expect(option("Apple")).toBeDisabled();
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Steam")).toBeFocused();
+  await page.getByRole("heading", { name: "镜之种" }).click();
+  await expect(menu).toBeHidden();
   await click("Steam 登录");
   await click("使用 Steam 验证");
   await page.getByLabel("账号", { exact: true }).fill("Manager");
