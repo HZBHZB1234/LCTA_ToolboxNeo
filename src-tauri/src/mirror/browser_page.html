@@ -1,53 +1,306 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-provider="__PROVIDER__" data-expires-at="__EXPIRES_AT__">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LCTA Neo · 游戏账号授权</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>游戏账号授权 · __CLIENT__</title>
 <style>
-:root{color-scheme:dark}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101522;color:#e8edf6;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
-main{width:min(440px,92vw);padding:28px 26px;border:1px solid #2b3a55;border-radius:12px;background:#172033}
-h1{margin:0 0 10px;font-size:20px}
-p{margin:0 0 14px;color:#b8c4d8}
-button{display:block;width:100%;min-height:44px;margin:8px 0;border:1px solid #3c4b68;border-radius:8px;background:#393c86;color:#f7f9fc;font:600 15px inherit;cursor:pointer}
-button:disabled{opacity:.55;cursor:default}
-#apple{background:#1b2234}
-#cancel{background:#141b2b;color:#c9d4e6}
-#out{margin-top:12px;padding:12px;border:1px solid #2a3850;border-left:3px solid #decb29;border-radius:6px;background:#0c1220;white-space:pre-wrap;overflow-wrap:anywhere}
-.tip{font-size:12px;color:#8494ab}
+/* 与镜之种 Web 的 visual.css 和 LoginPage.vue 同步。本机页无需加载站点资源。 */
+:root {
+  color-scheme: light;
+  --bg: #f6f6f8;
+  --surface: #fff;
+  --hover: #f0f0f3;
+  --text: #202126;
+  --muted: #565863;
+  --border: #e4e8f0;
+  --accent: #474ec5;
+  --action: #292a30;
+  --action-hover: #42434b;
+  --on-action: #fff;
+  --success: #08775d;
+  --warning: #97510a;
+  --danger: #c23949;
+  --shadow: 0 10px 32px -12px rgb(32 44 83 / 16%), 0 2px 5px rgb(32 44 83 / 5%);
+  --start: #3840b5;
+  --middle: #7639c0;
+  --end: #a33578;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #202023;
+  --surface: #1f1f22;
+  --hover: #2a2a2f;
+  --text: #e6e6e9;
+  --muted: #b6b6c0;
+  --border: #303034;
+  --accent: #bdc1ff;
+  --action: #e6e6ea;
+  --action-hover: #fff;
+  --on-action: #19191b;
+  --success: #6ed7ad;
+  --warning: #edbc7f;
+  --danger: #ff95a0;
+  --shadow: 0 12px 28px rgb(0 0 0 / 24%), 0 0 0 1px var(--border);
+  --start: #91baff;
+  --middle: #bd9bff;
+  --end: #efa2dd;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.6 Outfit, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  height: 62px;
+}
+.wordmark { width: min(156px, 60vw); }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+button:hover { background: var(--hover); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#appearance { min-height: 36px; width: 36px; padding: 0; border: 0; color: var(--muted); }
+#primary { background: var(--action); color: var(--on-action); font-weight: 600; border-color: transparent; }
+#primary:hover { background: var(--action-hover); }
+main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 32px 16px;
+}
+article {
+  width: min(420px, 100%);
+  text-align: center;
+  padding: 32px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.identity {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 20px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+[data-provider="apple"] .google, [data-provider="google"] .apple { display: none; }
+.badge {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+}
+[data-state="success"] .badge { color: var(--success); }
+[data-state="warning"] .badge { color: var(--warning); }
+[data-state="error"] .badge { color: var(--danger); }
+[data-state="cancelled"] .badge { color: var(--muted); }
+h1 { font-size: 20px; line-height: 1.45; margin: 0 0 8px; }
+p { margin: 0; color: var(--muted); text-wrap: balance; }
+.actions { display: grid; gap: 8px; margin-top: 24px; }
+#cancel { color: var(--muted); }
+#primary:not([hidden]) + #cancel { border-color: transparent; }
+footer {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 480px) {
+  header { padding: 0 12px; }
+  article { padding: 28px 20px 22px; }
+  footer { font-size: 12px; gap: 4px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background-color 140ms, transform 140ms; }
+  button:active { transform: scale(.98); }
+  [data-state="pending"] .badge svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+}
 </style>
 </head>
 <body>
+<header>
+  <!-- Web BrandMark 的 Lobster 字标转为轮廓，避免向外部站点请求字体。 -->
+  <svg role="img" aria-label="Seed of Mirror" class="wordmark" viewBox="0 0 5575 1240">
+    <defs>
+      <linearGradient id="ink" gradientUnits="userSpaceOnUse" x2="5200" y2="2100">
+        <stop stop-color="var(--start)"/>
+        <stop offset=".52" stop-color="var(--middle)"/>
+        <stop offset="1" stop-color="var(--end)"/>
+      </linearGradient>
+    </defs>
+    <g fill="url(#ink)">
+      <path d="M34 743Q34 699 52 663Q71 627 102 606Q134 585 172 585Q207 585 231 602Q255 620 261 651Q209 651 178 678Q147 706 147 753Q147 796 173 822Q199 848 242 848Q295 848 330 812Q364 777 364 723Q364 676 338 634Q312 592 260 532Q206 470 178 426Q151 381 151 328Q151 276 180 234Q209 193 260 169Q311 145 375 145Q456 145 504 183Q553 221 553 285Q553 327 532 353Q511 379 477 379Q439 379 416 348Q435 334 446 311Q457 288 457 263Q457 231 438 212Q419 193 386 193Q346 193 320 222Q295 250 295 294Q295 334 318 368Q341 403 390 457Q430 500 454 531Q479 562 496 602Q514 643 514 690Q514 754 478 806Q443 858 382 888Q320 918 245 918Q182 918 134 896Q86 874 60 834Q34 795 34 743Z"/>
+      <path d="M557 747Q557 678 584 595Q611 512 672 452Q733 391 827 391Q937 391 937 487Q937 543 905 590Q873 637 820 666Q767 694 707 698Q705 728 705 738Q705 787 722 804Q739 822 777 822Q831 822 870 797Q908 772 954 721H988Q877 906 713 906Q639 906 598 868Q557 829 557 747ZM860 485Q860 444 835 444Q799 444 764 507Q730 570 715 650Q752 648 786 624Q819 600 840 563Q860 526 860 485Z"/>
+      <path d="M941 747Q941 678 968 595Q995 512 1056 452Q1117 391 1211 391Q1321 391 1321 487Q1321 543 1289 590Q1257 637 1204 666Q1151 694 1091 698Q1089 728 1089 738Q1089 787 1106 804Q1123 822 1161 822Q1215 822 1254 797Q1292 772 1338 721H1372Q1261 906 1097 906Q1023 906 982 868Q941 829 941 747ZM1244 485Q1244 444 1219 444Q1183 444 1148 507Q1114 570 1099 650Q1136 648 1170 624Q1203 600 1224 563Q1244 526 1244 485Z"/>
+      <path d="M1325 745Q1325 671 1354 590Q1384 508 1442 452Q1501 395 1582 395Q1623 395 1643 409Q1663 423 1663 446V450L1712 220L1860 200L1745 740Q1741 755 1741 769Q1741 809 1782 809Q1800 809 1814 803Q1810 853 1778 880Q1747 906 1704 906Q1664 906 1636 886Q1609 865 1600 823Q1540 906 1458 906Q1401 906 1363 867Q1325 828 1325 745ZM1601 737 1605 721 1654 492Q1645 457 1613 457Q1573 457 1541 504Q1509 550 1491 616Q1473 681 1473 731Q1473 781 1488 795Q1502 809 1523 809Q1545 809 1568 790Q1590 771 1601 737Z"/>
+      <path d="M2017 746Q2017 678 2045 595Q2073 512 2135 452Q2197 391 2291 391Q2419 391 2419 551V552Q2422 553 2430 553Q2463 553 2506 536Q2549 518 2584 493L2593 520Q2564 551 2518 572Q2471 594 2416 603Q2408 694 2375 762Q2342 830 2290 867Q2238 904 2177 904Q2103 904 2060 866Q2017 828 2017 746ZM2333 606Q2306 600 2306 564Q2306 523 2337 510Q2335 477 2327 464Q2319 452 2299 452Q2266 452 2235 500Q2204 548 2185 615Q2166 682 2166 733Q2166 781 2177 798Q2188 814 2217 814Q2241 814 2265 786Q2289 759 2307 712Q2325 664 2333 606Z"/>
+      <path d="M2262 1042Q2262 999 2284 971Q2306 943 2341 926Q2376 910 2434 892L2555 321Q2575 225 2626 188Q2676 151 2737 151Q2784 151 2820 182Q2855 212 2855 259Q2855 282 2852 300H2805Q2807 278 2807 273Q2807 257 2796 248Q2785 239 2769 239Q2748 239 2728 258Q2708 276 2699 321L2682 400H2755L2748 440H2674L2559 980Q2539 1077 2490 1114Q2441 1150 2380 1150Q2333 1150 2298 1120Q2262 1089 2262 1042ZM2414 983 2427 925Q2374 943 2346 966Q2317 990 2317 1028Q2317 1040 2329 1050Q2341 1061 2357 1061Q2397 1061 2414 983Z"/>
+      <path d="M3275 213Q3199 238 3158 296Q3116 353 3116 438Q3116 476 3123 490Q3130 504 3130 507Q3023 507 3023 416Q3023 354 3070 292Q3118 229 3192 190Q3267 150 3341 150Q3378 150 3417 164L3394 691L3614 164H3758L3653 900H3509L3573 451L3385 900H3248L3268 449L3101 900H3021Z"/>
+      <path d="M3829 267Q3829 234 3852 210Q3875 187 3908 187Q3941 187 3964 210Q3988 234 3988 267Q3988 300 3964 323Q3941 346 3908 346Q3875 346 3852 323Q3829 300 3829 267ZM3733 786Q3733 761 3741 721L3809 400H3953L3881 740Q3877 755 3877 772Q3877 792 3886 800Q3896 809 3918 809Q3947 809 3972 784Q3997 760 4008 721H4050Q4013 829 3955 868Q3897 906 3840 906Q3792 906 3762 876Q3733 846 3733 786Z"/>
+      <path d="M4076 400H4220L4207 462Q4241 432 4268 416Q4296 400 4328 400Q4360 400 4378 422Q4397 444 4397 475Q4397 504 4378 526Q4359 548 4325 548Q4303 548 4296 538Q4288 527 4284 507Q4281 494 4278 488Q4275 482 4267 482Q4246 482 4232 490Q4217 499 4194 520L4114 900H3970Z"/>
+      <path d="M4452 400H4596L4583 462Q4617 432 4644 416Q4672 400 4704 400Q4736 400 4754 422Q4773 444 4773 475Q4773 504 4754 526Q4735 548 4701 548Q4679 548 4672 538Q4664 527 4660 507Q4657 494 4654 488Q4651 482 4643 482Q4622 482 4608 490Q4593 499 4570 520L4490 900H4346Z"/>
+      <path d="M4746 746Q4746 678 4774 595Q4802 512 4864 452Q4926 391 5020 391Q5148 391 5148 551V552Q5151 553 5159 553Q5192 553 5235 536Q5278 518 5313 493L5322 520Q5293 551 5246 572Q5200 594 5145 603Q5137 694 5104 762Q5071 830 5019 867Q4967 904 4906 904Q4832 904 4789 866Q4746 828 4746 746ZM5062 606Q5035 600 5035 564Q5035 523 5066 510Q5064 477 5056 464Q5048 452 5028 452Q4995 452 4964 500Q4933 548 4914 615Q4895 682 4895 733Q4895 781 4906 798Q4917 814 4946 814Q4970 814 4994 786Q5018 759 5036 712Q5054 664 5062 606Z"/>
+      <path d="M5267 400H5411L5398 462Q5432 432 5460 416Q5487 400 5519 400Q5551 400 5570 422Q5588 444 5588 475Q5588 504 5569 526Q5550 548 5516 548Q5494 548 5486 538Q5479 527 5475 507Q5472 494 5469 488Q5466 482 5458 482Q5437 482 5422 490Q5408 499 5385 520L5305 900H5161Z"/>
+    </g>
+  </svg>
+  <button type="button" id="appearance" aria-label="切换主题">
+    <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path id="theme-icon"/>
+    </svg>
+  </button>
+</header>
 <main>
-<h1>使用 Google 或 Apple 登录《边狱巴士》</h1>
-<p>请在下列方式中选择您绑定游戏所用的账号。登录成功后，镜之种会验证游戏 UID 并绑定到本机客户端；首次绑定后自动化默认保持暂停。</p>
-<button id="google" disabled>使用 Google 账号登录</button>
-<button id="apple" disabled>使用 Apple 账号登录</button>
-<button id="cancel">取消本次授权</button>
-<p id="out" role="status" aria-live="polite">正在加载登录组件…</p>
-<p class="tip">需要浏览器能在关闭本页前完成授权。若未弹出登录窗口，请允许本站弹窗或改用 Chrome / Firefox。</p>
+  <article data-state="pending">
+    <div class="identity" aria-hidden="true">
+      <svg class="google" width="32" height="32" viewBox="0 0 24 24">
+        <path fill="#4285f4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.56c2.08-1.92 3.28-4.74 3.28-8.09Z"/>
+        <path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.56-2.76c-.98.66-2.23 1.05-3.72 1.05a6.6 6.6 0 0 1-6.16-4.55H2.18v2.84A11 11 0 0 0 12 23Z"/>
+        <path fill="#fbbc05" d="M5.84 14.08a6.61 6.61 0 0 1 0-4.16V7.08H2.18a11 11 0 0 0 0 9.84Z"/>
+        <path fill="#ea4335" d="M12 5.37c1.62 0 3.07.56 4.21 1.65l3.15-3.15A10.56 10.56 0 0 0 12 1a11 11 0 0 0-9.82 6.08l3.66 2.84A6.6 6.6 0 0 1 12 5.37Z"/>
+      </svg>
+      <svg class="apple" width="34" height="34" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M16.95 1c.14 1.29-.48 2.63-1.28 3.58-.88 1.02-2.2 1.73-3.47 1.6-.18-1.26.45-2.63 1.25-3.5C14.3 1.71 15.75 1.05 16.95 1ZM20.8 8.3c-1.63.99-2.48 2.43-2.48 4.26 0 2.24 1.35 3.91 3.09 4.59-.4 1.22-1.03 2.45-1.83 3.59-1.06 1.47-1.98 2.26-3.19 2.26-1.46 0-2.07-.92-3.9-.92-1.78 0-2.58.92-3.93.92-1.18 0-2.24-1.07-3.19-2.43-1.74-2.5-2.77-5.38-2.77-7.94 0-3.94 2.6-6.44 5.58-6.44 1.58 0 2.97 1.02 4.03 1.02.99 0 2.66-1.11 4.49-1.11 1.48 0 3.15.71 4.1 2.2Z"/>
+      </svg>
+      <span class="badge">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path id="status-icon"/>
+        </svg>
+      </span>
+    </div>
+    <div role="status" aria-live="polite" aria-atomic="true">
+      <h1>正在准备授权…</h1>
+      <p id="message">正在加载登录组件，请稍候。</p>
+    </div>
+    <div class="actions">
+      <button type="button" id="primary" hidden></button>
+      <button type="button" id="cancel">取消授权</button>
+    </div>
+    <footer>
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+           stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+        <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/>
+      </svg>
+      <span>__CLIENT__</span> · <span>《边狱巴士》账号授权</span>
+    </footer>
+  </article>
 </main>
 <script type="module">
+const root = document.documentElement;
+const system = matchMedia('(prefers-color-scheme: dark)');
+const appearance = document.getElementById('appearance');
+const themes = [
+  ['跟随系统', 'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 17v4M8 21h8'],
+  ['深色', 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z'],
+  ['浅色', 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5']
+];
+let mode = 0;
+function applyTheme() {
+  root.dataset.theme = (mode === 0 ? system.matches : mode === 1) ? 'dark' : 'light';
+  document.getElementById('theme-icon').setAttribute('d', themes[mode][1]);
+  appearance.title = '当前' + themes[mode][0] + '，切换至' + themes[(mode + 1) % themes.length][0];
+  appearance.setAttribute('aria-label', appearance.title);
+}
+appearance.onclick = () => { mode = (mode + 1) % themes.length; applyTheme(); };
+system.addEventListener('change', applyTheme);
+applyTheme();
+
 const bridgeNonce = "__NONCE__";
-const out = document.getElementById('out');
-const buttons = [document.getElementById('google'), document.getElementById('apple')].filter(Boolean);
+const provider = root.dataset.provider;
+const label = provider === 'apple' ? 'Apple' : 'Google';
+document.title = label + ' 授权 · __CLIENT__';
+const expiresAt = Number(root.dataset.expiresAt);
+const article = document.querySelector('article');
+const primary = document.getElementById('primary');
 const cancel = document.getElementById('cancel');
-let auth, signOut, signInWithPopup, googleProvider, appleProvider;
-let terminal = false;
-const messages = {
-  'auth/popup-closed-by-user': '登录弹窗已关闭，可以重新点击登录或取消本次授权。',
-  'auth/cancelled-popup-request': '登录弹窗已取消，可以重新点击登录或取消本次授权。',
-  'auth/popup-blocked': '浏览器拦截了登录弹窗，请允许本站弹窗后重试。',
-  'auth/network-request-failed': '无法连接 Google / Firebase 认证服务，请检查网络后重试。',
-  'auth/unauthorized-domain': '当前页面来源未通过 Firebase 授权域名校验，请确认地址以 localhost 开头。',
-  'auth/operation-not-allowed': '该登录方式尚未在游戏认证服务中开放。',
-  'auth/internal-error': '登录弹窗内部异常（可能被浏览器拦截或第三方 Cookie 受限），请改用 Chrome / Firefox 重试。',
-  'auth/missing-initial-state': '浏览器丢失了登录状态（可能开启了无痕模式），请用普通窗口重试。',
-  'auth/web-storage-unsupported': '浏览器不支持登录所需存储，请改用 Chrome / Firefox 重试。'
+const icons = {
+  pending: 'M21 12a9 9 0 1 1-9-9',
+  success: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6',
+  warning: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v6m0 3v.1',
+  error: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM9 9l6 6m0-6-6 6',
+  cancelled: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12h8'
 };
-function setDisabled(v){ for (const b of buttons) b.disabled = v; }
-async function post(path, values, attempts = 1, timeoutMs = 25000){
+let auth, signOut, signInWithPopup, providerInstance;
+let terminal = false;
+
+function show(state, title, message, action, onClick) {
+  article.dataset.state = state;
+  document.getElementById('status-icon').setAttribute('d', icons[state]);
+  document.querySelector('h1').textContent = title;
+  document.getElementById('message').textContent = message;
+  primary.hidden = !action;
+  primary.textContent = action || '';
+  primary.onclick = onClick || null;
+  cancel.hidden = terminal;
+  primary.parentElement.hidden = terminal && !action;
+}
+
+// 从提交或取消开始，不再接受迟到的弹窗结果，也不再用超时提示覆盖提交结果。
+function stopWaiting() {
+  terminal = true;
+  clearTimeout(expiryTimer);
+}
+function finish(state, title, message) {
+  stopWaiting();
+  show(state, title, message, '关闭页面', () => {
+    window.close();
+    primary.textContent = '请手动关闭此标签页';
+    primary.disabled = true;
+  });
+}
+function expired() {
+  if (terminal) return true;
+  if (Date.now() < expiresAt) return false;
+  finish('warning', '授权已过期', '请返回客户端重新发起登录。');
+  return true;
+}
+const expiryTimer = setTimeout(expired, Math.max(0, expiresAt - Date.now()));
+document.addEventListener('visibilitychange', expired);
+
+async function post(path, values, attempts = 1, timeoutMs = 25000) {
   let last = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const controller = new AbortController();
@@ -71,64 +324,102 @@ async function post(path, values, attempts = 1, timeoutMs = 25000){
   }
   throw last || new Error('bridge_unreachable');
 }
+
 cancel.onclick = async () => {
-  if (terminal) return;
-  terminal = true; setDisabled(true); cancel.disabled = true;
-  if (auth) { try { await signOut(auth); } catch (_) {} }
-  try { await post('cancel', {}, 1, 8000); out.textContent = '本次授权已取消，可关闭此页面。'; }
-  catch (_) { out.textContent = '未能确认客户端收到取消通知（客户端可能已关闭），请返回客户端核对状态。'; }
+  if (expired()) return;
+  stopWaiting();
+  show('pending', '正在取消授权', '请稍候。');
+  try {
+    await post('cancel', {}, 1, 8000);
+    finish('cancelled', '授权已取消', '现在可以关闭此页面。');
+  } catch {
+    finish('warning', '未能确认取消结果', '请返回客户端核对授权状态。');
+  }
 };
-async function startLogin(providerName, providerInstance, label){
-  if (terminal) return;
-  setDisabled(true); out.textContent = '请在 ' + label + ' 页面中完成登录…';
-  let submitted = false;
+
+const retryMessages = {
+  'auth/popup-blocked': '登录窗口被拦截，请点击下方按钮重试。',
+  'auth/popup-closed-by-user': '登录窗口已关闭。你可以重新打开窗口或取消授权。',
+  'auth/cancelled-popup-request': '登录已中断。你可以重试或取消授权。',
+  'auth/network-request-failed': '无法连接认证服务，请检查网络后重试。',
+  'auth/internal-error': '无法打开登录窗口，请检查浏览器的弹窗和 Cookie 设置。'
+};
+const failures = {
+  'auth/unauthorized-domain': '授权页地址无效',
+  'auth/operation-not-allowed': '暂未开放此登录方式',
+  'auth/missing-initial-state': '浏览器丢失了登录状态',
+  'auth/web-storage-unsupported': '浏览器不支持登录所需的存储功能'
+};
+
+async function startLogin() {
+  if (expired()) return;
+  show('pending', '等待 ' + label + ' 授权', '请在弹窗中完成登录，并保持本页打开。');
+  let submitting = false;
   try {
     const result = await signInWithPopup(auth, providerInstance);
-    if (terminal) return;
-    cancel.disabled = true;
+    if (expired()) return;
     const refresh = result.user && result.user.refreshToken;
     if (!refresh) throw new Error('missing_refresh_token');
-    submitted = true;
-    out.textContent = '正在验证游戏身份并绑定，请稍候…';
-    await post('token', {provider: providerName, refresh_token: refresh, email: (result.user && result.user.email) || ''}, 3, 25000);
-    terminal = true;
-    out.textContent = '授权已提交，请关闭此页面并返回客户端确认结果。';
+    submitting = true;
+    stopWaiting();
+    show('pending', '正在提交授权', '请保持本页打开。');
+    await post('token', {provider, refresh_token: refresh, email: result.user.email || ''}, 3, 25000);
+    finish('success', '授权已提交', '请返回客户端确认游戏账号验证结果。');
   } catch (error) {
-    const code = error && typeof error.code === 'string' ? error.code : '';
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || code === 'auth/popup-blocked') {
-      out.textContent = messages[code]; setDisabled(terminal); cancel.disabled = terminal;
+    if (submitting) {
+      finish('warning', '未能确认提交结果', '请返回客户端核对账号状态。');
       return;
     }
-    terminal = true; cancel.disabled = true;
-    const key = code || (error && typeof error.message === 'string' ? error.message.slice(0, 80) : 'unknown');
-    out.textContent = (messages[key] || ('授权未完成（' + key + '），请返回客户端查看状态后重试。'));
-    if (!submitted) { try { await post('cancel', {}, 1, 8000); } catch (_) {} }
+    if (expired()) return;
+    const code = error?.code;
+    if (retryMessages[code]) {
+      show('warning', '继续 ' + label + ' 授权', retryMessages[code], '继续使用 ' + label + ' 登录', startLogin);
+      return;
+    }
+    finish('error', failures[code] || '授权未完成', '请返回客户端重新发起登录。');
+    try { await post('cancel', {}, 1, 8000); } catch {}
   } finally {
-    if (auth) { try { await signOut(auth); } catch (_) {} }
+    try { await signOut(auth); } catch {}
   }
 }
-document.getElementById('google').onclick = () => startLogin('google', googleProvider, 'Google');
-document.getElementById('apple').onclick = () => startLogin('apple', appleProvider, 'Apple');
-try {
-  const [{initializeApp}, sdk] = await Promise.all([
-    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
-    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js')]);
-  ({signOut, signInWithPopup} = sdk);
-  auth = sdk.initializeAuth(initializeApp({
-    apiKey: 'AIzaSyCtQNoTlwMj3eot8ZTkXeU2gOEZoM0cVeE',
-    authDomain: 'limbus-company-33638194.firebaseapp.com',
-    projectId: 'limbus-company-33638194'
-  }), {
-    persistence: sdk.inMemoryPersistence,
-    popupRedirectResolver: sdk.browserPopupRedirectResolver
-  });
-  googleProvider = new sdk.GoogleAuthProvider();
-  appleProvider = new sdk.OAuthProvider('apple.com');
-  appleProvider.addScope('email');
-  if (!terminal) { setDisabled(false); out.textContent = '准备就绪，请选择 Google 或 Apple 账号登录。'; }
-} catch (_) {
-  out.textContent = '登录组件加载失败，请确认网络可以访问认证服务后刷新页面重试。';
+
+async function initialize() {
+  if (expired()) return;
+  if (provider !== 'apple' && provider !== 'google') {
+    finish('error', '登录方式无效', '请返回客户端重新发起登录。');
+    return;
+  }
+  show('pending', '正在准备 ' + label + ' 授权', '正在加载登录组件，请稍候。');
+  try {
+    const [{initializeApp}, sdk] = await Promise.all([
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js')]);
+    ({signOut, signInWithPopup} = sdk);
+    auth = sdk.initializeAuth(initializeApp({
+      apiKey: 'AIzaSyCtQNoTlwMj3eot8ZTkXeU2gOEZoM0cVeE',
+      authDomain: 'limbus-company-33638194.firebaseapp.com',
+      projectId: 'limbus-company-33638194'
+    }), {
+      persistence: sdk.inMemoryPersistence,
+      popupRedirectResolver: sdk.browserPopupRedirectResolver
+    });
+    if (expired()) return;
+    if (provider === 'apple') {
+      providerInstance = new sdk.OAuthProvider('apple.com');
+      providerInstance.addScope('email');
+    } else {
+      providerInstance = new sdk.GoogleAuthProvider();
+    }
+  } catch {
+    if (!expired()) {
+      show('error', '登录组件加载失败', '请检查网络连接后重试。', '重新加载', () => location.reload());
+    }
+    return;
+  }
+  await startLogin();
 }
+
+initialize();
 </script>
 </body>
 </html>

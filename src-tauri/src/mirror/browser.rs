@@ -34,7 +34,9 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
-    pub(super) fn start() -> Result<Self> {
+    fn start(provider: &str, ttl: u64) -> Result<Self> {
+        ensure!(matches!(provider, "google" | "apple"), "不支持的授权方式");
+        let expires_at = stamp() + u128::from(ttl) * 1000;
         let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("无法启动本机授权页")?;
         let port = v4.local_addr().context("无法读取授权页端口")?.port();
         // 浏览器可能把 localhost 解析到 ::1；同一端口的 IPv6 回环能绑定就一并监听。
@@ -46,6 +48,9 @@ impl Bridge {
         let nonce = Arc::new(URL_SAFE_NO_PAD.encode(bytes));
         let page = Arc::new(
             include_str!("browser_page.html")
+                .replace("__CLIENT__", "LCTA Neo")
+                .replace("__PROVIDER__", provider)
+                .replace("__EXPIRES_AT__", &expires_at.to_string())
                 .replace("__NONCE__", &nonce)
                 .into_bytes(),
         );
@@ -384,7 +389,7 @@ impl Client {
             .filter(|n| (1..=60).contains(n))
             .context("授权轮询间隔无效")?;
         let handle = Zeroizing::new(required(&data, "operation")?.to_owned());
-        let bridge = Bridge::start()?;
+        let bridge = Bridge::start(provider, ttl)?;
         let wait = BrowserWait {
             provider: provider.into(),
             handle,
@@ -555,7 +560,7 @@ mod tests {
 
     #[test]
     fn bridge_serves_page_and_accepts_one_token() {
-        let bridge = Bridge::start().unwrap();
+        let bridge = Bridge::start("google", 60).unwrap();
         let url = reqwest::Url::parse(bridge.url()).unwrap();
         let port = url.port().unwrap();
         let page = http(
@@ -564,6 +569,9 @@ mod tests {
         );
         assert!(page.starts_with("HTTP/1.1 200 OK"));
         assert!(!page.contains("__NONCE__"));
+        assert!(page.contains(r#"data-provider="google""#));
+        assert!(page.contains("LCTA Neo"));
+        assert!(!page.contains("__EXPIRES_AT__"));
         let marker = "const bridgeNonce = \"";
         let start = page.find(marker).unwrap() + marker.len();
         let end = start + page[start..].find('"').unwrap();
