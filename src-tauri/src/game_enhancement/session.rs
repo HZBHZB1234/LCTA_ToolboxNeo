@@ -70,6 +70,9 @@ impl Session {
         self.active =
             matches!(self.phase, Phase::Connected | Phase::Paused).then_some(snapshot.active);
         self.feedback = snapshot.feedback;
+        if self.phase == Phase::Failed && self.error.is_none() {
+            self.error = Some(Error::new("runtime_failed", "原生会话失败，请检查回执"));
+        }
     }
 
     pub fn fail(&mut self, e: Error) {

@@ -68,6 +68,7 @@ const reasons: Record<string, string> = {
   attach_timeout: "连接超时，请等游戏启动后重试。",
   init_timeout: "连接超时，请等游戏启动后重试。",
   runtime_failed: "连接失败，请重启游戏后再试。",
+  runtime_unavailable: "连接失败，请重启游戏后再试。",
 };
 export function reason(code: string) {
   if (

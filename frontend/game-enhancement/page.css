@@ -203,6 +203,14 @@
   border-top: 1px solid var(--line);
   margin: 0;
 }
+.ge-failure .ge-error-code {
+  display: inline-block;
+  margin-left: 8px;
+  white-space: nowrap;
+}
+.ge-failure code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
 .ge-connection kbd {
   font:
     12px/1.6 "Segoe UI",

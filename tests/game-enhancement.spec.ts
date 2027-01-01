@@ -477,6 +477,38 @@ test("面板快捷键仅在页面激活且没有弹窗和输入焦点时响应",
   expect(await calls(page, "stop")).toHaveLength(1);
 });
 
+test("连接失败时显示错误码和状态码且不泄露原始消息", async ({ page }) => {
+  const data = snapshot();
+  data.session.phase = "failed";
+  data.session.active = null;
+  data.session.error = {
+    code: "runtime_unavailable",
+    message: "C:\\secret\\native.dll pid 1234",
+    fields: [],
+    status: 6,
+  };
+  await open(page, data);
+  const panel = page.getByRole("region", { name: "游戏连接" });
+  await expect(panel).toContainText("连接失败");
+  await expect(panel).toContainText("错误码");
+  await expect(panel).toContainText("runtime_unavailable");
+  await expect(panel).toContainText("状态码");
+  await expect(panel).toContainText("6");
+  await expect(panel).not.toContainText(/secret|native\.dll|pid 1234/);
+  await page.evaluate(() => {
+    (window as any).data.session.error = {
+      code: "pipe_closed",
+      message: "internal detail",
+      fields: [],
+      status: null,
+    };
+  });
+  await page.getByTitle("刷新", { exact: true }).click();
+  await expect(panel).toContainText("pipe_closed");
+  await expect(panel).not.toContainText("状态码");
+  await expect(panel).not.toContainText("internal detail");
+});
+
 test("等待 PortableLethe 期间可以取消连接，页面不显示事件细节", async ({
   page,
 }) => {

@@ -10,6 +10,7 @@ import {
   TriangleAlert,
 } from "lucide-vue-next";
 import type { Page } from "./bridge";
+import { errorText } from "./options";
 
 const props = defineProps<{
   page: Page;
@@ -34,6 +35,9 @@ const env = computed(() => props.page.environment);
 const hotkey = computed(() => props.page.hotkey);
 const hotkeyFailed = computed(
   () => hotkey.value.enabled && !hotkey.value.registered,
+);
+const failure = computed(() =>
+  session.value.phase === "failed" ? session.value.error : null,
 );
 const phases = {
   notRunning: "游戏未运行",
@@ -155,6 +159,18 @@ function toggle(event: Event, name: "consent" | "hotkey") {
       </div>
       <p>紧急关闭会断开连接并重置修改和安全设置。已执行的操作可能无法撤销。</p>
     </div>
+    <p v-if="failure" class="ge-key-error ge-failure" role="alert">
+      <TriangleAlert />
+      <span>
+        {{ errorText(failure) }}
+        <span class="ge-error-code"
+          >错误码 <code>{{ failure.code }}</code></span
+        >
+        <span v-if="failure.status != null" class="ge-error-code"
+          >状态码 <code>{{ failure.status }}</code></span
+        >
+      </span>
+    </p>
     <p v-if="hotkeyFailed" class="ge-key-error">
       <TriangleAlert />{{
         hotkey.reason?.match(/冲突|占用/)
