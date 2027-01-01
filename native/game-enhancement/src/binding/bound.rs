@@ -2809,18 +2809,6 @@ pub(super) fn bind() -> Result<Arc<dyn Runtime>> {
         if !is_executable_address(address, Some(ga_base)) {
             return Err(Error::RuntimeUnavailable);
         }
-        let offset = ga_image
-            .rva_to_offset(function.rva)
-            .ok_or(Error::RuntimeUnavailable)?;
-        let check = 8usize.min(ga_bytes.len().saturating_sub(offset));
-        if check < 4 {
-            return Err(Error::RuntimeUnavailable);
-        }
-        // SAFETY: VirtualQuery above validated the committed executable page.
-        let live = unsafe { std::slice::from_raw_parts(address as *const u8, check) };
-        if live != &ga_bytes[offset..offset + check] {
-            return Err(Error::RuntimeUnavailable);
-        }
         addresses.insert(name.clone(), address);
     }
     let api = Il2CppApi::bind(&addresses).map_err(|error| {
