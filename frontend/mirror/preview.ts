@@ -25,11 +25,17 @@ const snapshot = {
 
 const mirror = {
   phase: "session",
+  providers: ["steam", "google", "apple"],
+  pendingProvider: "",
+  browser: null as { provider: string } | null,
   account: "Dante",
   uid: "83••••392",
   preview: true,
   game: {
     session_status: "ACTIVE",
+    auth_provider: "steam",
+    can_auto_renew: false,
+    automation_paused: false,
     has_binding: true,
     last_verified_at: new Date().toISOString(),
   },
@@ -51,7 +57,7 @@ const mirror = {
 mockIPC((command, payload) => {
   if (command === "mirror") {
     const { request: r } = payload as {
-      request: { action: string; key: string; on: boolean };
+      request: { action: string; key: string; on: boolean; provider?: string };
     };
     if (r.action === "preference") mirror.settings[r.key] = r.on;
     if (r.action === "disconnect") return null;
@@ -60,15 +66,35 @@ mockIPC((command, payload) => {
       mirror.account = "";
       mirror.uid = "";
     }
+    if (
+      r.action === "browser" &&
+      (r.provider === "apple" || r.provider === "google")
+    ) {
+      mirror.pendingProvider = r.provider;
+      mirror.browser = { provider: r.provider };
+    } else if (r.action === "state" && mirror.browser) {
+      mirror.browser = null;
+      mirror.phase = "register";
+      mirror.uid = "83••••392";
+    }
     if (r.action === "steam") {
+      mirror.pendingProvider = "steam";
       mirror.phase = "register";
       mirror.uid = "83••••392";
     }
     if (r.action === "cancel") {
+      mirror.browser = null;
+      mirror.pendingProvider = "";
       mirror.phase = "login";
       mirror.uid = "";
     }
     if (r.action === "register" || r.action === "password") {
+      if (r.action === "register") {
+        mirror.game.auth_provider = mirror.pendingProvider || "steam";
+        mirror.game.can_auto_renew = mirror.game.auth_provider !== "steam";
+        mirror.game.automation_paused = mirror.game.can_auto_renew;
+      }
+      mirror.pendingProvider = "";
       mirror.phase = r.action === "register" ? "welcome" : "session";
       mirror.account = "Dante";
       mirror.uid = "83••••392";

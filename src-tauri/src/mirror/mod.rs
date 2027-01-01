@@ -14,6 +14,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod api;
+mod browser;
 pub mod desktop;
 mod steam;
 mod store;
@@ -38,6 +39,7 @@ pub enum Request {
     Credentials,
     Diagnose,
     Steam,
+    Browser { provider: String },
     Workbench,
     Finish,
     Logout,
@@ -54,6 +56,8 @@ pub enum Request {
 #[serde(default)]
 struct Game {
     has_binding: bool,
+    auth_provider: Option<String>,
+    can_auto_renew: bool,
     masked_game_uid: Option<String>,
     session_status: Option<String>,
     last_verified_at: Option<String>,
@@ -64,11 +68,21 @@ struct Game {
     pause_reasons: Vec<String>,
 }
 impl Game {
+    fn provider(&self) -> &str {
+        self.auth_provider.as_deref().unwrap_or("steam")
+    }
     fn status(&self) -> &str {
         self.session_status.as_deref().unwrap_or("NONE")
     }
     fn recoverable(&self) -> bool {
         matches!(self.status(), "EXPIRING" | "EXPIRED")
+    }
+    fn can_renew_now(&self) -> bool {
+        self.has_binding
+            && matches!(self.provider(), "google" | "apple")
+            && self.can_auto_renew
+            && self.recoverable()
+            && !self.pause_reasons.iter().any(|r| r == "ADMIN")
     }
     fn can_resume(&self, owned: bool) -> bool {
         self.automation_paused
@@ -88,6 +102,8 @@ struct Client {
     game: Game,
     stale: bool,
     pending: Option<(Zeroizing<String>, String)>,
+    pending_provider: Option<String>,
+    browser: Option<browser::BrowserWait>,
     next_sync: u64,
     closed: Option<Instant>,
     notified: bool,
@@ -110,6 +126,8 @@ impl Client {
             game: Game::default(),
             stale: false,
             pending: None,
+            pending_provider: None,
+            browser: None,
             next_sync: 0,
             closed: None,
             notified: false,
@@ -147,6 +165,8 @@ impl Client {
             .or(self.game.masked_game_uid.as_deref());
         json!({
             "phase": self.phase(), "account": self.account, "uid": uid, "game": self.game,
+            "providers": self.api.providers, "pendingProvider":self.pending_provider,
+            "browser": self.browser.as_ref().map(|b|b.public_state()),
             "stale": self.stale, "connected": self.api.latency.is_some(),
             "latency": self.api.latency, "compatible": self.compatible,
             "running": processes.map(|p|p.0), "steam": processes.map(|p|p.1),
@@ -183,6 +203,8 @@ impl Client {
     }
     fn forget(&mut self) -> Result<()> {
         self.api.forget();
+        self.pending_provider = None;
+        self.browser = None;
         self.pending = None;
         self.account.clear();
         self.game = Game::default();
@@ -241,6 +263,7 @@ impl Client {
     }
     fn login(&mut self, response: &Value) -> Result<()> {
         self.api.install(&self.store, response)?;
+        self.pending_provider = None;
         self.pending = None;
         self.game = Game::default();
         self.account.clear();
@@ -277,15 +300,27 @@ impl Client {
         }
         let signed = self.signed();
         if signed {
+            ensure!(self.game.provider() == "steam", "请使用原绑定方式");
             self.auth()?
         }
         let session = steam::acquire(&mut self.api, interrupt && signed)?;
+        if signed {
+            let proof = self.api.send("/auth/session-proofs", None, None)?;
+            self.api.send(
+                "/me/game-session/refresh",
+                Some(json!({"session_payload":session})),
+                Some(required(&proof["session_proof"], "proof")?),
+            )?;
+            self.sync()?;
+            return self.recovered();
+        }
         if !signed {
             let data = self.challenge("FIRST_BINDING", &session)?;
             let check = &data["verification"];
             if !check["has_binding"].as_bool().context("缺少绑定状态")? {
                 let token =
                     required(check, "binding_token").context("已验证游戏身份，当前未开放注册")?;
+                self.pending_provider = Some("steam".into());
                 self.pending = Some((
                     Zeroizing::new(token.to_owned()),
                     required(check, "masked_game_uid")?.into(),
@@ -328,10 +363,48 @@ impl Client {
         } else {
             "/auth/password-login"
         };
-        let response = self.api.send(path, Some(body), None)?;
-        self.login(&response)
+        let response = match self.api.send(path, Some(body), None) {
+            Err(e)
+                if register
+                    && matches!(
+                        api::code(&e),
+                        "BINDING_CONFLICT"
+                            | "UID_PROOF_UNAVAILABLE"
+                            | "STATE_CONFLICT"
+                            | "FEATURE_NOT_AVAILABLE"
+                            | "BINDING_REQUIRED"
+                    ) =>
+            {
+                self.pending = None;
+                self.pending_provider = None;
+                if matches!(api::code(&e), "FEATURE_NOT_AVAILABLE" | "BINDING_REQUIRED") {
+                    bail!("当前服务暂未开放此方式注册，请稍后重试。");
+                }
+                bail!("本次绑定已失效或账号状态已改变，请用原登录方式重新验证。");
+            }
+            Err(e) if register && api::code(&e) == "VALIDATION_FAILED" => {
+                bail!("请检查注册信息。若账号名已被占用，可换一个名字再试。");
+            }
+            other => other?,
+        };
+        let expected = self.pending_provider.clone();
+        let expected_uid = self.pending.as_ref().map(|(_, uid)| uid.clone());
+        self.login(&response)?;
+        if register && matches!(expected.as_deref(), Some("google" | "apple")) {
+            ensure!(
+                self.game.has_binding
+                    && self.game.auth_provider == expected
+                    && self.game.masked_game_uid == expected_uid
+                    && self.game.automation_paused,
+                "注册已提交，尚未确认绑定和暂停状态，请刷新核对。"
+            );
+        }
+        Ok(())
     }
     fn act(&mut self, request: Request) -> Result<()> {
+        if self.browser.is_some() && !matches!(request, Request::Cancel | Request::State) {
+            bail!("请先完成或取消浏览器授权");
+        }
         match request {
             Request::Init if !self.initialized => self.restore()?,
             Request::State | Request::Init => {}
@@ -346,10 +419,24 @@ impl Client {
                 ensure!(self.phase() == "login", "已登录或正在注册");
                 self.steam(false)?;
             }
-            Request::Cancel => self.pending = None,
+            Request::Browser { provider } => {
+                ensure!(self.phase() == "login", "当前登录状态已改变");
+                self.start_browser(&provider, false)?;
+            }
+            Request::Cancel => {
+                self.cancel_browser()?;
+                self.pending = None;
+                self.pending_provider = None;
+            }
             Request::Reauth { interrupt } => {
                 ensure!(self.signed(), "请先登录");
-                self.steam(interrupt)?;
+                if self.game.provider() == "steam" {
+                    self.steam(interrupt)?;
+                } else if self.game.can_renew_now() {
+                    self.renew_game(interrupt)?;
+                } else {
+                    self.start_browser(&self.game.provider().to_owned(), interrupt)?;
+                }
             }
             Request::Finish => {
                 ensure!(self.phase() == "welcome", "当前无需引导");
@@ -473,6 +560,12 @@ impl Client {
         self.persist_custody()
     }
     fn tick(&mut self) -> Result<()> {
+        if self.browser.is_some() {
+            if let Err(err) = self.poll_browser() {
+                self.error = err.to_string();
+            }
+            return Ok(());
+        }
         if !self.signed() {
             return Ok(());
         }
@@ -524,7 +617,9 @@ impl Client {
             format!("游戏退出满 60 秒后重试（还需 {} 秒）", 60 - stable)
         } else if self.custody["last_failure"] == "Terminal" {
             "请手动更新游戏认证".into()
-        } else if !steam {
+        } else if self.game.provider() != "steam" && !self.game.can_renew_now() {
+            "请在浏览器中重新授权".into()
+        } else if !steam && self.game.provider() == "steam" {
             "等待 Steam 启动".into()
         } else if now() < retry {
             format!("将在 {} 秒后重试", retry.saturating_sub(now()))
@@ -535,7 +630,12 @@ impl Client {
             }
             self.custody["last_attempt_at"] = json!(store::iso(now()));
             self.persist_custody()?;
-            if let Err(e) = self.steam(false) {
+            let renewal = if self.game.provider() == "steam" {
+                self.steam(false)
+            } else {
+                self.renew_game(false)
+            };
+            if let Err(e) = renewal {
                 let count = self.custody["consecutive_failures"]
                     .as_u64()
                     .unwrap_or(0)
@@ -544,7 +644,9 @@ impl Client {
                     "RATE_LIMITED" => "RateLimited",
                     "UID_PROOF_UNAVAILABLE" | "FEATURE_NOT_AVAILABLE" => "ServerCapabilityMissing",
                     "SESSION_REQUIRED" | "SESSION_EXPIRED" => "ReauthRequired",
-                    "BINDING_REQUIRED" | "FORBIDDEN" | "UNAUTHENTICATED" => "Terminal",
+                    "BINDING_REQUIRED" | "BINDING_CONFLICT" | "FORBIDDEN" | "UNAUTHENTICATED" => {
+                        "Terminal"
+                    }
                     _ if e.to_string().contains("Steam") => "SteamUnavailable",
                     _ => "Transient",
                 };

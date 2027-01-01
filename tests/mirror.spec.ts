@@ -7,11 +7,17 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
     const config = { theme: "dark", game: "", source: "au" };
     const state = {
       account: "Dante",
+      providers: ["steam", "google", "apple"],
+      pendingProvider: "",
+      browser: null as { provider: string } | null,
       phase: "session",
       uid: "18••••23",
       game: {
         has_binding: true,
         session_status: "EXPIRED",
+        auth_provider: "steam",
+        can_auto_renew: false,
+        automation_paused: false,
         last_verified_at: "",
       },
       settings: {
@@ -49,6 +55,14 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
                 state.account = "";
                 state.uid = "";
                 break;
+              case "browser":
+                state.browser = { provider: r.provider };
+                break;
+              case "cancel":
+                state.browser = null;
+                state.pendingProvider = "";
+                state.phase = "login";
+                break;
               case "steam":
                 state.phase = "register";
                 state.uid = "11••••33";
@@ -65,6 +79,10 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
                   return { ...state, error: "登录失败" };
                 state.phase = "session";
                 state.account = r.account;
+                state.game.auth_provider = "apple";
+                state.game.session_status = "EXPIRED";
+                state.game.can_auto_renew = true;
+                state.game.automation_paused = true;
                 break;
               case "disconnect":
                 return null;
@@ -159,6 +177,14 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
   };
   await logout();
   await expect(hosting).toBeDisabled();
+  for (const name of ["Google", "Apple"]) {
+    await click(name + " 登录");
+    await expect(
+      page.getByText(`请在系统浏览器中完成 ${name} 授权`),
+    ).toBeVisible();
+    await click("取消授权");
+    await expect(page.getByText(/请在系统浏览器中完成/)).toHaveCount(0);
+  }
   await click("Steam 登录");
   await click("使用 Steam 验证");
   await page.getByLabel("账号", { exact: true }).fill("Manager");
@@ -176,6 +202,13 @@ test("mirror IPC, custody, login and theme changes", async ({ page }) => {
   await expect(password).toHaveValue("");
   await password.fill("test-password");
   await click("登录");
+  await expect(page.getByText("游戏认证 · Apple")).toBeVisible();
+  await expect(page.getByText(/可以直接续期/)).toBeVisible();
+  await click("更新认证");
+  await expect(page.getByText(/使用现有 Apple 授权/)).toBeVisible();
+  await click("立即续期");
+  await expect(page.getByText("有效", { exact: true })).toBeVisible();
+  await expect(page.getByText(/请在系统浏览器中完成/)).toHaveCount(0);
   await click("账号管理");
   await click("注销账号");
   await click("继续注销");

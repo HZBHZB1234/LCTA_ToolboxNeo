@@ -47,7 +47,7 @@ const options = [
     "auto",
     Fingerprint,
     "自动更新登录态",
-    "游戏完全退出满 60 秒后，按需通过 Steam 恢复已过期的认证。",
+    "游戏退出满 60 秒后，按原绑定方式更新过期认证。Google 和 Apple 授权失效时需重新确认。",
   ],
   ["minimize", PanelBottom, "最小化到托盘", "最小化工具箱时隐藏任务栏窗口。"],
   ["start", Zap, "开机自动启动", "登录 Windows 时在后台启动 Neo 和镜之种。"],
@@ -58,8 +58,13 @@ type Snapshot = {
   phase: "login" | "register" | "welcome" | "session";
   account: string;
   uid: string | null;
+  providers?: string[];
+  pendingProvider?: string;
+  browser?: { provider: string } | null;
   game: {
     session_status?: string;
+    auth_provider?: string;
+    can_auto_renew?: boolean;
     last_verified_at?: string;
     has_binding?: boolean;
     automation_paused?: boolean;
@@ -108,6 +113,26 @@ const signed = computed(
   () => state.value?.phase === "session" || state.value?.phase === "welcome",
 );
 const game = computed(() => state.value?.game);
+const providerName = (id?: string) =>
+  id === "google"
+    ? "Google"
+    : id === "apple"
+      ? "Apple"
+      : id === "steam" || !id
+        ? "Steam"
+        : "未知方式";
+const channel = computed(() =>
+  providerName(state.value?.pendingProvider || game.value?.auth_provider),
+);
+const social = computed(() => signed.value && channel.value !== "Steam");
+const canRenewNow = computed(
+  () =>
+    social.value &&
+    game.value?.has_binding &&
+    game.value.can_auto_renew &&
+    ["EXPIRED", "EXPIRING"].includes(game.value.session_status ?? "") &&
+    !game.value.pause_reasons?.includes("ADMIN"),
+);
 const auth = computed(() => {
   if (!signed.value) return "未登录";
   if (state.value?.stale) return "暂不可用";
@@ -319,7 +344,14 @@ onBeforeUnmount(stop);
             ><span v-if="state?.uid">UID {{ state.uid }}</span>
           </div>
           <div class="mirror-actions">
-            <template v-if="signed">
+            <button
+              v-if="state?.browser"
+              :disabled="!!busy"
+              @click="run('cancel')"
+            >
+              取消授权
+            </button>
+            <template v-else-if="signed">
               <a
                 v-if="state?.preview"
                 href="https://som.lcta.top/"
@@ -362,6 +394,19 @@ onBeforeUnmount(stop);
               >
                 <Gamepad2 /> Steam 登录
               </button>
+              <button
+                v-for="id in ['google', 'apple']"
+                :key="id"
+                :disabled="!!busy || !state.providers?.includes(id)"
+                :title="
+                  state.providers?.includes(id)
+                    ? '在系统浏览器中授权'
+                    : '当前服务暂未开放此方式'
+                "
+                @click="run('browser', { provider: id })"
+              >
+                {{ providerName(id) }} 登录
+              </button>
               <button :disabled="!!busy" @click="open('密码登录')">
                 密码登录
               </button>
@@ -400,10 +445,21 @@ onBeforeUnmount(stop);
           <RefreshCw />刷新状态
         </button>
       </div>
-      <p v-if="busy && !dialog" class="mirror-info" role="status">
+      <div
+        v-if="state?.browser"
+        role="status"
+        class="mirror-info browser-confirm"
+      >
+        <LoaderCircle class="spin" />
+        <span
+          >请在系统浏览器中完成
+          {{ providerName(state.browser.provider) }} 授权并返回此页面</span
+        >
+      </div>
+      <p v-else-if="busy && !dialog" class="mirror-info" role="status">
         <LoaderCircle class="spin" />
         {{
-          busy === "steam" || busy === "reauth"
+          busy === "steam" || (busy === "reauth" && !social)
             ? "正在通过 Steam 验证，请勿启动游戏…"
             : "正在同步镜之种… "
         }}
@@ -411,7 +467,7 @@ onBeforeUnmount(stop);
       <p v-else-if="message && !dialog" role="status" class="mirror-info">
         {{ message }}
       </p>
-      <template v-if="state">
+      <template v-if="state && !state.browser">
         <div
           v-if="
             tab === '托管设置' ||
@@ -466,7 +522,7 @@ onBeforeUnmount(stop);
         >
           <h2>创建镜之种账号</h2>
           <p>
-            已验证游戏身份，注册后将绑定此 UID。账号限 3–64
+            已通过 {{ channel }} 验证。每个 UID 只能绑定一种方式。账号限 3–64
             位字母、数字、点、下划线或连字符。
           </p>
           <div class="bar">
@@ -503,11 +559,26 @@ onBeforeUnmount(stop);
           <div class="entry">
             <div class="symbol"><ShieldCheck /></div>
             <div class="grow">
-              <b>游戏认证</b>
+              <b
+                >游戏认证<span v-if="signed"> · {{ channel }}</span></b
+              >
+              <p v-if="social">
+                {{
+                  canRenewNow && game?.automation_paused
+                    ? "可以直接续期，手动暂停的任务会保持暂停"
+                    : game?.can_auto_renew
+                      ? game.automation_paused
+                        ? "已暂停，恢复自动化后可自动续期"
+                        : "认证过期后由服务端自动续期"
+                      : game?.session_status === "ACTIVE"
+                        ? "认证过期后请用原账号重新授权"
+                        : "请用原绑定账号重新授权"
+                }}
+              </p>
               <p>
                 {{
                   !signed
-                    ? "首次使用请退出游戏，完成 Steam 验证后注册。"
+                    ? "首次使用请退出游戏，选择一种方式验证。每个 UID 只能绑定一种方式。"
                     : state.stale
                       ? "暂时无法确认游戏状态，请刷新重试"
                       : game?.session_version_outdated
@@ -607,7 +678,7 @@ onBeforeUnmount(stop);
         class="mirror-login"
         @submit.prevent="login(false)"
       >
-        <p>使用镜之种账号登录。请勿输入 Steam 密码。</p>
+        <p>使用镜之种账号登录。请勿输入 Steam、Google 或 Apple 密码。</p>
         <input
           v-model="account"
           required
@@ -628,7 +699,18 @@ onBeforeUnmount(stop);
         <button class="primary" :disabled="!!busy">登录</button>
       </form>
       <template v-if="dialog === 'Steam 登录' || dialog === '更新游戏认证'">
-        <p>
+        <p v-if="canRenewNow">
+          使用现有
+          {{
+            channel
+          }}
+          授权续期游戏认证，无需再次登录。授权失效后，请用原账号重新授权。
+        </p>
+        <p v-else-if="social">
+          请在系统浏览器中使用原 {{ channel }} 账号授权。镜之种会核对游戏
+          UID，不能切换绑定方式。
+        </p>
+        <p v-else>
           请先登录 Steam
           并退出游戏。验证会短暂显示游戏运行中。使用自动化可能违反游戏条款。
         </p>
@@ -649,7 +731,11 @@ onBeforeUnmount(stop);
             {{
               state?.running && signed
                 ? "仍要更新并中断游戏"
-                : "使用 Steam 验证"
+                : canRenewNow
+                  ? "立即续期"
+                  : social
+                    ? "在浏览器中授权"
+                    : "使用 Steam 验证"
             }}
           </button>
         </div>
@@ -696,7 +782,8 @@ onBeforeUnmount(stop);
       </template>
       <template v-if="dialog === '注销账号'">
         <p>
-          注销会永久删除镜之种服务账号和绑定数据，无法撤销。只想切换客户端时请选择「断开
+          注销会停用账号并清除游戏授权。原 UID
+          可重新注册，服务端保留必要的安全记录。只想切换客户端时请选择「断开
           Neo」。
         </p>
         <button @click="open('确认注销')">继续注销</button>

@@ -12,10 +12,11 @@ impl std::fmt::Display for Fault {
         let s = match self.code.as_str() {
             "UNAUTHENTICATED" | "INVALID_CREDENTIALS" => "账号、密码不正确或登录状态已失效",
             "ACCOUNT_NAME_TAKEN" | "ACCOUNT_NAME_EXISTS" => "账号名已被使用",
-            "BINDING_TOKEN_EXPIRED" | "CHALLENGE_EXPIRED" => "验证已过期，请重新进行 Steam 验证",
+            "BINDING_TOKEN_EXPIRED" | "CHALLENGE_EXPIRED" => "验证已过期，请重新验证游戏身份",
             "VALIDATION_FAILED" => "请检查输入内容后重试",
             "SESSION_EXPIRED" | "SESSION_REQUIRED" => "请更新游戏认证",
             "BINDING_REQUIRED" => "需要先绑定游戏账号",
+            "BINDING_CONFLICT" => "请使用首次绑定的游戏账号和登录方式",
             "SESSION_PROOF_REQUIRED" => "需要重新验证操作",
             "UID_PROOF_UNAVAILABLE" | "FEATURE_NOT_AVAILABLE" => "服务暂未开放此功能",
             "RATE_LIMITED" => "请求过于频繁，请稍后重试",
@@ -52,6 +53,7 @@ pub struct Api {
     pub expiry: u64,
     pub latency: Option<u128>,
     pub invalidate: bool,
+    pub providers: Vec<String>,
 }
 impl Api {
     #[cfg(test)]
@@ -72,6 +74,7 @@ impl Api {
             expiry: 0,
             latency: None,
             invalidate: false,
+            providers: vec!["steam".into()],
         })
     }
     pub fn send(&mut self, path: &str, body: Option<Value>, proof: Option<&str>) -> Result<Value> {
@@ -143,6 +146,15 @@ impl Api {
             semver::Version::parse(env!("CARGO_PKG_VERSION"))? >= required,
             "需要更新工具箱，服务要求客户端 {min} 或更高版本"
         );
+        self.providers = vec!["steam".into()];
+        for id in ["google", "apple"] {
+            if caps["game_auth_providers"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|v| v == id))
+            {
+                self.providers.push(id.into());
+            }
+        }
         self.invalidate = caps["enabled_routes"]
             .as_array()
             .context("服务能力列表无效")?

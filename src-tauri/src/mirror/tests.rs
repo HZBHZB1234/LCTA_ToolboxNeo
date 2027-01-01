@@ -42,11 +42,23 @@ fn fixture(client: &mut Client, steps: Vec<(&'static str, Value)>) -> thread::Jo
                     "old-refresh"
                 );
             }
-            if request == "POST /me/delete" {
+            if matches!(request, "POST /me/delete" | "POST /me/game-session/renew") {
                 assert!(headers.contains("x-session-proof: test-proof"));
             }
+            if request == "POST /auth/game/complete" {
+                let body = serde_json::from_slice::<Value>(&payload).unwrap();
+                assert_eq!(body["operation"], "private-handle");
+                assert_eq!(body["refresh_token"], "test-refresh");
+                assert!(matches!(body["provider"].as_str(), Some("google" | "apple")));
+                assert!(!headers.contains("authorization: bearer test-access"));
+            }
+            let status = if body.get("error").is_some() {
+                "409 Conflict"
+            } else {
+                "200 OK"
+            };
             let data = body.to_string();
-            write!(stream,"HTTP/1.1 200 OK\r\nX-Request-Id: test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
+            write!(stream,"HTTP/1.1 {status}\r\nX-Request-Id: test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
         }
     })
 }
@@ -216,4 +228,170 @@ fn only_resume_owned_pauses_and_respect_backoff() {
     assert!(!g.recoverable() && !g.can_resume(true));
     let state = json!({"last_attempt_at":store::iso(1000),"consecutive_failures":2,"last_failure":"SteamUnavailable"});
     assert_eq!(retry_at(&state), 1900);
+}
+
+#[test]
+fn browser_registration_keeps_grants_out_of_webview_and_renews() -> Result<()> {
+    for provider in ["google", "apple"] {
+        let tmp = tempfile::tempdir()?;
+        let mut client = Client::new(store::Store::sandbox(tmp.path().into()))?;
+        let mut caps = caps();
+        caps["game_auth_providers"] = json!(["steam", "google", "apple"]);
+        let mut bound = me();
+        let game = &mut bound["me"]["game_account"];
+        game["auth_provider"] = json!(provider);
+        game["can_auto_renew"] = json!(true);
+        game["automation_paused"] = json!(true);
+        game["pause_reasons"] = json!(["USER"]);
+        let server = fixture(
+            &mut client,
+            vec![
+                ("GET /capabilities", caps),
+                (
+                    "POST /auth/game/start",
+                    json!({"operation":"private-handle","provider":provider,"expires_in":600,"interval":2}),
+                ),
+                (
+                    "POST /auth/game/complete",
+                    json!({"status":"register","binding_token":"private-registration","masked_game_uid":"10***89"}),
+                ),
+                ("POST /accounts/complete-binding", pair("private-service")),
+                ("GET /me", bound.clone()),
+                (
+                    "POST /auth/session-proofs",
+                    json!({"session_proof":{"proof":"test-proof"}}),
+                ),
+                ("POST /me/game-session/renew", json!({"status":"renewed"})),
+                ("GET /me", bound),
+            ],
+        );
+        client.act(Request::Init)?;
+        client.start_browser(provider, false)?;
+        let public = client.state().to_string();
+        assert_eq!(client.state()["browser"]["provider"], provider);
+        assert!(!public.contains("private-handle") && !public.contains("localhost"));
+        assert!(client.act(Request::Steam).is_err());
+        client.browser.as_ref().unwrap().submit_for_test("test-refresh");
+        client.tick()?;
+        assert_eq!(client.phase(), "register");
+        assert!(!client.state().to_string().contains("private-registration"));
+        client.act(Request::Register {
+            account: "Example".into(),
+            password: "test-password".into(),
+        })?;
+        assert_eq!(client.game.provider(), provider);
+        client.game.session_status = Some("EXPIRED".into());
+        client.act(Request::Reauth { interrupt: true })?;
+        assert_eq!(client.game.status(), "ACTIVE");
+        assert!(client.game.automation_paused);
+        assert!(client.browser.is_none());
+        assert!(!client.state().to_string().contains("private-service"));
+        server.join().unwrap();
+    }
+    Ok(())
+}
+
+#[test]
+fn renewal_revocation_requires_browser_without_losing_platform_login() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut client = Client::new(store::Store::sandbox(tmp.path().into()))?;
+    let mut bound = me();
+    let account = &mut bound["me"]["game_account"];
+    account["session_status"] = json!("EXPIRED");
+    account["auth_provider"] = json!("apple");
+    account["can_auto_renew"] = json!(true);
+    let mut revoked = bound.clone();
+    revoked["me"]["game_account"]["can_auto_renew"] = json!(false);
+    let mut capabilities = caps();
+    capabilities["game_auth_providers"] = json!(["steam", "apple"]);
+    let server = fixture(
+        &mut client,
+        vec![
+            ("GET /capabilities", capabilities),
+            ("POST /auth/password-login", pair("local")),
+            ("GET /me", bound),
+            (
+                "POST /auth/session-proofs",
+                json!({"session_proof":{"proof":"test-proof"}}),
+            ),
+            (
+                "POST /me/game-session/renew",
+                json!({"error":{"code":"SESSION_REQUIRED"}}),
+            ),
+            ("GET /me", revoked),
+            (
+                "POST /auth/game/start",
+                json!({"operation":"operation","provider":"apple","expires_in":60,"interval":2}),
+            ),
+            ("POST /auth/game/cancel", json!({"status":"cancelled"})),
+        ],
+    );
+    client.act(Request::Init)?;
+    client.act(Request::Password {
+        account: "Example".into(),
+        password: "example-password".into(),
+    })?;
+    let error = client.act(Request::Reauth { interrupt: true }).unwrap_err();
+    assert_eq!(api::code(&error), "SESSION_REQUIRED");
+    assert!(client.signed() && !client.game.can_renew_now() && client.browser.is_none());
+    client.act(Request::Reauth { interrupt: true })?;
+    assert_eq!(client.state()["browser"]["provider"], "apple");
+    client.act(Request::Cancel)?;
+    assert!(client.signed() && client.browser.is_none());
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn registration_retry_keeps_name_conflict_and_discards_disabled_channel() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut client = Client::new(store::Store::sandbox(tmp.path().into()))?;
+    let server = fixture(
+        &mut client,
+        vec![
+            ("GET /capabilities", caps()),
+            (
+                "POST /accounts/complete-binding",
+                json!({"error":{"code":"VALIDATION_FAILED"}}),
+            ),
+            (
+                "POST /accounts/complete-binding",
+                json!({"error":{"code":"FEATURE_NOT_AVAILABLE"}}),
+            ),
+        ],
+    );
+    client.act(Request::Init)?;
+    client.pending_provider = Some("google".into());
+    client.pending = Some((Zeroizing::new("offline".into()), "10***89".into()));
+    let submit = |name: &str| Request::Register {
+        account: name.into(),
+        password: "example-password".into(),
+    };
+    assert!(client.act(submit("Taken")).is_err());
+    assert_eq!(client.phase(), "register");
+    assert!(client.act(submit("Available")).is_err());
+    assert_eq!(client.phase(), "login");
+    assert!(client.pending_provider.is_none() && client.pending.is_none());
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn renewal_only_applies_to_eligible_social_bindings() {
+    let mut game = Game {
+        has_binding: true,
+        auth_provider: Some("google".into()),
+        can_auto_renew: true,
+        session_status: Some("EXPIRING".into()),
+        ..Default::default()
+    };
+    assert!(game.can_renew_now());
+    game.pause_reasons = vec!["ADMIN".into()];
+    assert!(!game.can_renew_now());
+    game.pause_reasons.clear();
+    game.auth_provider = None;
+    assert!(!game.can_renew_now());
+    game.auth_provider = Some("apple".into());
+    game.session_status = Some("REVOKED".into());
+    assert!(!game.can_renew_now());
 }

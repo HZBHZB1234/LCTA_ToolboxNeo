@@ -99,8 +99,17 @@
   padding-left: 16px;
   border-left: 1px solid var(--stroke);
 }
+.browser-confirm {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.browser-confirm strong {
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
 .mirror-actions {
-  gap: 11px;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-top: calc(var(--space) * 1.8);
 }
 .mirror-actions button {

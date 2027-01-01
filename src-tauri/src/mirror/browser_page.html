@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LCTA Neo · 游戏账号授权</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101522;color:#e8edf6;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(440px,92vw);padding:28px 26px;border:1px solid #2b3a55;border-radius:12px;background:#172033}
+h1{margin:0 0 10px;font-size:20px}
+p{margin:0 0 14px;color:#b8c4d8}
+button{display:block;width:100%;min-height:44px;margin:8px 0;border:1px solid #3c4b68;border-radius:8px;background:#393c86;color:#f7f9fc;font:600 15px inherit;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+#apple{background:#1b2234}
+#cancel{background:#141b2b;color:#c9d4e6}
+#out{margin-top:12px;padding:12px;border:1px solid #2a3850;border-left:3px solid #decb29;border-radius:6px;background:#0c1220;white-space:pre-wrap;overflow-wrap:anywhere}
+.tip{font-size:12px;color:#8494ab}
+</style>
+</head>
+<body>
+<main>
+<h1>使用 Google 或 Apple 登录《边狱巴士》</h1>
+<p>请在下列方式中选择您绑定游戏所用的账号。登录成功后，镜之种会验证游戏 UID 并绑定到本机客户端；首次绑定后自动化默认保持暂停。</p>
+<button id="google" disabled>使用 Google 账号登录</button>
+<button id="apple" disabled>使用 Apple 账号登录</button>
+<button id="cancel">取消本次授权</button>
+<p id="out" role="status" aria-live="polite">正在加载登录组件…</p>
+<p class="tip">需要浏览器能在关闭本页前完成授权。若未弹出登录窗口，请允许本站弹窗或改用 Chrome / Firefox。</p>
+</main>
+<script type="module">
+const bridgeNonce = "__NONCE__";
+const out = document.getElementById('out');
+const buttons = [document.getElementById('google'), document.getElementById('apple')].filter(Boolean);
+const cancel = document.getElementById('cancel');
+let auth, signOut, signInWithPopup, googleProvider, appleProvider;
+let terminal = false;
+const messages = {
+  'auth/popup-closed-by-user': '登录弹窗已关闭，可以重新点击登录或取消本次授权。',
+  'auth/cancelled-popup-request': '登录弹窗已取消，可以重新点击登录或取消本次授权。',
+  'auth/popup-blocked': '浏览器拦截了登录弹窗，请允许本站弹窗后重试。',
+  'auth/network-request-failed': '无法连接 Google / Firebase 认证服务，请检查网络后重试。',
+  'auth/unauthorized-domain': '当前页面来源未通过 Firebase 授权域名校验，请确认地址以 localhost 开头。',
+  'auth/operation-not-allowed': '该登录方式尚未在游戏认证服务中开放。',
+  'auth/internal-error': '登录弹窗内部异常（可能被浏览器拦截或第三方 Cookie 受限），请改用 Chrome / Firefox 重试。',
+  'auth/missing-initial-state': '浏览器丢失了登录状态（可能开启了无痕模式），请用普通窗口重试。',
+  'auth/web-storage-unsupported': '浏览器不支持登录所需存储，请改用 Chrome / Firefox 重试。'
+};
+function setDisabled(v){ for (const b of buttons) b.disabled = v; }
+async function post(path, values, attempts = 1, timeoutMs = 25000){
+  let last = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch('/' + path, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-Bridge-Nonce': bridgeNonce},
+        body: JSON.stringify({nonce: bridgeNonce, ...values}),
+        signal: controller.signal
+      });
+      let data = null;
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('http_' + res.status));
+      return true;
+    } catch (e) {
+      last = e;
+      if (e && e.name === 'AbortError') throw new Error('bridge_unreachable');
+      if (attempt < attempts) await new Promise(r => setTimeout(r, 700));
+    } finally { clearTimeout(timer); }
+  }
+  throw last || new Error('bridge_unreachable');
+}
+cancel.onclick = async () => {
+  if (terminal) return;
+  terminal = true; setDisabled(true); cancel.disabled = true;
+  if (auth) { try { await signOut(auth); } catch (_) {} }
+  try { await post('cancel', {}, 1, 8000); out.textContent = '本次授权已取消，可关闭此页面。'; }
+  catch (_) { out.textContent = '未能确认客户端收到取消通知（客户端可能已关闭），请返回客户端核对状态。'; }
+};
+async function startLogin(providerName, providerInstance, label){
+  if (terminal) return;
+  setDisabled(true); out.textContent = '请在 ' + label + ' 页面中完成登录…';
+  let submitted = false;
+  try {
+    const result = await signInWithPopup(auth, providerInstance);
+    if (terminal) return;
+    cancel.disabled = true;
+    const refresh = result.user && result.user.refreshToken;
+    if (!refresh) throw new Error('missing_refresh_token');
+    submitted = true;
+    out.textContent = '正在验证游戏身份并绑定，请稍候…';
+    await post('token', {provider: providerName, refresh_token: refresh, email: (result.user && result.user.email) || ''}, 3, 25000);
+    terminal = true;
+    out.textContent = '授权已提交，请关闭此页面并返回客户端确认结果。';
+  } catch (error) {
+    const code = error && typeof error.code === 'string' ? error.code : '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || code === 'auth/popup-blocked') {
+      out.textContent = messages[code]; setDisabled(terminal); cancel.disabled = terminal;
+      return;
+    }
+    terminal = true; cancel.disabled = true;
+    const key = code || (error && typeof error.message === 'string' ? error.message.slice(0, 80) : 'unknown');
+    out.textContent = (messages[key] || ('授权未完成（' + key + '），请返回客户端查看状态后重试。'));
+    if (!submitted) { try { await post('cancel', {}, 1, 8000); } catch (_) {} }
+  } finally {
+    if (auth) { try { await signOut(auth); } catch (_) {} }
+  }
+}
+document.getElementById('google').onclick = () => startLogin('google', googleProvider, 'Google');
+document.getElementById('apple').onclick = () => startLogin('apple', appleProvider, 'Apple');
+try {
+  const [{initializeApp}, sdk] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js')]);
+  ({signOut, signInWithPopup} = sdk);
+  auth = sdk.initializeAuth(initializeApp({
+    apiKey: 'AIzaSyCtQNoTlwMj3eot8ZTkXeU2gOEZoM0cVeE',
+    authDomain: 'limbus-company-33638194.firebaseapp.com',
+    projectId: 'limbus-company-33638194'
+  }), {
+    persistence: sdk.inMemoryPersistence,
+    popupRedirectResolver: sdk.browserPopupRedirectResolver
+  });
+  googleProvider = new sdk.GoogleAuthProvider();
+  appleProvider = new sdk.OAuthProvider('apple.com');
+  appleProvider.addScope('email');
+  if (!terminal) { setDisabled(false); out.textContent = '准备就绪，请选择 Google 或 Apple 账号登录。'; }
+} catch (_) {
+  out.textContent = '登录组件加载失败，请确认网络可以访问认证服务后刷新页面重试。';
+}
+</script>
+</body>
+</html>
