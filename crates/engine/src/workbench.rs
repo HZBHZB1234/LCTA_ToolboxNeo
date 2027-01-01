@@ -7,6 +7,7 @@ pub mod scheduler;
 use super::*;
 pub use dictionary::Dictionary;
 use neo_translation::{align, instruction, normalize, rule, terms, validate, Glossary, Unit};
+use neo_translation::{align_with, scope};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
@@ -44,13 +45,28 @@ fn file_key(filename: &str) -> &str {
     }
     filename
 }
-fn glossary(c: &Config) -> Glossary {
+pub fn exclusions(root: &Path) -> Result<scope::Rules> {
+    let configured = std::env::var_os("LCTA_TRANSLATION_EXCLUSIONS");
+    let path = configured
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("translation-exclusions.json"));
+    if configured.is_none() && !path.try_exists()? {
+        return Ok(scope::DEFAULT.clone());
+    }
+    plain(&path)?;
+    let extra = fs::read_to_string(&path)
+        .with_context(|| format!("读取翻译排除规则 {}", path.display()))?;
+    scope::Rules::parse(Some(&extra)).map_err(|e| anyhow!("翻译排除规则无效：{e}"))
+}
+fn glossary(c: &Config, rules: &scope::Rules) -> Glossary {
     let mut g = Glossary::new();
     if let Ok((_, p)) = paths(c) {
         for e in fs::read_dir(p).into_iter().flatten().flatten() {
-            if e.file_name()
-                .to_string_lossy()
-                .starts_with("BattleKeywords")
+            if !rules.for_file(&e.file_name().to_string_lossy()).excluded
+                && e.file_name()
+                    .to_string_lossy()
+                    .starts_with("BattleKeywords")
                 && e.path().extension().is_some_and(|x| x == "json")
             {
                 if let Ok(d) = read(&e.path()) {
@@ -72,6 +88,15 @@ pub fn parse_with(
     c: &Config,
     dictionary: &Dictionary,
     legacy: bool,
+) -> Result<Project> {
+    parse_relative(path, c, dictionary, legacy, None)
+}
+pub fn parse_relative(
+    path: &Path,
+    c: &Config,
+    dictionary: &Dictionary,
+    legacy: bool,
+    relative: Option<&Path>,
 ) -> Result<Project> {
     ensure!(
         path.is_file()
@@ -97,7 +122,7 @@ pub fn parse_with(
     }
     let mut rel = PathBuf::from(&file);
     let mut others = vec![];
-    for dir in path.ancestors().skip(1).take(5) {
+    for dir in path.ancestors().skip(1) {
         if !dir
             .file_name()
             .is_some_and(|d| d.eq_ignore_ascii_case(&source))
@@ -120,21 +145,16 @@ pub fn parse_with(
         }
         break;
     }
-    let mut rows = align(
-        &format!("{}/{}", rel.display(), file),
+    if let Some(relative) = relative {
+        rel = relative.with_file_name(&file);
+    }
+    let mut rows = align_with(
+        &dictionary.rules,
+        &rel.to_string_lossy(),
         &primary,
         &source,
         &others,
     );
-    if file.starts_with("noticeDetail_") {
-        rows.retain(|u| {
-            !u.path.ends_with("/formatValue")
-                || u.path
-                    .strip_suffix("/formatValue")
-                    .and_then(|ptr| primary.pointer(ptr))
-                    .is_some_and(|v| v["formatKey"] == "Text")
-        });
-    }
     ensure!(!rows.is_empty(), "没有识别到可翻译的字段");
     let dict = dictionary.annotate(&file, &mut rows);
     let contexts = memory::contexts(&rows, &dict);
@@ -159,7 +179,7 @@ pub fn parse_with(
     Ok(p)
 }
 pub fn from_path(root: &Path, path: &Path, c: &Config) -> Result<Project> {
-    let p = parse(root, path, c, &Dictionary::new(c))?;
+    let p = parse(root, path, c, &Dictionary::with_rules(c, exclusions(root)?))?;
     remember(root, &p)?;
     Ok(p)
 }
@@ -439,6 +459,8 @@ pub fn deploy_output(root: &Path, dst: &Path, j: &Job) -> Result<usize> {
     Ok(manifest.len())
 }
 pub fn export_project(root: &Path, p: &Project) -> Result<Value> {
+    let rules = exclusions(root)?;
+    let scope = rules.for_file(&p.relative);
     let mut doc = p.doc.clone();
     ensure!(p.file != "Skills_Example.json", "示例仅供预览");
     ensure!(
@@ -452,6 +474,10 @@ pub fn export_project(root: &Path, p: &Project) -> Result<Value> {
         "路径无效"
     );
     for u in &p.rows {
+        ensure!(
+            scope.exclusion(&p.doc, &u.path, u.source()).is_none(),
+            "字段已被排除，请重新扫描"
+        );
         let checked = check(u, &u.cn, &p.dict);
         ensure!(
             highest(&checked.issues) != Some(Severity::Error),
@@ -466,8 +492,14 @@ pub fn export_project(root: &Path, p: &Project) -> Result<Value> {
     };
     let path = root.join(output).join(&p.relative);
     plain(&path)?;
+    let findings = crate::batch::audit::desktop(&p.relative, &p.doc, &mut doc, &rules)?;
     save(&path, &doc)?;
-    Ok(json!({"message":format!("已导出 {}",p.relative)}))
+    let notice = if findings.is_empty() {
+        String::new()
+    } else {
+        format!("，{} 处残留韩文待复核", findings.len())
+    };
+    Ok(json!({"message":format!("已导出 {}{notice}",p.relative),"audit":findings}))
 }
 
 /// One real model request. No user drafts, app dictionary, retries or translation memory.

@@ -1,0 +1,15 @@
+{
+  "files": ["Info/**", "Font/**", "translation-exclusions.json"],
+  "fields": [
+    "id", "model", "usage", "key", "imgStr", "iconId", "debugNodeId",
+    "colorCode", "outlineColorCode", "mainTextColor", "mainTextGlowColor"
+  ],
+  "paths": [
+    {"file": "noticeDetail_*.json", "path": "/**/formatKey"},
+    {"file": "AbnormalityGuides*.json", "path": "/dataList/*/codeName"},
+    {"file": "Skills*.json", "path": "/dataList/**/keywords"},
+    {"file": "StageChapterText*.json", "path": "/dataList/*/timeline"},
+    {"file": "StageChapterText*.json", "path": "/dataList/*/chapterNumber"},
+    {"file": "LobbyBGM*.json", "path": "/dataList/*/songWriter"}
+  ]
+}

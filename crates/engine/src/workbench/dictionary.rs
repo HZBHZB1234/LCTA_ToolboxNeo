@@ -13,6 +13,7 @@ pub(super) enum Domain {
 pub(super) fn domain(file: &str, u: &Unit) -> Domain {
     let lower = file.to_ascii_lowercase();
     if lower.contains("personalities")
+        || lower.contains("scenariomodelcodes")
         || lower.contains("character")
         || lower.contains("associationname")
         || lower.contains("unitkeyword")
@@ -172,13 +173,17 @@ impl Index {
     }
 }
 pub struct Dictionary {
+    pub rules: scope::Rules,
     tags: Glossary,
     index: Index,
     buffs: [Option<buffs::Index>; 3],
 }
 impl Dictionary {
     pub fn new(c: &Config) -> Self {
-        let tags = glossary(c);
+        Self::with_rules(c, scope::DEFAULT.clone())
+    }
+    pub fn with_rules(c: &Config, rules: scope::Rules) -> Self {
+        let tags = glossary(c, &rules);
         let mut words = Words::default();
         let mut names = [Glossary::new(), Glossary::new(), Glossary::new()];
         if let Ok((original, l)) = paths(c) {
@@ -199,6 +204,12 @@ impl Dictionary {
                     .collect();
                 files.sort();
                 for file in files {
+                    if rules
+                        .for_file(&file.file_name().unwrap().to_string_lossy())
+                        .excluded
+                    {
+                        continue;
+                    }
                     if let Ok(doc) = read(&file) {
                         terms(&doc, map);
                     }
@@ -207,8 +218,10 @@ impl Dictionary {
             for e in fs::read_dir(l).into_iter().flatten().flatten() {
                 let file = e.file_name().to_string_lossy().into_owned();
                 if !file.ends_with(".json")
+                    || rules.for_file(&file).excluded
                     || ![
                         "BattleKeywords",
+                        "ScenarioModelCodes",
                         "AssociationName",
                         "Personality",
                         "Personalities",
@@ -228,7 +241,7 @@ impl Dictionary {
                     continue;
                 }
                 let Ok(cn) = read(&e.path()) else { continue };
-                let cn = align(&file, &cn, "kr", &[])
+                let cn = align_with(&rules, &file, &cn, "kr", &[])
                     .into_iter()
                     .filter(|u| {
                         is_name(u)
@@ -248,7 +261,7 @@ impl Dictionary {
                             .join(locale)
                             .join(format!("{}_{}", locale.to_uppercase(), file));
                     let Ok(raw) = read(&path) else { continue };
-                    for row in align(&file, &raw, "kr", &[]) {
+                    for row in align_with(&rules, &file, &raw, "kr", &[]) {
                         if let Some(t) = cn.get(&row.label) {
                             words.add(domain(&file, &row), &row.kr, t)
                         }
@@ -257,6 +270,7 @@ impl Dictionary {
             }
         }
         Self {
+            rules,
             tags,
             index: words.compile(),
             buffs: names.map(buffs::Index::new),

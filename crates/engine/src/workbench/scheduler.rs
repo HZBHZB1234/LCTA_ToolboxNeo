@@ -132,7 +132,7 @@ fn seed(
             }
         }
         let k = &keys[i];
-        if only.is_none() {
+        if only.is_none() || neo_translation::scope::literal_only(u.source()) {
             let mut cached = memory::lookup(db, k)?;
             for alt in &c.routes {
                 if cached.is_some() {
@@ -157,7 +157,7 @@ fn seed(
             }
         }
         check(u, &u.cn, &p.dict).apply(u);
-        if only.is_some() || !u.trusted() {
+        if (only.is_some() || !u.trusted()) && !neo_translation::scope::literal_only(u.source()) {
             let ids = copies.entry(k.clone()).or_default();
             if ids.is_empty() {
                 todo.push(i)

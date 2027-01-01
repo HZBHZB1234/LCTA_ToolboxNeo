@@ -104,6 +104,7 @@ pub fn eligible(u: &Unit) -> bool {
                     | "summary"
                     | "detail"
                     | "eventDesc"
+                    | "simpleDesc"
             )
         )
 }

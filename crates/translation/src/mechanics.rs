@@ -77,6 +77,12 @@ pub fn is_name(u: &Unit) -> bool {
                 | "passiveName"
                 | "speakerName"
                 | "modelName"
+                | "nickName"
+                | "teller"
+                | "speaker"
+                | "panicName"
+                | "shortName"
+                | "longName"
         )
     ) || (u.kind == "剧情" && u.label.ends_with("/title"))
 }

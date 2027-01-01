@@ -1,6 +1,9 @@
 //! Portable offline/online batch runner. All paths are supplied explicitly.
 use super::*;
-use neo_translation::{align, buffs, check, highest, untranslated, Severity};
+use neo_translation::{buffs, check, highest, references, scope, untranslated, Severity};
+pub(crate) mod audit;
+#[cfg(test)]
+mod tests;
 use providers::{normalize, preset, valid_id};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -156,12 +159,21 @@ fn merge(
     dict: &Dictionary,
 ) -> Result<Option<Project>> {
     let reference = r.cooked.join(&t.relative);
+    if dict.rules.for_file(&t.relative.to_string_lossy()).excluded {
+        if !r.scan && next.is_some() {
+            let dest = r.output.join(&t.relative);
+            fs::create_dir_all(dest.parent().context("输出路径无效")?)?;
+            fs::copy(&t.path, dest)?;
+        }
+        return Ok(None);
+    }
     let mut p = match workbench::parse_with(&t.path, c, dict, false) {
         Ok(p) => p,
         Err(e) if e.to_string() == "没有识别到可翻译的字段" => {
             if !r.scan && next.is_some() {
                 let out = r.output.join(&t.relative);
-                save(&out, &read(&t.path)?)?;
+                fs::create_dir_all(out.parent().context("输出路径无效")?)?;
+                fs::copy(&t.path, &out)?;
             }
             return Ok(None);
         }
@@ -172,19 +184,16 @@ fn merge(
         .to_str()
         .context("路径编码错误")?
         .replace('\\', "/");
-    let mut known = HashMap::new();
-    if reference.is_file() {
-        for u in align(&p.relative, &read(&reference)?, "kr", &[]) {
-            known.insert(u.label, u.kr);
-        }
-    }
+    let known = if reference.is_file() {
+        references(&read(&reference)?)
+    } else {
+        HashMap::new()
+    };
     let mut pending = vec![];
     for mut u in p.rows.drain(..) {
         let key = hash(&format!("{}\n{}", p.relative, u.label));
         let source = hash(u.source());
-        let target = known
-            .get(&u.label)
-            .filter(|s| !s.trim().is_empty() && !untranslated(s));
+        let target = known.get(&u.label).filter(|s| scope::useful_reference(s));
         let checksum = target.map(|s| hash(s)).unwrap_or_default();
         let stale = previous
             .get(&key)
@@ -284,13 +293,14 @@ fn execute(r: &Request, j: &Job, report: &mut Value) -> Result<()> {
         }
     }
     fs::create_dir_all(r.state.join("database"))?;
-    let dict = Dictionary::new(&c);
+    let dict = Dictionary::with_rules(&c, workbench::exclusions(&r.state)?);
     let mut planner = Planner::default();
     let mut tasks = vec![];
     let mut next = Snapshot::new();
     let mut missing = 0;
     report["files"] = json!(files.len());
-    for (relative, path) in files {
+    for (relative, path) in &files {
+        let (relative, path) = (relative.clone(), path.clone());
         let t = Task { path, relative };
         if let Some(p) = merge(&t, r, &old, Some(&mut next), &c, &dict)
             .with_context(|| format!("读取 {}", t.relative.display()))?
@@ -305,8 +315,8 @@ fn execute(r: &Request, j: &Job, report: &mut Value) -> Result<()> {
     report["authority"] = json!(next.len() - missing);
     report["changed_files"] = json!(tasks.len());
     eprintln!("范围 {} 个字段，需处理 {missing} 个字段", next.len());
-    ensure!(!next.is_empty(), "未识别任何文本字段");
     if r.scan {
+        audit::run(r, &files, &old, &next, &dict.rules, report, j)?;
         return Ok(());
     }
     report["warnings"] = json!(0);
@@ -384,11 +394,16 @@ fn execute(r: &Request, j: &Job, report: &mut Value) -> Result<()> {
         let safe = failures.is_empty();
         failures.extend(details);
         report["issues"] = json!(failures);
-        ensure!(
-            count == tasks.len() && safe,
-            "文件处理不完整或存在未修复的结构错误，已阻止发布"
-        );
+        ensure!(count == tasks.len(), "文件处理不完整，已阻止发布");
+        if !safe {
+            eprintln!("检测到未修复的结构错误，继续收集成品诊断");
+        }
     }
+    audit::run(r, &files, &old, &next, &dict.rules, report, j)?;
+    ensure!(
+        report["errors"].as_u64() == Some(0),
+        "存在未修复的结构错误，已阻止发布"
+    );
     save(&r.state.join("candidate.json"), &next)?;
     Ok(())
 }
@@ -396,6 +411,14 @@ pub fn run(path: &Path) -> Result<()> {
     let r: Request = serde_json::from_value(read(path)?)?;
     let j = Job::default();
     let start = Instant::now();
+    // A failed new attempt must never expose the last attempt's candidate.
+    if !r.scan {
+        let candidate = r.state.join("candidate.json");
+        if candidate.try_exists()? {
+            plain(&candidate)?;
+            fs::remove_file(candidate)?;
+        }
+    }
     let mut report = json!({"engine":env!("CARGO_PKG_VERSION")});
     let conn = db_setup(&r.state)?;
     let last: i64 = conn.query_row("SELECT coalesce(max(rowid),0) FROM usage_log", [], |v| {

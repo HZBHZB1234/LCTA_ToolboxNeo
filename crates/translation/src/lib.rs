@@ -5,6 +5,7 @@ pub mod mechanics;
 pub mod protection;
 #[cfg(test)]
 mod regression;
+pub mod scope;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -84,10 +85,39 @@ fn family(file: &str) -> &'static str {
         "界面"
     }
 }
-fn field(s: &str) -> bool {
+/// Reporting only. This inventory never gates discovery or inheritance.
+pub fn classified_field(s: &str) -> bool {
     matches!(
         s,
         "name"
+            | "story"
+            | "clue"
+            | "skinItemTitle"
+            | "skinItemDesc"
+            | "nameWithTitle"
+            | "speaker"
+            | "teller"
+            | "nickName"
+            | "simpleDesc"
+            | "flavor"
+            | "message"
+            | "messageDesc"
+            | "result"
+            | "successDesc"
+            | "failureDesc"
+            | "behaveDesc"
+            | "statText"
+            | "panicName"
+            | "panicDescription"
+            | "lowMoraleDescription"
+            | "shortName"
+            | "longName"
+            | "openCondition"
+            | "relatedChapterText"
+            | "chaptertitle"
+            | "area"
+            | "company"
+            | "chapter"
             | "desc"
             | "text"
             | "content"
@@ -122,7 +152,9 @@ fn field(s: &str) -> bool {
             | "formatValue"
             | "sentenceList"
             | "descList"
-    )
+    ) || s
+        .strip_prefix("goalDescription")
+        .is_some_and(|n| n.parse::<u32>().is_ok())
 }
 fn esc(s: &str) -> String {
     s.replace('~', "~0").replace('/', "~1")
@@ -167,13 +199,7 @@ fn walk(v: &Value, ptr: &str, key: &str, group: &str, sp: &str, kind: &str, out:
                 walk(b, &format!("{ptr}/{i}"), &next, g, sp, kind, out)
             }
         }
-        Value::String(s)
-            if !s.trim().is_empty()
-                && key
-                    .rsplit('/')
-                    .find(|k| k.parse::<usize>().is_err())
-                    .is_some_and(field) =>
-        {
+        Value::String(s) if !s.trim().is_empty() => {
             out.push(Unit {
                 path: ptr.into(),
                 label: key.into(),
@@ -188,9 +214,32 @@ fn walk(v: &Value, ptr: &str, key: &str, group: &str, sp: &str, kind: &str, out:
     }
 }
 pub fn align(file: &str, primary: &Value, lang: &str, others: &[(String, Value)]) -> Vec<Unit> {
+    align_with(&scope::DEFAULT, file, primary, lang, others)
+}
+pub fn references(doc: &Value) -> HashMap<String, String> {
+    let mut values = vec![];
+    walk(doc, "", "", "", "", "", &mut values);
+    values.into_iter().map(|u| (u.label, u.kr)).collect()
+}
+pub fn align_with(
+    rules: &scope::Rules,
+    file: &str,
+    primary: &Value,
+    lang: &str,
+    others: &[(String, Value)],
+) -> Vec<Unit> {
+    let policy = rules.for_file(file);
+    if policy.excluded {
+        return Vec::new();
+    }
     let mut rows = vec![];
     walk(primary, "", "", "", "", family(file), &mut rows);
+    rows.retain(|u| policy.exclusion(primary, &u.path, &u.kr).is_none());
+    let dialogue = file.to_ascii_lowercase().contains("rpg-loc-dialogue");
     for u in &mut rows {
+        if u.label.ends_with("/story") || dialogue {
+            u.kind = "剧情".into();
+        }
         if lang == "en" {
             u.en = std::mem::take(&mut u.kr)
         }
@@ -199,9 +248,7 @@ pub fn align(file: &str, primary: &Value, lang: &str, others: &[(String, Value)]
         }
     }
     for (language, v) in others {
-        let mut aux = vec![];
-        walk(v, "", "", "", "", family(file), &mut aux);
-        let map: HashMap<_, _> = aux.into_iter().map(|a| (a.label, a.kr)).collect();
+        let map = references(v);
         for u in &mut rows {
             if let Some(text) = map.get(&u.label) {
                 match language.as_str() {
@@ -262,7 +309,7 @@ pub fn rule(u: &Unit) -> Option<String> {
     if u.kind == "剧情" && matches!(src, "???" | "……" | "…") {
         return Some(if src == "???" { "？？？" } else { "……" }.to_string());
     }
-    if !src.is_empty() && CODES.replace_all(src, "").trim().is_empty() {
+    if !src.is_empty() && scope::literal_only(src) {
         return Some(src.into());
     }
     if literal::present(src) || u.buffs.iter().any(|r| r.literal_hint || r.category) {
