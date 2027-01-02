@@ -203,7 +203,7 @@ pub fn window(root: PathBuf, args: Vec<OsString>, smoke: bool) -> Result<()> {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![launch_session, task])
-        .run(tauri::generate_context!())?;
+        .run(app_context())?;
     Ok(())
 }
 #[test]

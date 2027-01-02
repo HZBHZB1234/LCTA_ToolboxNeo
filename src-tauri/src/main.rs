@@ -651,6 +651,12 @@ fn lock_game(root: &Path) -> Result<fs::File> {
     f.try_lock().context("其他窗口正在准备游戏")?;
     Ok(f)
 }
+// Expand the asset and ACL tables once for both entry points.
+#[inline(never)]
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 fn start() -> Result<()> {
     let root = user_root()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -750,7 +756,7 @@ fn start() -> Result<()> {
             dropped,
             fonts::font_faces
         ])
-        .run(tauri::generate_context!())?;
+        .run(app_context())?;
     Ok(())
 }
 fn main() {
