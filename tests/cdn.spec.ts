@@ -54,6 +54,13 @@ test("预下载与 CDN 优选独立，自动写入需要单独启用", async ({ 
   await expect(
     section.getByRole("button", { name: "移除 CDN 优选" }),
   ).toBeEnabled();
+  await section.getByRole("button", { name: "Cloudflare 优选" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("25 个节点");
+  await expect(dialog).toContainText("5 秒");
+  await expect(dialog).toContainText("流量");
+  await expect(dialog).not.toContainText("CloudflareSpeedTest");
+  await page.keyboard.press("Escape");
   const advanced = section.locator("summary");
   const auto = section.getByLabel("优选后自动写入 hosts");
   await expect(auto).toBeHidden();
@@ -66,7 +73,9 @@ test("预下载与 CDN 优选独立，自动写入需要单独启用", async ({ 
   await advanced.click();
   await expect(advanced).toContainText("已开启自动写入 hosts");
   await section.getByRole("button", { name: "一键全优选" }).click();
-  await expect(page.getByRole("dialog")).toContainText("已开启自动写入");
+  await expect(dialog).toContainText("已开启自动写入");
+  await expect(dialog).toContainText("DNSPod");
+  await expect(dialog).not.toContainText("CloudflareSpeedTest");
   await page.keyboard.press("Escape");
   await section.getByRole("button", { name: "移除 CDN 优选" }).click();
   await expect(page.getByRole("dialog")).toContainText("保留其他 hosts");

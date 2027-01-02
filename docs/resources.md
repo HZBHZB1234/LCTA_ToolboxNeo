@@ -41,7 +41,8 @@ logs/bundles.json 保存清单来源、扫描耗时、成功、缺失、未映�
 
 在“设置 → 资源与其他工具 → CDN 优选”查看旧工具及 Neo 写入的受管记录。可分别执行 Cloudflare、CloudFront 或一键全优选。主动测速会消耗流量，测量过程中可以取消。测试完成后比较两个地址栏，选择“写入 hosts”应用结果。Windows 可能请求管理员授权。拒绝授权时保留优选结果，可稍后重试。
 
-- Cloudflare 首次运行时从 [CloudflareSpeedTest v2.3.5](https://github.com/XIU2/CloudflareSpeedTest/releases/tag/v2.3.5) 获取 Windows x64 压缩包并校验固定 SHA-256。缓存位于 cache/cdn。每次只在独立临时目录中解出 cfst.exe 和 ip.txt。沿用旧版测速参数和测速地址，显示下载速度、延迟及丢包率，同一结果用于 download、downloadcommon、downloadfmod 三个下载域名。
+- Cloudflare 由工具箱直接测速，无需下载或启动外部程序。工具箱从内置 IPv4 地址段按每个 /24 随机抽取一个地址，各测试两次 TCP 连接。先按连接失败率（界面中的丢包率）和成功连接的平均延迟排序，再依次测试前 25 个候选的下载速度，每个最多 5 秒。测速可能消耗大量流量。下载速度沿用旧版的指数移动平均和显示单位，最快的有效结果供 download、downloadcommon、downloadfmod 三个下载域名共用。
+- 下载测速直连选定的节点并校验 HTTPS 证书。首选 `cf.xiu2.xyz/url`，请求失败或响应无效时在同一节点的剩余时间内尝试 `speed.cloudflare.com`。选择“清理下载缓存”会删除旧版的 `cache/cdn/cfst-2.3.5.zip`，保留 `cache/cdn/results.json` 中的优选结果。
 - CloudFront 分别对 www.limbuscompanyapi.com 和 notice.limbuscompanyapi.com 使用系统 DNS、阿里 DoH 和 DNSPod DoH 取得候选。使用原域名和 TLS 证书校验直接测试游戏接口及公告响应。初筛后每个域名最多 5 个候选进入复测，各测 3 次，至少成功 2 次，按中位延迟、最差延迟和成功次数选择。
 
 展开“CDN 优选”中的“高级设置”可调整启动选项和缓存时间。“启动前优选 CDN”和“优选后自动写入 hosts”默认均关闭。旧版 Neo 的进程内优选开关不会自动启用它们。启动前优选独立于预下载，先执行优选再准备资源。启动测速缓存默认 12 小时，0 表示每次都测，手动测试不受时间限制。自动写入同时适用于手动及启动器优选，已生效的记录不会重复写入。失败的域名保留现有映射，启动前失败记录在 logs/launcher-cdn.log，不阻止启动游戏。

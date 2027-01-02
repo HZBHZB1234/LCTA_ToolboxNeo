@@ -2302,6 +2302,7 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "base64 0.22.1",
+ "fastrand",
  "junction",
  "libloading 0.8.9",
  "md-5",

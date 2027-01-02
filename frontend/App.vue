@@ -168,11 +168,12 @@ const checks = computed(
     ] as const,
 );
 const confirm: Partial<Record<Action, string>> = {
-  cdn_cf: "首次使用会获取并校验 CloudflareSpeedTest，下载测速会消耗流量。",
+  cdn_cf:
+    "将直连 Cloudflare 节点测试延迟，最多对 25 个节点逐个下载测速，每个最多 5 秒。测速可能消耗大量流量，可随时取消。",
   cdn_front:
     "将通过系统 DNS、阿里和 DNSPod 查询游戏 API 地址并进行多轮直连测试。",
   cdn_all:
-    "将获取并校验 CloudflareSpeedTest，测速会消耗流量。游戏 API 优选会使用系统 DNS、阿里和 DNSPod。",
+    "Cloudflare 将直连测速，最多对 25 个节点逐个下载，每个最多 5 秒，可能消耗大量流量。游戏 API 优选会使用系统 DNS、阿里和 DNSPod。",
   cdn_apply:
     "将优选结果写入系统 hosts 的受管区块，影响游戏和其他程序。Windows 可能要求管理员授权。",
   cdn_remove:
@@ -184,7 +185,7 @@ const confirm: Partial<Record<Action, string>> = {
   preload:
     "请先退出游戏。将按需下载语种压缩包，仅替换游戏目录中缺失或变化的官方原文和公共文件，不改动汉化包。",
   clear_cache:
-    "将移除下载缓存、未完成的断点和旧版原文缓存。游戏原文、已安装的汉化、译稿和备份都会保留。",
+    "将移除下载缓存、未完成的断点、旧版原文缓存和旧版测速工具包。CDN 优选结果、游戏原文、已安装的汉化、译稿和备份都会保留。",
   batch:
     "将替换当前工作台草稿。批量翻译会把所选文件的缺失文本和必要上下文发给模型，可能产生费用。通过检查的文件会保存到输出目录。",
   steam:

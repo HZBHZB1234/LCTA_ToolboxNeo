@@ -265,6 +265,13 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         "choose" => Ok(json!({"path":choose("game",&c)?})),
         "clear_cache" => {
             let mut bytes = 0;
+            // Keep CDN selections and only remove the retired, app-owned tool archive.
+            let old_cfst = root.join("cache/cdn/cfst-2.3.5.zip");
+            plain(&old_cfst)?;
+            if old_cfst.is_file() {
+                bytes += old_cfst.metadata()?.len();
+                fs::remove_file(old_cfst)?;
+            }
             for sub in [
                 "cache/downloads",
                 "cache/localize",

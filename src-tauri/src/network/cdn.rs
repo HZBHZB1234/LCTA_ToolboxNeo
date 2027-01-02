@@ -94,7 +94,7 @@ fn optimize(root: &Path, c: &Config, j: &Job, action: &str) -> Result<String> {
     if wanted[0] {
         j.check()?;
         j.set("准备 Cloudflare 优选", 1);
-        match cfst::run(root, j) {
+        match cfst::run(j) {
             Ok(p) => selected[0] = Some(p),
             Err(e) => notes.push(format!("Cloudflare · {e}")),
         }

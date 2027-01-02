@@ -1,209 +1,195 @@
-//! Legacy CloudflareSpeedTest v2.3.5, pinned to the upstream Windows x64 asset.
-//! Only the binary and ip.txt are unpacked, in a new private working directory.
+//! In-process selection for the three fixed game download hosts.
+//! Only an explicit CDN job (or an opted-in launcher) reaches this module.
 use super::*;
-use sha2::{Digest, Sha256};
-use std::{
-    io::{Cursor, Read},
-    os::windows::process::CommandExt,
-    process::Stdio,
-};
+use std::{future::Future, ops::Range};
+use tokio::{net::TcpStream, task::JoinSet, time};
 
-const SHA: &str = "67d06a0c68b7fd6998d5e6abea1dbf850cac2c19c5d8c5980aa32fc7aba1ff5f";
-const SIZE: usize = 3324747;
-const RELEASE: &str =
-    "https://github.com/XIU2/CloudflareSpeedTest/releases/download/v2.3.5/cfst_windows_amd64.zip";
-const ASSET: &str =
-    "https://api.github.com/repos/XIU2/CloudflareSpeedTest/releases/assets/408182108";
-fn verified(bytes: &[u8]) -> bool {
-    bytes.len() == SIZE && format!("{:x}", Sha256::digest(bytes)) == SHA
+mod download;
+#[cfg(test)]
+mod tests;
+
+const CONCURRENCY: usize = 200;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+const ATTEMPTS: usize = 2;
+const FINALISTS: usize = 25;
+const JOB_TIMEOUT: Duration = Duration::from_secs(900);
+
+// These are the IPv4 allocations previously accepted by the hosts helper.
+// Keep its validation and the sampler on the same table, including the hole
+// at 172.64.228.0/24 in the original address list.
+const fn cidr([a, b, c]: [u8; 3], prefix: u32) -> Range<u32> {
+    let start = u32::from_be_bytes([a, b, c, 0]);
+    start..start + (1 << (32 - prefix))
 }
-fn package(root: &Path, j: &Job) -> Result<Vec<u8>> {
-    let path = root.join("cache/cdn/cfst-2.3.5.zip");
-    plain(&path)?;
-    if path.metadata().is_ok_and(|m| m.len() == SIZE as u64) {
-        let bytes = fs::read(&path)?;
-        if verified(&bytes) {
-            return Ok(bytes);
-        }
-    }
-    j.set("下载并校验 CloudflareSpeedTest", 2);
-    let http = network::client(180)?;
-    for url in [RELEASE, ASSET] {
-        j.check()?;
-        let result = (|| -> Result<Vec<u8>> {
-            let mut resp = http
-                .get(url)
-                .header("Accept", "application/octet-stream")
-                .send()?
-                .error_for_status()?;
-            let mut buf = [0; 32768];
-            let mut bytes = Vec::with_capacity(SIZE);
-            loop {
-                j.check()?;
-                let n = resp.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                ensure!(bytes.len() + n <= SIZE, "测速工具包大小不匹配");
-                bytes.extend_from_slice(&buf[..n]);
-            }
-            ensure!(verified(&bytes), "测速工具包校验失败");
-            Ok(bytes)
-        })();
-        match result {
-            Ok(bytes) => {
-                write(&path, &bytes)?;
-                return Ok(bytes);
-            }
-            Err(e) if url == ASSET => return Err(e.context("获取测速工具失败")),
-            _ => {}
-        }
-    }
-    unreachable!()
-}
-fn unpack(bytes: &[u8], dir: &Path) -> Result<()> {
-    ensure!(verified(bytes), "测速工具包摘要不匹配");
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-    for name in ["cfst.exe", "ip.txt"] {
-        let mut entry = archive.by_name(name)?;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dir.join(name))?;
-        std::io::copy(&mut entry, &mut f)?;
-        f.sync_all()?;
-    }
-    Ok(())
-}
+const BLOCKS: &[Range<u32>] = &[
+    cidr([173, 245, 48], 20),
+    cidr([103, 21, 244], 22),
+    cidr([103, 22, 200], 22),
+    cidr([103, 31, 4], 22),
+    cidr([141, 101, 64], 18),
+    cidr([108, 162, 192], 18),
+    cidr([190, 93, 240], 20),
+    cidr([188, 114, 96], 20),
+    cidr([197, 234, 240], 22),
+    cidr([198, 41, 128], 17),
+    cidr([162, 158, 0], 15),
+    cidr([104, 16, 0], 12),
+    cidr([172, 64, 0], 14),
+    cidr([131, 0, 72], 22),
+];
+const EXCLUDED: Range<u32> = cidr([172, 64, 228], 24);
 
 pub(super) fn cloudflare(ip: Ipv4Addr) -> bool {
-    // IPv4 allocations used by the pinned release, including its split 172.64 block.
-    let [a, b, c, _] = ip.octets();
-    match (a, b, c) {
-        (173, 245, 48..=63)
-        | (103, 21, 244..=247)
-        | (103, 22, 200..=203)
-        | (103, 31, 4..=7)
-        | (141, 101, 64..=127)
-        | (108, 162, 192..=255)
-        | (190, 93, 240..=255)
-        | (188, 114, 96..=111)
-        | (197, 234, 240..=243)
-        | (198, 41, 128..=255)
-        | (162, 158..=159, _)
-        | (104, 16..=31, _)
-        | (172, 65..=67, _)
-        | (131, 0, 72..=75) => true,
-        (172, 64, n) => n != 228,
-        _ => false,
+    let addr = u32::from(ip);
+    !EXCLUDED.contains(&addr) && BLOCKS.iter().any(|block| block.contains(&addr))
+}
+
+fn candidates() -> Vec<Ipv4Addr> {
+    BLOCKS
+        .iter()
+        .cloned()
+        .flat_map(|block| block.step_by(256))
+        .filter(|base| !EXCLUDED.contains(base))
+        .map(|base| Ipv4Addr::from(base + u32::from(fastrand::u8(..255))))
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    ip: Ipv4Addr,
+    missed: usize,
+    mean: Duration,
+}
+
+impl Sample {
+    fn from_attempts(ip: Ipv4Addr, times: [Option<Duration>; ATTEMPTS]) -> Option<Self> {
+        let received = times.iter().flatten().count();
+        let mean = times
+            .into_iter()
+            .flatten()
+            .sum::<Duration>()
+            .checked_div(received as u32)?;
+        Some(Self {
+            ip,
+            missed: ATTEMPTS - received,
+            mean,
+        })
+    }
+
+    fn pick(self, speed: f64) -> Pick {
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        Pick {
+            ip: self.ip,
+            ms: round(self.mean.as_secs_f64() * 1000.0),
+            speed: Some(round(speed)),
+            loss: Some(self.missed as f64 / ATTEMPTS as f64),
+            at: stamp() as u64,
+        }
     }
 }
-fn parse(data: &str) -> Result<Pick> {
-    for row in data.lines().skip(1) {
-        let cols: Vec<_> = row.split(',').map(str::trim).collect();
-        if cols.len() < 6 {
-            continue;
-        }
-        let (Ok(ip), Ok(loss), Ok(ms), Ok(speed)) = (
-            cols[0].parse::<Ipv4Addr>(),
-            cols[3].parse::<f64>(),
-            cols[4].parse::<f64>(),
-            cols[5].parse::<f64>(),
-        ) else {
-            continue;
-        };
-        if cloudflare(ip)
-            && (0.0..1.0).contains(&loss)
-            && ms.is_finite()
-            && ms >= 0.
-            && speed.is_finite()
-            && speed > 0.
+
+async fn latency(ip: Ipv4Addr) -> Option<Sample> {
+    let mut times = [None; ATTEMPTS];
+    for dt in &mut times {
+        let start = Instant::now();
+        if let Ok(Ok(_connection)) =
+            time::timeout(CONNECT_TIMEOUT, TcpStream::connect((ip, 443))).await
         {
-            return Ok(Pick {
-                ip,
-                ms,
-                speed: Some(speed),
-                loss: Some(loss),
-                at: stamp() as u64,
-            });
+            *dt = Some(start.elapsed());
         }
     }
-    bail!("未测得可用下载节点")
+    Sample::from_attempts(ip, times)
 }
 
-pub(super) fn run(root: &Path, j: &Job) -> Result<Pick> {
-    let bytes = package(root, j)?;
-    let tmp = tempfile::tempdir_in(root.join("temp"))?;
-    unpack(&bytes, tmp.path())?;
-    j.check()?;
-    let start = Instant::now();
-    let mut child = Command::new(tmp.path().join("cfst.exe"))
-        .current_dir(tmp.path())
-        .args([
-            "-f",
-            "ip.txt",
-            "-url",
-            "https://cf.xiu2.xyz/url",
-            "-t",
-            "2",
-            "-dn",
-            "25",
-            "-dt",
-            "5",
-            "-p",
-            "0",
-            "-o",
-            "result_cf.csv",
-        ])
-        .creation_flags(0x08000000)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("无法启动 CloudflareSpeedTest")?;
-    loop {
-        let elapsed = start.elapsed().as_secs();
-        if j.check().is_err() || elapsed >= 900 {
-            let _ = child.kill();
-            let _ = child.wait();
-            j.check()?;
-            bail!("Cloudflare 测速超时")
+async fn shortlist(j: &Job) -> Result<Vec<Sample>> {
+    let mut ips = candidates().into_iter();
+    let total = ips.len();
+    let mut tasks = JoinSet::new();
+    let mut samples = Vec::new();
+    for ip in ips.by_ref().take(CONCURRENCY) {
+        tasks.spawn(latency(ip));
+    }
+    let mut done = 0;
+    while let Some(result) = tasks.join_next().await {
+        j.check()?;
+        if let Some(sample) = result? {
+            samples.push(sample);
         }
-        if let Some(status) = child.try_wait()? {
-            ensure!(status.success(), "Cloudflare 测速工具异常退出");
-            break;
+        if let Some(ip) = ips.next() {
+            tasks.spawn(latency(ip));
         }
+        done += 1;
+        if done % 50 == 0 || done == total {
+            j.set(
+                &format!("Cloudflare 延迟测试 · {done}/{total}"),
+                2 + (done * 32 / total) as u32,
+            );
+        }
+    }
+    Ok(samples)
+}
+
+async fn fastest<F, Fut>(mut samples: Vec<Sample>, j: &Job, mut measure: F) -> Result<Pick>
+where
+    F: FnMut(Ipv4Addr) -> Fut,
+    Fut: Future<Output = Option<f64>>,
+{
+    samples.sort_unstable_by_key(|s| (s.missed, s.mean, s.ip));
+    samples.truncate(FINALISTS);
+    let count = samples.len();
+    ensure!(count != 0, "没有可连接的 Cloudflare 节点");
+    let mut best = None;
+    let mut fastest = 0.0;
+    // One transfer at a time so candidates never share the measured bandwidth.
+    for (i, sample) in samples.into_iter().enumerate() {
+        j.check()?;
         j.set(
-            &format!("Cloudflare 延迟与下载测速 · 已运行 {elapsed} 秒"),
-            5 + (elapsed / 3).min(60) as u32,
+            &format!("Cloudflare 下载测速 · {}/{count}", i + 1),
+            35 + (i * 33 / count) as u32,
         );
-        std::thread::sleep(Duration::from_millis(200));
+        if let Some(speed) = measure(sample.ip).await {
+            if speed.is_finite() && speed > fastest && speed >= 0.005 {
+                fastest = speed;
+                best = Some(sample);
+            }
+        }
     }
-    parse(&fs::read_to_string(tmp.path().join("result_cf.csv")).context("测速工具没有返回结果")?)
+    j.check()?;
+    best.map(|s| s.pick(fastest)).context("未测得可用下载节点")
 }
 
-#[test]
-fn result_requires_a_valid_download() {
-    let row="IP,sent,received,loss,latency,speed,edge\n127.0.0.1,2,2,0,2,9,SIN\n172.64.33.35,2,2,0.00,69.13,2.83,SIN\n";
-    let p = parse(row).unwrap();
-    assert_eq!(p.ip.to_string(), "172.64.33.35");
-    assert_eq!(p.speed, Some(2.83));
-    assert!(parse(&row.replace("2.83", "NaN")).is_err());
-    assert!(!verified(b"invalid"));
+async fn guarded(
+    j: &Job,
+    budget: Duration,
+    work: impl Future<Output = Result<Pick>>,
+) -> Result<Pick> {
+    // Launcher window close can set the stop flag without sending a wakeup.
+    // Dropping the future also drops the JoinSet and any active HTTP response.
+    j.check()?;
+    let work = time::timeout(budget, work);
+    tokio::pin!(work);
+    let mut tick = time::interval(Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => j.check()?,
+            result = &mut work => {
+                j.check()?;
+                return result.context("Cloudflare 测速超时")?;
+            }
+        }
+    }
 }
 
-#[test]
-#[ignore = "Downloads the pinned archive without running a speed test"]
-fn official_package() -> Result<()> {
-    let tmp = tempfile::tempdir()?;
-    if let Some(zip) = std::env::var_os("NEO_CFST_ARCHIVE") {
-        write(
-            &tmp.path().join("cache/cdn/cfst-2.3.5.zip"),
-            &fs::read(zip)?,
-        )?;
-    }
-    let data = package(tmp.path(), &Job::default())?;
-    unpack(&data, tmp.path())?;
-    assert_eq!(fs::metadata(tmp.path().join("cfst.exe"))?.len(), 8430592);
-    Ok(())
+pub(super) fn run(j: &Job) -> Result<Pick> {
+    j.check()?;
+    j.set("Cloudflare 延迟测试", 2);
+    // Both desktop entry points run on blocking workers. The CLI launcher can
+    // also call this without a Tauri runtime.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(guarded(j, JOB_TIMEOUT, async {
+            let samples = shortlist(j).await?;
+            fastest(samples, j, download::measure).await
+        }))
 }

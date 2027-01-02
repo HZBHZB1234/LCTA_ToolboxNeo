@@ -24,6 +24,7 @@ regex.workspace=true
 sha2.workspace=true
 anyhow.workspace=true
 tempfile.workspace=true
+fastrand = "2"
 neo-translation = {path="../crates/translation"}
 unityfs = "=0.1.4"
 reqwest = {version="0.12", default-features=false, features=["blocking","json","rustls-tls","rustls-tls-native-roots","gzip","brotli","system-proxy"]}

@@ -19,13 +19,17 @@ fn clear_cache_preserves_legacy_unity_edits() -> Result<()> {
     let t = fixture()?;
     let root = t.path();
     let download = root.join("cache/downloads/file.zip");
+    let old_cfst = root.join("cache/cdn/cfst-2.3.5.zip");
+    let results = root.join("cache/cdn/results.json");
     let edited = root.join("cache/extracted/1/edited.json");
     let output = root.join("repacked/1/rebuilt.bundle");
-    for path in [&download, &edited, &output] {
+    for path in [&download, &old_cfst, &results, &edited, &output] {
         write(path, b"fixture")?;
     }
     run(root, "clear_cache", json!({}), &Job::default(), None)?;
     assert!(!download.exists());
+    assert!(!old_cfst.exists());
+    assert_eq!(fs::read(results)?, b"fixture");
     assert_eq!(fs::read(edited)?, b"fixture");
     assert_eq!(fs::read(output)?, b"fixture");
     Ok(())
