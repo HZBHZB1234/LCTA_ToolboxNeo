@@ -20,10 +20,6 @@ use windows_sys::Win32::{
 
 const GAME: &str = "LimbusCompany.exe";
 const DLL: &str = "neo_game_native.dll";
-#[cfg(embedded_game_native)]
-const EMBEDDED: &[u8] = include_bytes!(env!("NEO_GAME_NATIVE_DLL"));
-#[cfg(not(embedded_game_native))]
-const EMBEDDED: &[u8] = &[];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Game {
@@ -81,12 +77,18 @@ fn digest(file: &Path) -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+#[cfg(embedded_game_native)]
 fn native_path(database: &Path) -> Option<PathBuf> {
-    if !EMBEDDED.is_empty() {
-        static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        let key = HASH.get_or_init(|| format!("{:x}", Sha256::digest(EMBEDDED)));
-        return Some(database.join("native").join(key).join(DLL));
-    }
+    Some(
+        database
+            .join("native")
+            .join(env!("NEO_GAME_NATIVE_SHA256"))
+            .join(DLL),
+    )
+}
+
+#[cfg(not(embedded_game_native))]
+fn native_path(_database: &Path) -> Option<PathBuf> {
     // Prefer a sidecar. A development build may use the sibling release/debug output.
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
@@ -104,14 +106,44 @@ fn native_path(database: &Path) -> Option<PathBuf> {
     .and_then(|p| p.canonicalize().ok())
 }
 
-// Only materialize embedded bytes after consent, never in the game installation.
-pub(super) fn prepare_dll(path: &Path) -> Result<(), Error> {
-    if !EMBEDDED.is_empty() && !fs::read(path).is_ok_and(|bytes| bytes == EMBEDDED) {
-        crate::storage::write(path, EMBEDDED).map_err(Error::storage)?;
-        if fs::read(path).map_err(Error::storage)? != EMBEDDED {
-            return Err(Error::new("native_invalid", "内嵌原生库校验失败"));
-        }
+#[cfg(any(embedded_game_native, test))]
+fn materialize(path: &Path, packed: &[u8], len: usize, expected: &str) -> Result<(), Error> {
+    let valid = || {
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == len as u64)
+            && digest(path).is_ok_and(|hash| hash == expected)
+    };
+    if valid() {
+        return Ok(());
     }
+    let invalid = || Error::new("native_invalid", "内嵌原生库校验失败");
+    let bytes = zstd::bulk::decompress(packed, len).map_err(|_| invalid())?;
+    if bytes.len() != len || format!("{:x}", Sha256::digest(&bytes)) != expected {
+        return Err(invalid());
+    }
+    crate::storage::write(path, &bytes).map_err(Error::storage)?;
+    if !valid() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+// Only materialize embedded bytes after consent, never in the game installation.
+#[cfg(embedded_game_native)]
+pub(super) fn prepare_dll(path: &Path) -> Result<(), Error> {
+    static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/neo_game_native.dll.zst"));
+    materialize(
+        path,
+        PACKED,
+        env!("NEO_GAME_NATIVE_SIZE")
+            .parse()
+            .expect("build-time DLL size"),
+        env!("NEO_GAME_NATIVE_SHA256"),
+    )
+}
+
+#[cfg(not(embedded_game_native))]
+pub(super) fn prepare_dll(_path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
@@ -245,7 +277,7 @@ impl Probe {
             game_assembly_sha256,
             loaders,
             native_available: native_path.is_some(),
-            native_embedded: !EMBEDDED.is_empty(),
+            native_embedded: cfg!(embedded_game_native),
             native_path,
             errors,
         }
@@ -276,6 +308,48 @@ fn snapshot(flags: u32, pid: u32) -> io::Result<OwnedHandle> {
         }
         Ok(OwnedHandle::from_raw_handle(handle))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn native_archive_is_bounded_verified_and_reused() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("native").join(DLL);
+    let raw = b"native test fixture";
+    let hash = format!("{:x}", Sha256::digest(raw));
+    let packed = zstd::bulk::compress(raw, 1).unwrap();
+    for (payload, len, expected) in [
+        (&packed[..], raw.len() - 1, hash.as_str()),
+        (&packed, raw.len() + 1, &hash),
+        (&packed, raw.len(), "wrong"),
+        (&packed[0..4], raw.len(), &hash),
+    ] {
+        assert_eq!(
+            materialize(&file, payload, len, expected).unwrap_err().code,
+            "native_invalid"
+        );
+        assert!(!file.exists());
+    }
+    materialize(&file, &packed, raw.len(), &hash).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), raw);
+    // An intact cache skips decompression. Same-length corruption must not.
+    materialize(&file, &[], raw.len(), &hash).unwrap();
+    fs::write(&file, vec![0; raw.len()]).unwrap();
+    assert!(materialize(&file, &[], raw.len(), &hash).is_err());
+    assert_eq!(fs::read(&file).unwrap(), vec![0; raw.len()]);
+    materialize(&file, &packed, raw.len(), &hash).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), raw);
+}
+
+#[cfg(all(test, embedded_game_native))]
+#[test]
+fn embedded_native_is_lazy_and_uses_the_original_digest() {
+    let database = tempfile::tempdir().unwrap();
+    let file = native_path(database.path()).unwrap();
+    assert!(!file.exists());
+    prepare_dll(&file).unwrap();
+    let hash = digest(&file).unwrap();
+    assert_eq!(file, database.path().join("native").join(hash).join(DLL));
 }
 
 #[cfg(test)]

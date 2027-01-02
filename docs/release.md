@@ -14,6 +14,8 @@ npx playwright install chromium
 
 build.ps1 和 Windows CI 使用相同的 Cargo 锁文件及构建参数。发行给用户的运行文件只有 release/LCTA_ToolboxNeo.exe。冒烟测试将 EXE 复制到新目录，使用隔离的 APPDATA 启动主窗口及独立启动窗口，后者只执行测试子进程。测试不启动真实游戏。
 
+构建脚本将游戏增强 DLL 的路径通过 `NEO_GAME_NATIVE_DLL` 传给桌面端。桌面端在构建时计算原始 DLL 的 SHA-256，用 Zstd 压缩后嵌入一份。用户授权连接时才会按需解压到 `database/native/<SHA-256>/`，写入前后均校验内容。已有文件通过校验时直接复用。开发时未设置该变量仍可使用外置 DLL。
+
 本地验收时若根目录已有旧版 EXE，可在前端构建、界面测试和 Rust 测试通过后，将 `cargo build --locked --release -p lcta-neo` 生成的二进制复制到版本子目录。本次产物使用 `release/0.6.0/LCTA_ToolboxNeo.exe`，冒烟测试的 -Exe 参数相应指向该路径。切换版本前先退出原主窗口。
 
 引擎的 engine.yml 工作流在版本标签或手动触发时测试并编译 Windows 和 Linux x64 版本。发布任务按标签准备草稿。桌面程序在 Windows 验收后使用本机发布者身份签名，再上传桌面文件、latest.json、两个 CLI 及 SHA256SUMS。上传前核对版本和摘要，发布者私钥不进入 Actions。自动更新仓库在发布后单独更新 engine.lock.json，固定 CLI 版本和散列。

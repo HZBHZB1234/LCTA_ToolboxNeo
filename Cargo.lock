@@ -2333,6 +2333,7 @@ dependencies = [
  "winreg 0.55.0",
  "zeroize",
  "zip",
+ "zstd",
 ]
 
 [[package]]
