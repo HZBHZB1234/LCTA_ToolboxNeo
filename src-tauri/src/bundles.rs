@@ -158,7 +158,7 @@ fn put(cache: &Path, src: &Path, e: &Entry) -> Result<()> {
     );
     let data = fs::read(src)?;
     ensure!(data.starts_with(b"UnityFS\0"), "无效的 Bundle 头");
-    let parsed = repack::parse_bundle(data)?;
+    let parsed = unity::parse_bundle(data)?;
     ensure!(!parsed.nodes().is_empty(), "空资源包");
     drop(parsed);
     let stage = tempfile::Builder::new().prefix(".neo-").tempdir_in(base)?;

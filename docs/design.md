@@ -74,11 +74,9 @@
 
 用户操作和 Steam 启动器共用准备逻辑。启动器进程使用独立的 WebView 数据目录。游戏修改和更新操作通过数据目录中的文件锁协调。发布签名使用操作系统保护的本地密钥，程序仅嵌入公钥。
 
-## Unity 类型表去重
+## Unity 资源读取
 
-UnityFS 是资源容器，里面的序列化文件有自己的对象布局。旧版在读取时走 unityfs 的完整对象解析器，写回时走 unity-asset-binary，前者的静态类型表和后者的版本库同时进入 EXE。两份数据表达的概念相似，二进制编码和引用方式不同，链接器无法自动把它们合并。
-
-现在 unityfs 仍然负责打开和解压容器。src-tauri/src/unity.rs 的 collect 调用 repack::serialized，复用写入器的类型表和 Unity 6 版本兼容逻辑。只解码 class ID 49，读取 m_Name 与 m_Script。完整旧解析器位于 src-tauri/examples/common/reference.rs，供探针和测试使用。发布程序不再引用这条对象解码路径，链接器可以排除相应的静态表。详见[资源处理](resources.md)。
+移除提取与重打包工具后，`src-tauri/src/unity.rs` 保留预下载的 UnityFS 容器校验和文本增强需要的静态数据读取。对缺失版本号的 UnityFS v8 和 SerializedFile v22，只在内存中补充 Unity 6 版本信息。读取静态表时，unityfs 打开并解压容器，unity-asset-binary 使用内置类型表解码 class ID 49 的 m_Name 与 m_Script，构建时关闭写入功能。完整参考解析器位于 `src-tauri/examples/common/reference.rs`，供探针和只读对照测试使用。详见[资源处理](resources.md)。
 
 ## SQLite 的用途与取舍
 

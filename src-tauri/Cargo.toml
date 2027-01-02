@@ -36,7 +36,7 @@ uuid={version="1", features=["v4"]}
 zeroize="1"
 time={version="0.3",features=["formatting","parsing"]}
 rusqlite = { version="0.37", features=["bundled"] }
-unity-asset-binary = {version="=0.4.0",default-features=false,features=["write","builtin-tpk"]}
+unity-asset-binary = {version="=0.4.0",default-features=false,features=["builtin-tpk"]}
 ring = "0.17"
 semver = "1"
 base64 = "0.22"

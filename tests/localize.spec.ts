@@ -28,12 +28,17 @@ test("工作台使用游戏原文，资源扫描区分原文和资源包", async
           if (cmd !== "execute") return null;
           if (action === "snapshot") return status;
           calls.push([action, args]);
+          if (action === "open" && args.id === "notice")
+            return { file: "noticeDetail_1_KR_1.json", rows: [], terms: 0 };
           return {};
         },
       },
     });
   });
   await page.goto("/");
+  await page.getByRole("button", { name: /预下载原文/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("不改动汉化包");
+  await page.keyboard.press("Escape");
   await page.locator("nav").getByText("翻译工作台", { exact: true }).click();
   await page.getByText("高级设置 · 自定义翻译源").click();
   await expect(page.getByText("缓存原文", { exact: true })).toHaveCount(0);
@@ -42,6 +47,12 @@ test("工作台使用游戏原文，资源扫描区分原文和资源包", async
   await expect
     .poll(() => page.evaluate(() => (window as any).sourceCalls))
     .toContainEqual(["open", {}]);
+  await page.getByRole("button", { name: "本地公告翻译" }).click();
+  await expect(page.getByText("noticeDetail_1_KR_1.json")).toBeVisible();
+  await page.getByRole("button", { name: "输出目录" }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).sourceCalls))
+    .toContainEqual(["folder", { id: "notices" }]);
   await page.getByRole("button", { name: "同步游戏原文" }).click();
   await expect(page.getByRole("dialog")).toContainText("不改动汉化包");
   await page.keyboard.press("Escape");

@@ -251,7 +251,6 @@ export type Action =
   | "apply_update"
   | "skip_update"
   | "crash_export"
-  | "repack"
   | "clear_cache"
   | "previous"
   | "batch"
@@ -295,7 +294,6 @@ export type Action =
   | "cdn_all"
   | "cdn_apply"
   | "cdn_remove"
-  | "extract"
   | "launch"
   | "diagnose";
 // The desktop backend has one foreground job slot. A preference write must
@@ -337,7 +335,6 @@ export const titles: Record<Action, string> = {
   skip_update: "忽略此版本",
   apply_update: "重启并安装",
   crash_export: "打包游戏日志",
-  repack: "重打包 Unity 资源",
   clear_cache: "清理缓存",
   previous: "恢复草稿",
   scan: "扫描缺失",
@@ -381,10 +378,18 @@ export const titles: Record<Action, string> = {
   cdn_all: "一键全优选",
   cdn_apply: "写入 hosts",
   cdn_remove: "移除 CDN 优选",
-  extract: "提取 TextAsset",
   launch: "启动游戏",
   diagnose: "环境诊断",
 };
+// Retired commands can still appear in the local task history.
+const historyTitles: Record<string, string> = {
+  ...titles,
+  extract: "提取 TextAsset",
+  repack: "重打包 Unity 资源",
+};
+export function historyTitle(name: string) {
+  return historyTitles[name] ?? name;
+}
 export type FontFaceInfo = {
   id: string;
   full?: string;

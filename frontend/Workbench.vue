@@ -275,7 +275,12 @@ watch(row, (v) => (draft.value = v?.cn || ""), { immediate: true });
         默认从游戏目录的 Localize 读取原文，全量翻译使用设置中的默认语种。也可以手动选择其他文件或目录。
       </p>
       <div class="flow-row">
-        <button @click="emit('act', 'open')"><FolderOpen />打开原文</button>
+        <button :disabled="busy" @click="emit('act', 'open')">
+          <FolderOpen />打开原文
+        </button>
+        <button :disabled="busy" @click="emit('act', 'open', { id: 'notice' })">
+          <BookOpen />本地公告翻译
+        </button>
         <button :disabled="busy || !status.valid" @click="emit('act', 'preload')">
           同步游戏原文
         </button>

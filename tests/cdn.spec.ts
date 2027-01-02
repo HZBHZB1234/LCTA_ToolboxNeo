@@ -54,12 +54,17 @@ test("预下载与 CDN 优选独立，自动写入需要单独启用", async ({ 
   await expect(
     section.getByRole("button", { name: "移除 CDN 优选" }),
   ).toBeEnabled();
-  const auto = section.getByRole("checkbox", { name: "优选后自动写入 hosts" });
+  const advanced = section.locator("summary");
+  const auto = section.getByLabel("优选后自动写入 hosts");
+  await expect(auto).toBeHidden();
+  await advanced.click();
   await expect(auto).not.toBeChecked();
   await auto.check();
   const ttl = section.getByRole("spinbutton");
   await ttl.fill("0");
   await ttl.blur();
+  await advanced.click();
+  await expect(advanced).toContainText("已开启自动写入 hosts");
   await section.getByRole("button", { name: "一键全优选" }).click();
   await expect(page.getByRole("dialog")).toContainText("已开启自动写入");
   await page.keyboard.press("Escape");

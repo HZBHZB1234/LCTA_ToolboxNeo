@@ -55,7 +55,7 @@ function updateTtl(event: Event) {
       </button>
     </div>
     <p v-if="status.cdn?.error" role="alert">{{ status.cdn.error }}</p>
-    <div class="cdn-table">
+    <div v-if="active || pending" class="cdn-table">
       <small>用途与域名</small><small>受管 hosts</small><small>优选结果</small>
       <template v-for="r of rows" :key="r.host">
         <div>
@@ -73,7 +73,7 @@ function updateTtl(event: Event) {
         <span v-else>未测速</span>
       </template>
     </div>
-    <div class="bar">
+    <div v-if="active || pending" class="bar">
       <button
         :disabled="busy || !pending || !!status.cdn?.error"
         @click="emit('act', 'cdn_apply')"
@@ -89,55 +89,68 @@ function updateTtl(event: Event) {
       </button>
       <small v-if="pending">有结果尚未写入</small>
     </div>
-    <label class="line">
-      <div class="grow">
-        <b>启动前优选 CDN</b>
-        <p>启动游戏时先检查缓存。缓存失效后重新测速，会消耗流量。</p>
-      </div>
-      <input
-        class="switch"
-        type="checkbox"
-        aria-label="启动前优选 CDN"
-        v-model="form.cdn_on_launch"
-        :disabled="busy"
-      />
-    </label>
-    <label class="line">
-      <div class="grow">
-        <b>优选后自动写入 hosts</b>
-        <p>
-          手动优选和启动前优选均生效。修改会影响系统，可能需要管理员授权。关闭后保留已写入的记录。
-        </p>
-      </div>
-      <input
-        class="switch"
-        type="checkbox"
-        aria-label="优选后自动写入 hosts"
-        v-model="form.cdn_auto_apply"
-        :disabled="busy"
-      />
-    </label>
-    <label class="line">
-      <div class="grow">
-        <b>启动测速缓存（小时）</b>
-        <p>设为 0 时，每次启动都重新测速。手动优选始终重新测试。</p>
-      </div>
-      <input
-        type="number"
-        aria-label="启动测速缓存（小时）"
-        :disabled="busy"
-        :value="form.cdn_cache_hours ?? 12"
-        @change="updateTtl"
-        step="any"
-        min="0"
-      />
-    </label>
+    <details>
+      <summary>
+        高级设置
+        <small v-if="form.cdn_on_launch"> · 已开启启动前优选</small>
+        <small v-if="form.cdn_auto_apply"> · 已开启自动写入 hosts</small>
+      </summary>
+      <label class="line">
+        <div class="grow">
+          <b>启动前优选 CDN</b>
+          <p>启动游戏时先检查缓存。缓存失效后重新测速，会消耗流量。</p>
+        </div>
+        <input
+          class="switch"
+          type="checkbox"
+          aria-label="启动前优选 CDN"
+          v-model="form.cdn_on_launch"
+          :disabled="busy"
+        />
+      </label>
+      <label class="line">
+        <div class="grow">
+          <b>优选后自动写入 hosts</b>
+          <p>
+            手动优选和启动前优选均生效。修改会影响系统，可能需要管理员授权。关闭后保留已写入的记录。
+          </p>
+        </div>
+        <input
+          class="switch"
+          type="checkbox"
+          aria-label="优选后自动写入 hosts"
+          v-model="form.cdn_auto_apply"
+          :disabled="busy"
+        />
+      </label>
+      <label class="line">
+        <div class="grow">
+          <b>启动测速缓存（小时）</b>
+          <p>设为 0 时，每次启动都重新测速。手动优选始终重新测试。</p>
+        </div>
+        <input
+          type="number"
+          aria-label="启动测速缓存（小时）"
+          :disabled="busy"
+          :value="form.cdn_cache_hours ?? 12"
+          @change="updateTtl"
+          step="any"
+          min="0"
+        />
+      </label>
+    </details>
   </section>
 </template>
 <style scoped>
 .cdn {
   display: grid;
   gap: 14px;
+  padding: 20px;
+}
+.cdn summary {
+  cursor: pointer;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 .cdn h2 {
   margin: 0 0 5px;
@@ -162,5 +175,9 @@ function updateTtl(event: Event) {
 }
 .cdn .line {
   margin: 0;
+  padding: 14px 0;
+}
+.cdn .line:last-child {
+  padding-bottom: 0;
 }
 </style>

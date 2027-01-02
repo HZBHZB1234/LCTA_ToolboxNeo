@@ -19,7 +19,6 @@ import {
   ArrowUpRight,
   ArrowRight,
   Settings,
-  Plus,
   History,
   FolderOpen,
   Check,
@@ -29,16 +28,11 @@ import {
   Moon,
   RefreshCcw,
   RotateCcw,
-  Trash2,
   X,
   LoaderCircle,
   Activity,
   Download,
   FileJson,
-  Box,
-  BookOpen,
-  Copy,
-  Terminal,
   ShieldCheck,
   Gem,
   Gamepad2,
@@ -49,6 +43,7 @@ import {
   type Stats,
   task,
   titles,
+  historyTitle,
   type Action,
   type Project,
   type Status,
@@ -117,56 +112,52 @@ const shortcuts = [
   ["预下载原文", FileJson, "韩 · 英 · 日", "preload"],
   ["文本增强", Layers3, "技能与气泡样式", 3],
 ] as const;
-const tools = [
-  [
-    "crash_export",
-    History,
-    "打包游戏日志",
-    "将 Player 日志和启动诊断写入本地 ZIP，不上传。",
-  ],
-  [
-    "repack",
-    Box,
-    "重打包 Unity 资源",
-    "选取修改后的提取文件夹。原件保留，输出到 repacked。",
-  ],
-  [
-    "notice_sync",
-    RefreshCcw,
-    "同步公告汉化",
-    "只更新游戏已缓存的公告正文和标题，自动备份原文。",
-  ],
-  [
-    "notice_restore",
-    RotateCcw,
-    "还原公告",
-    "还原由 Neo 管理的公告，跳过后续已变动的文件。",
-  ],
-  ["network", Activity, "网络诊断", "测量资源、公告和 GitHub 端点的响应时间。"],
-  [
-    "preload",
-    Download,
-    "预下载三语原文",
-    "按官方清单更新游戏目录中的韩、英、日原文及公共文件，供游戏和翻译工作台共用。",
-  ],
-  [
-    "extract",
-    Box,
-    "Unity 文本提取",
-    "选择可信的 UnityFS 或 .assets 文件，提取 TextAsset。",
-  ],
-  [
-    "open",
-    BookOpen,
-    "本地公告翻译",
-    "选择已下载的公告 JSON，在工作台处理文本。",
-  ],
-  [
-    "diagnose",
-    ShieldCheck,
-    "生成诊断报告",
-    "检查游戏、语言包和数据目录，不包含 API 密钥。",
-  ],
+const toolGroups = [
+  {
+    title: "公告管理",
+    items: [
+      [
+        "notice_sync",
+        RefreshCcw,
+        "同步公告汉化",
+        "更新已缓存的公告正文和标题，自动备份原文。",
+        "同步公告",
+      ],
+      [
+        "notice_restore",
+        RotateCcw,
+        "还原公告",
+        "从备份恢复原文，跳过后续已变动的文件。",
+        "恢复原文",
+      ],
+    ],
+  },
+  {
+    title: "诊断与维护",
+    items: [
+      [
+        "network",
+        Activity,
+        "网络诊断",
+        "测量游戏资源、公告和 GitHub 的响应时间。",
+        "检测网络",
+      ],
+      [
+        "crash_export",
+        History,
+        "打包游戏日志",
+        "将 Player 日志和启动诊断保存为本地 ZIP，不上传。",
+        "打包日志",
+      ],
+      [
+        "diagnose",
+        ShieldCheck,
+        "生成诊断报告",
+        "检查游戏、语言包和数据目录，不包含 API 密钥。",
+        "生成报告",
+      ],
+    ],
+  },
 ] as const;
 const checks = computed(
   () =>
@@ -192,9 +183,8 @@ const confirm: Partial<Record<Action, string>> = {
     "请先退出游戏。将补齐资源包并同步官方原文到游戏目录，可能消耗下载流量。保留当前汉化。",
   preload:
     "请先退出游戏。将按需下载语种压缩包，仅替换游戏目录中缺失或变化的官方原文和公共文件，不改动汉化包。",
-  repack: "请只选择来自可信游戏资源、包含 neo-assets.json 的提取文件夹。",
   clear_cache:
-    "将移除下载缓存、未完成的断点、旧版原文缓存和已提取的 Unity 文件（包括编辑过的副本）。游戏原文、已安装的汉化、译稿和备份都会保留。",
+    "将移除下载缓存、未完成的断点和旧版原文缓存。游戏原文、已安装的汉化、译稿和备份都会保留。",
   batch:
     "将替换当前工作台草稿。批量翻译会把所选文件的缺失文本和必要上下文发给模型，可能产生费用。通过检查的文件会保存到输出目录。",
   steam:
@@ -673,7 +663,7 @@ watch(
                 @click="go(historyPage)"
               >
                 <Check v-if="t.ok" /><CircleAlert v-else />{{
-                  titles[t.name as Action]
+                  historyTitle(t.name)
                 }}<small>{{ time(t.at) }}</small>
               </button>
             </div>
@@ -792,18 +782,25 @@ watch(
           </div>
         </section>
         <CdnSettings :status="s" :form="form" :busy="!!busy" @act="act" />
-        <section class="card rows">
-          <div class="line" v-for="[a, ic, title, desc] of tools">
-            <component :is="ic" />
-            <div class="grow">
-              <b>{{ title }}</b>
-              <p>{{ desc }}</p>
+        <template v-for="group in toolGroups" :key="group.title">
+          <h2>{{ group.title }}</h2>
+          <section class="card rows" :aria-label="group.title">
+            <div
+              v-for="[action, icon, title, desc, label] in group.items"
+              :key="action"
+              class="line"
+            >
+              <component :is="icon" />
+              <div class="grow">
+                <b>{{ title }}</b>
+                <p>{{ desc }}</p>
+              </div>
+              <button :disabled="!!busy" @click="act(action)">
+                {{ label }}
+              </button>
             </div>
-            <button @click="act(a, { id: 'notice' })">
-              运行<ArrowUpRight />
-            </button>
-          </div>
-        </section>
+          </section>
+        </template>
         <section class="card rows" v-if="s.network.length">
           <div v-for="r in s.network" class="line">
             <b class="grow mono">{{ r.host }}</b
@@ -811,12 +808,10 @@ watch(
             >{{ r.ms }} ms
           </div>
         </section>
-        <div class="bar">
-          <button @click="act('folder', { id: 'repacked' })">重打包目录</button>
-          <button @click="act('folder', { id: 'extract' })">提取目录</button
-          ><button @click="act('folder', { id: 'logs' })">诊断目录</button>
-        </div></template
-      >
+        <button @click="act('folder', { id: 'logs' })">
+          <FolderOpen />打开诊断目录
+        </button>
+      </template>
       <template v-if="page === historyPage"
         ><h1>任务中心</h1>
         <section class="card rows">
@@ -824,7 +819,7 @@ watch(
           <div class="line" v-for="t of s.history">
             <Check v-if="t.ok" /><CircleAlert v-else />
             <div class="grow wrap">
-              <b>{{ titles[t.name as Action] }}</b>
+              <b>{{ historyTitle(t.name) }}</b>
               <p>{{ t.message }}</p>
             </div>
             <small>{{ time(t.at) }}</small>
@@ -913,7 +908,7 @@ watch(
           </div>
         </section>
         <div class="bar">
-          <button @click="act('clear_cache')">清理下载与提取缓存</button>
+          <button @click="act('clear_cache')">清理下载缓存</button>
         </div>
         <h2>关于</h2>
         <details class="attribution">
@@ -949,7 +944,6 @@ watch(
           'cdn_cf',
           'cdn_front',
           'cdn_all',
-          'repack',
           'fetch',
           'setup',
           'migrate',

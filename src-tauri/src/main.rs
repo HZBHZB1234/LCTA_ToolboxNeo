@@ -26,7 +26,6 @@ mod notices;
 mod ourplay;
 mod packages;
 mod providers;
-mod repack;
 mod running;
 mod settings;
 mod staging;
@@ -158,7 +157,6 @@ fn choose(kind: &str, c: &Config) -> Result<PathBuf> {
             }
         }
         "mobile" => d.add_filter("OurPlay 手机端 ZIP", &["zip"]).pick_file(),
-        "unity" => d.pick_file(),
         _ => d.add_filter("汉化包", &["zip", "7z"]).pick_file(),
     };
     choice.context("已取消选择")
@@ -270,7 +268,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
             for sub in [
                 "cache/downloads",
                 "cache/localize",
-                "cache/extracted",
                 "cache/bundles",
                 "cache/partial",
             ] {
@@ -297,9 +294,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
                     return ok("已打开完整汉化包目录");
                 }
                 "notices" => "translations/notices",
-                "extract" => "cache/extracted",
-                "repacked" => "repacked",
-
                 "logs" => "logs",
                 _ => "",
             };
@@ -482,20 +476,6 @@ fn run(root: &Path, action: &str, a: Value, j: &Job, dropped: Option<PathBuf>) -
         "network" => network::check(root, j),
         "cdn_cf" | "cdn_front" | "cdn_all" | "cdn_apply" | "cdn_remove" => {
             network::cdn::run(root, &c, j, action)
-        }
-        "extract" | "repack" => {
-            let p = if action == "extract" {
-                choose("unity", &c)?
-            } else {
-                rfd::FileDialog::new()
-                    .set_directory(root.join("cache/extracted"))
-                    .pick_folder()
-                    .context("已取消选择")?
-            };
-            std::panic::catch_unwind(||if action=="extract"{
-       let out=repack::extract(root,&p,j)?;
-       Ok(json!({"message":"已提取 TextAsset，请编辑副本后选择该文件夹重打包","directory":out}))
-     }else{repack::build(root,&p,j)}).map_err(|_|anyhow!("Unity 文件无法安全解析"))?
         }
         "launch" => {
             lang(&c)?;

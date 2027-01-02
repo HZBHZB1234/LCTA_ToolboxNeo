@@ -15,6 +15,22 @@ fn fixture() -> Result<tempfile::TempDir> {
     Ok(t)
 }
 #[test]
+fn clear_cache_preserves_legacy_unity_edits() -> Result<()> {
+    let t = fixture()?;
+    let root = t.path();
+    let download = root.join("cache/downloads/file.zip");
+    let edited = root.join("cache/extracted/1/edited.json");
+    let output = root.join("repacked/1/rebuilt.bundle");
+    for path in [&download, &edited, &output] {
+        write(path, b"fixture")?;
+    }
+    run(root, "clear_cache", json!({}), &Job::default(), None)?;
+    assert!(!download.exists());
+    assert_eq!(fs::read(edited)?, b"fixture");
+    assert_eq!(fs::read(output)?, b"fixture");
+    Ok(())
+}
+#[test]
 fn local_model_and_memory() -> Result<()> {
     let t = fixture()?;
     let root = t.path();
